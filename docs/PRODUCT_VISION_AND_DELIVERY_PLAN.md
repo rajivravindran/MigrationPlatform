@@ -207,7 +207,7 @@ Implemented-unverified in `apps/orchestrator-go`; unit, workflow and replay test
 | A3 pause/resume command identity and acknowledgement | verified at API/DB/workflow-env boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 | A4 execution intent for watched sources, per-schedule cursors | verified at DB boundary | [A4](evidence/A4_EXECUTION_INTENT.md), [ADR 0005](adr/0005-watched-execution-intent.md) |
 | A5 unified admission | implemented-unverified | `apps/api/src/admission.rs` |
-| A6 destination rate scope | interim deployment-wide budget; coordinated quota open | review A6 status |
+| A6 destination rate scope | coordinated per-account quota implemented-unverified (2026-10-22); combined rate across real pods not yet measured | [P5 evidence](evidence/P5_QUOTA_ROW_PARALLELISM.md), review A6 status |
 | Plan binding: resolve stage template once | verified at DB boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 | F1 generation-scoped retry decisions · F6 unknown-outcome classification | verified at ledger/activity boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 | F2 version-bound reads | verified against an S3-compatible server | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
@@ -215,3 +215,15 @@ Implemented-unverified in `apps/orchestrator-go`; unit, workflow and replay test
 | F5 export revision fence | verified at DB boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 
 Remaining before P0 can be called closed: the eight live-stack scenarios listed in the closure record (Temporal + MinIO + workers), run on one immutable revision with raw evidence retained.
+
+### P5 progress — 22 October 2026 (orchestrator, first slice)
+
+Implemented-unverified; unit, Redis-backed, workflow and replay tests pass locally. See [P5 evidence](evidence/P5_QUOTA_ROW_PARALLELISM.md).
+
+| Item | State |
+|---|---|
+| Aggregate destination quota keyed by organization + destination account (`destination.quota`), coordinated in Redis with backpressure, per-job fairness and 429/Retry-After backoff; recorded per-process fallback when Redis is unavailable | implemented-unverified; aggregate bound, fairness and backoff verified with several limiter instances against one Redis |
+| Bounded within-job parallelism for templates declaring `execution.rows: independent` (≤ 64 rows in flight), per-row step order and operation identities unchanged, version-gated | implemented-unverified; workflow and replay tests |
+| Committed rows/sec vs API attempts, throttle/wait time metrics (low-cardinality labels) | implemented |
+| One-million-row runs, multi-pod worker loss/resume, bounded memory/history at scale, measured throughput under a fixed quota | not started |
+| Chunk preparation / format-aware resume, preprocessing queue bounds | not started |

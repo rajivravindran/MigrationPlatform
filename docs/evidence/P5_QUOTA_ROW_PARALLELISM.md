@@ -16,6 +16,7 @@
 | `workflows/parallel_rows.go` | `processIndependentRows`: up to `execution.maxParallelRows` rows of a chunk in flight, one coroutine per row through the unchanged `processOneRow`. Gated by `GetVersion("parallel-independent-rows")`, consulted only for templates declaring `execution.rows = "independent"`. |
 | Template schema (JSON Schema, zod, Rust, Python, Go) | `destination.quota {key, requestsPerSecond, burst}`; top-level `execution {rows, maxParallelRows ≤ 64}`. Legacy `concurrency` remains accepted and unenforced. |
 | Metrics | `rows_committed_total{status}` (once per attempt, redelivery-safe via the prior `last_attempt_id`), `destination_requests_total{kind,class}`, `destination_quota_*`. See `docs/observability.md`. |
+| `cmd/worker` | Rebased onto `f46cdde`: the interim per-process host share (`DESTINATION_RPS / DESTINATION_RATE_WORKERS`) is installed only when `DESTINATION_QUOTA_MODE=off`; otherwise the quota supersedes it and its fallback applies the same share. In parallel mode the existing `waitWhilePaused` (pause acknowledgement) gates every row dispatch. |
 | Deployment | Helm orchestrator env `DESTINATION_QUOTA_MODE=coordinated`, `DESTINATION_QUOTA_FALLBACK_DIVISOR=40` (= HPA max). No DB migration. |
 
 ## Tests executed (2026-10-22)
@@ -45,7 +46,7 @@ connection pool, sharing only Redis.
 | `TestRedisUnreachableFailsOverFast` | unreachable Redis → fallback in < 3s |
 | Activity tests (`destination_quota_test.go`) | admission precedes the ledger attempt; org-scoped key; quota wait sends nothing/opens nothing; 429 → shared backoff + `NextRetryDelay`; lookup+send takes two tokens |
 | Workflow tests (`parallel_rows_test.go`) | ≤ maxParallelRows in flight and > 1; per-row step order; each (row, step) sent once; idempotency keys identical to the sequential loop; redelivery keeps the operation key; error stops dispatch while in-flight rows persist; dispatch gate (pause) before every row; `GetVersion` default → sequential |
-| `TestParallelRowsHistoryReplays` | `testdata/p5_parallel_rows.json`, recorded on a Temporal 1.25 dev server (9 rows, 2 steps, 3 in flight, 278 events), replays without nondeterminism; pre-R03 histories still replay |
+| `TestParallelRowsHistoryReplays` | `testdata/p5_parallel_rows.json`, recorded on a Temporal 1.25 dev server (9 rows, 2 steps, 3 in flight, 274 events; re-recorded after rebasing onto `f46cdde`), replays without nondeterminism; pre-R03 histories still replay |
 | Schema parity | `packages/rule-schema` vitest 15/15; Rust `rule_template_types` 4/4; Python golden tests (run in the transform-worker image) |
 
 The history was recorded with `RECORD_TEMPORAL_ADDRESS=127.0.0.1:57233 go
@@ -78,11 +79,8 @@ container.
   fails the step as not-sent (`failed`, retryable by the operator); it is
   never unresolved.
 
-## Proposed status text for the plan and review
+## Status recorded
 
-`PRODUCT_VISION_AND_DELIVERY_PLAN.md` and `ARCHITECTURE_REVIEW_2026-10-17.md`
-are not tracked on this branch; apply when merging:
-
-- Plan, P0 table: `| A6 destination rate scope | coordinated per-account quota implemented-unverified; multi-pod rate not yet measured | [P5 evidence](evidence/P5_QUOTA_ROW_PARALLELISM.md) |`
-- Plan, P5 row: append "First slice implemented-unverified (coordinated quota, bounded independent-row parallelism, throughput metrics); one-million-row and multi-pod evidence outstanding."
-- Review A6: "**Status (2026-10-22): coordinated quota implemented-unverified.** Budgets are keyed by organization + destination account (declared `destination.quota.key`, else host + auth secret) in Redis with backpressure, per-job fairness and 429/Retry-After backoff; per-process fallback (`rate / DESTINATION_QUOTA_FALLBACK_DIVISOR`) when Redis is unavailable, recorded in `destination_quota_degraded`. Verified with several limiter instances against one Redis; combined outbound rate across real pods not yet measured."
+The A6 row and a "P5 progress" section in `PRODUCT_VISION_AND_DELIVERY_PLAN.md`
+and a 2026-10-22 status paragraph under A6 in
+`ARCHITECTURE_REVIEW_2026-10-17.md` record this slice.
