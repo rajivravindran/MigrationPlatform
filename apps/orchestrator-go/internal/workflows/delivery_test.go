@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/migration-platform/orchestrator/internal/activities"
 	"github.com/migration-platform/orchestrator/internal/connectors"
@@ -23,6 +24,7 @@ type deliveryHarness struct {
 	call     func(activities.CallEndpointInput) (activities.CallEndpointOutput, error)
 	stepErr  func(activities.PersistStepOutcomeInput) error
 	rowState activities.LoadRowStateOutput
+	loads    []activities.LoadRowStateInput
 }
 
 func newDeliveryHarness(t *testing.T, tpl template.RuleTemplate, rows []connectors.Row) *deliveryHarness {
@@ -52,7 +54,8 @@ func newDeliveryHarness(t *testing.T, tpl template.RuleTemplate, rows []connecto
 		st := lifecycle.TerminalStatus(t, o)
 		return &activities.FinalizeJobOutput{Status: st, Reason: lifecycle.Explain(st, t, o, ""), Totals: t}
 	}
-	h.env.RegisterActivityWithOptions(func(_ context.Context, _ activities.LoadRowStateInput) (activities.LoadRowStateOutput, error) {
+	h.env.RegisterActivityWithOptions(func(_ context.Context, in activities.LoadRowStateInput) (activities.LoadRowStateOutput, error) {
+		h.loads = append(h.loads, in)
 		return h.rowState, nil
 	}, activities.RegisterOptions("LoadRowState"))
 	h.env.RegisterActivityWithOptions(func(_ context.Context, in activities.CallEndpointInput) (activities.CallEndpointOutput, error) {
@@ -204,5 +207,115 @@ func TestRetryRowPassesOperatorDecisions(t *testing.T) {
 	for _, c := range h.calls {
 		require.True(t, c.Resend, "a from-start retry re-applies succeeded steps on purpose")
 		require.True(t, c.ConfirmNotApplied)
+	}
+}
+
+// A failed chain row: the first step succeeded, the second failed.
+func partlySucceededRow(row map[string]any, revision *int) activities.LoadRowStateOutput {
+	return activities.LoadRowStateOutput{Found: true, Row: row, InputRevision: revision, Steps: []activities.PersistedStep{
+		{StepIndex: 0, StepName: "createContact", Status: "succeeded", Response: []byte(`{"data":{"id":"c-1"}}`)},
+		{StepIndex: 1, StepName: "attachAddress", Status: "failed"},
+	}}
+}
+
+func runCorrection(t *testing.T, h *deliveryHarness, ref RetryRowRef) {
+	t.Helper()
+	h.env.ExecuteWorkflow(RetryRowWorkflow, MigrationWorkflowInput{
+		OrgID: 1, JobID: 2, RuleTemplateID: 3, RuleTemplateVersion: 1, RetryRow: &ref,
+	})
+	require.True(t, h.env.IsWorkflowCompleted())
+	require.NoError(t, h.env.GetWorkflowError())
+}
+
+func TestCorrectionRetryRunsTheEditedRevisionAndSettlesTheRequest(t *testing.T) {
+	rev := 2
+	h := newDeliveryHarness(t, chainTemplate(), nil)
+	h.rowState = partlySucceededRow(map[string]any{"email": "a@b.com", "city": "Fixed"}, &rev)
+	runCorrection(t, h, RetryRowRef{JobID: 2, RowIndex: 0, InputRevision: &rev,
+		ReuseSteps: []string{"createContact"}, RetryID: 7, Generation: "row-retry-7"})
+
+	require.Len(t, h.loads, 1)
+	require.Equal(t, &rev, h.loads[0].InputRevision, "the run reads the revision the API validated")
+	require.Len(t, h.calls, 1, "the compatible earlier step is reused, not sent")
+	require.Equal(t, "attachAddress", h.calls[0].StepName)
+	require.Equal(t, "Fixed", h.calls[0].Payload["city"])
+	require.Equal(t, "c-1", h.calls[0].Payload["contactRef"], "the reused response still feeds later steps")
+	require.False(t, h.calls[0].Resend)
+	require.Len(t, h.rows, 1)
+	require.Equal(t, int64(7), h.rows[0].RowRetryID)
+	require.Equal(t, &rev, h.rows[0].InputRevision)
+	require.Equal(t, "Fixed", h.rows[0].Row["city"])
+	require.NotEmpty(t, h.steps)
+	for _, s := range h.steps {
+		require.Equal(t, &rev, s.InputRevision)
+	}
+}
+
+func TestCorrectionResumeDoesNotSkipStepsTheAPIDidNotClear(t *testing.T) {
+	rev := 1
+	h := newDeliveryHarness(t, chainTemplate(), nil)
+	h.rowState = partlySucceededRow(map[string]any{"email": "new@b.com", "city": "X"}, &rev)
+	runCorrection(t, h, RetryRowRef{JobID: 2, RowIndex: 0, InputRevision: &rev, RetryID: 8, Generation: "row-retry-8"})
+
+	require.Len(t, h.calls, 2, "a succeeded step not listed in ReuseSteps goes back through the ledger")
+	require.Equal(t, "createContact", h.calls[0].StepName)
+	require.False(t, h.calls[0].Resend, "resume never authorizes re-applying a succeeded effect")
+	require.Equal(t, "new@b.com", h.calls[0].Payload["email"])
+}
+
+func TestCorrectionRestartCarriesTheRequestGeneration(t *testing.T) {
+	rev := 1
+	h := newDeliveryHarness(t, chainTemplate(), nil)
+	h.rowState = partlySucceededRow(map[string]any{"email": "new@b.com", "city": "X"}, &rev)
+	runCorrection(t, h, RetryRowRef{JobID: 2, RowIndex: 0, FromStart: true, InputRevision: &rev,
+		RetryID: 9, Generation: "row-retry-9"})
+
+	require.Len(t, h.calls, 2)
+	for _, c := range h.calls {
+		require.True(t, c.Resend)
+		require.Equal(t, "row-retry-9", c.DecisionGeneration,
+			"a resubmitted request reuses its generation so the ledger spends the resend once")
+	}
+}
+
+func TestCorrectionOfAMissingRevisionFailsTheRequest(t *testing.T) {
+	rev := 5
+	h := newDeliveryHarness(t, chainTemplate(), nil)
+	h.rowState = activities.LoadRowStateOutput{}
+	runCorrection(t, h, RetryRowRef{JobID: 2, RowIndex: 0, InputRevision: &rev, RetryID: 10})
+	require.Empty(t, h.calls)
+	require.Len(t, h.rows, 1)
+	require.Equal(t, "failed", h.rows[0].Status)
+	require.Equal(t, int64(10), h.rows[0].RowRetryID)
+	require.Contains(t, h.rows[0].LastError, "input revision 5 not found")
+}
+
+func TestPlainRetryKeepsItsInputsAndLabelsTheCurrentRevision(t *testing.T) {
+	rev := 3
+	h := newDeliveryHarness(t, chainTemplate(), nil)
+	h.rowState = partlySucceededRow(map[string]any{"email": "a@b.com", "city": "X"}, &rev)
+	runCorrection(t, h, RetryRowRef{JobID: 2, RowIndex: 0})
+
+	require.Nil(t, h.loads[0].InputRevision, "a plain retry reads the row's current input")
+	require.Len(t, h.calls, 1, "a plain resume still skips every succeeded step")
+	require.Zero(t, h.rows[0].RowRetryID)
+	require.Equal(t, &rev, h.rows[0].InputRevision, "the outcome is labelled with the revision it ran")
+}
+
+// A retry history recorded before input revisions takes the DefaultVersion
+// branch and issues exactly the activity inputs it did then.
+func TestRetryHistoriesBeforeInputRevisionsKeepTheirInputs(t *testing.T) {
+	rev := 2
+	h := newDeliveryHarness(t, chainTemplate(), nil)
+	h.env.OnGetVersion(rowInputRevisionsChange, workflow.DefaultVersion, rowInputRevisionsVersion).Return(workflow.DefaultVersion)
+	h.rowState = partlySucceededRow(map[string]any{"email": "a@b.com", "city": "X"}, &rev)
+	runCorrection(t, h, RetryRowRef{JobID: 2, RowIndex: 0, InputRevision: &rev, RetryID: 11, Generation: "row-retry-11"})
+
+	require.Nil(t, h.loads[0].InputRevision)
+	require.Len(t, h.calls, 1, "the legacy resume skips every succeeded step")
+	require.Zero(t, h.rows[0].RowRetryID)
+	require.Nil(t, h.rows[0].InputRevision)
+	for _, s := range h.steps {
+		require.Nil(t, s.InputRevision)
 	}
 }

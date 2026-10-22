@@ -17,6 +17,7 @@ export default function NewJobPage() {
   const [connectorOverride, setConnectorOverride] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [testRun, setTestRun] = useState(false);
 
   const templates = useQuery({
     queryKey: ["templates", "published"],
@@ -47,7 +48,7 @@ export default function NewJobPage() {
       }
       return apiFetch<{ id: number }>("/jobs", {
         method: "POST",
-        body: JSON.stringify({ rule_template_id: templateId, source_ref: sourceRef })
+        body: JSON.stringify({ rule_template_id: templateId, source_ref: sourceRef, execution_mode: testRun ? "test" : "standard" })
       });
     },
     onSuccess: (job) => {
@@ -105,6 +106,19 @@ export default function NewJobPage() {
             </div>
           </details>
         </div>
+      </Card>
+
+      <Card>
+        <h2 className="mb-1 text-lg font-semibold">3. Execution type</h2>
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="mt-1" checked={testRun} onChange={(e) => setTestRun(e.target.checked)} data-testid="test-execution" />
+          <span>
+            Test execution
+            <span className="block text-slate-500">
+              Failed rows can have their source values corrected and be retried one at a time, with every correction audited. Use it against a test destination; it cannot be changed after the job starts.
+            </span>
+          </span>
+        </label>
       </Card>
 
       <div className="flex justify-end border-t border-slate-200 pt-5"><Button onClick={() => start.mutate()} disabled={start.isPending || !templateId}>

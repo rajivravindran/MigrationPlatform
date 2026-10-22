@@ -16,6 +16,18 @@ export function clearToken() {
   window.localStorage.removeItem(TOKEN_KEY);
 }
 
+/** A non-2xx API response; `details` carries structured errors (e.g. per-field validation). */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public details?: unknown
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   init: RequestInit = {}
@@ -35,11 +47,13 @@ export async function apiFetch<T = unknown>(
       }
     }
     let msg = res.statusText;
+    let details: unknown;
     try {
       const body = await res.json();
       msg = body?.error?.message ?? msg;
+      details = body?.error?.details;
     } catch {}
-    throw new Error(`${res.status} ${msg}`);
+    throw new ApiError(res.status, `${res.status} ${msg}`, details);
   }
   const text = await res.text();
   return text ? (JSON.parse(text) as T) : (undefined as unknown as T);

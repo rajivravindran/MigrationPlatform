@@ -8,6 +8,7 @@ pub mod job_source;
 pub mod license_server;
 pub mod middleware;
 pub mod routes;
+pub mod row_corrections;
 pub mod rule_template_types;
 pub mod sampling;
 pub mod security;
@@ -28,6 +29,7 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::files::router())
         .merge(routes::connectors::router())
         .merge(routes::jobs::router())
+        .merge(routes::row_corrections::router())
         .merge(routes::secrets::router())
         .merge(routes::batches::router())
         .merge(routes::schedules::router())

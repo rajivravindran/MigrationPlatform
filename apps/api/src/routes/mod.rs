@@ -10,6 +10,7 @@ pub mod llm;
 pub mod metrics;
 pub mod openapi;
 pub mod plans;
+pub mod row_corrections;
 pub mod schedules;
 pub mod secrets;
 pub mod specs;

@@ -177,3 +177,67 @@ func TestPGWatchedObjectIdentityIsPerSchedule(t *testing.T) {
 		t.Fatalf("legacy job must be reused: %+v", out)
 	}
 }
+
+// UX-04: a correction retry reads its stored revision, labels the outcome with
+// it and settles its request once; a plain retry reads the current input.
+func TestPGCorrectionRevisionsAndRetryRequests(t *testing.T) {
+	pool := testdb.New(t)
+	org, tpl := testdb.Seed(t, pool)
+	job := testdb.Job(t, pool, org, tpl, "failed", "wf-correction")
+	ctx := context.Background()
+	a := pgActivities(pool)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO job_rows (job_id, row_index, status, row_json) VALUES ($1, 0, 'failed', '{"email":"old"}')`, job)
+	exec(`INSERT INTO job_row_input_revisions (job_id, row_index, revision, base_revision, row_json) VALUES
+		($1, 0, 0, NULL, '{"email":"old"}'), ($1, 0, 1, 0, '{"email":"new"}')`, job)
+	var retryID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO job_row_retries (job_id, row_index, request_id, input_revision, mode, prior_evidence)
+		VALUES ($1, 0, 'req-1', 1, 'resume', '{}') RETURNING id`, job).Scan(&retryID); err != nil {
+		t.Fatal(err)
+	}
+
+	rev := 1
+	state, err := a.LoadRowState(ctx, LoadRowStateInput{JobID: job, RowIndex: 0, InputRevision: &rev})
+	if err != nil || !state.Found || state.Row["email"] != "new" || state.InputRevision == nil || *state.InputRevision != 1 {
+		t.Fatalf("revision 1 = %+v, %v", state, err)
+	}
+	missing := 9
+	if state, err := a.LoadRowState(ctx, LoadRowStateInput{JobID: job, RowIndex: 0, InputRevision: &missing}); err != nil || state.Found {
+		t.Fatalf("missing revision = %+v, %v", state, err)
+	}
+	if state, err := a.LoadRowState(ctx, LoadRowStateInput{JobID: job, RowIndex: 0}); err != nil || state.Row["email"] != "old" || state.InputRevision != nil {
+		t.Fatalf("current input before the correction ran = %+v, %v", state, err)
+	}
+
+	persist := func(status string) {
+		t.Helper()
+		if err := a.PersistOutcome(ctx, PersistOutcomeInput{
+			JobID: job, RowIndex: 0, Status: status, AttemptID: "run-" + status, LastError: "status 422",
+			Row: map[string]any{"email": "new"}, Payload: map[string]any{"email": "new"}, InputRevision: &rev, RowRetryID: retryID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	persist("failed")
+	persist("succeeded") // a later outcome must not rewrite the settled request
+	var reqStatus, lastErr string
+	if err := pool.QueryRow(ctx, `SELECT status, last_error FROM job_row_retries WHERE id = $1`, retryID).Scan(&reqStatus, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if reqStatus != "failed" || lastErr != "status 422" {
+		t.Fatalf("request settled as %q (%q)", reqStatus, lastErr)
+	}
+	state, err = a.LoadRowState(ctx, LoadRowStateInput{JobID: job, RowIndex: 0})
+	if err != nil || state.Row["email"] != "new" || state.InputRevision == nil || *state.InputRevision != 1 {
+		t.Fatalf("current input after the correction ran = %+v, %v", state, err)
+	}
+	var original string
+	if err := pool.QueryRow(ctx, `SELECT row_json->>'email' FROM job_row_input_revisions WHERE job_id = $1 AND revision = 0`, job).Scan(&original); err != nil || original != "old" {
+		t.Fatalf("original record = %q, %v", original, err)
+	}
+}

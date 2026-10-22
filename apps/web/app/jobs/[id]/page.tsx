@@ -9,6 +9,7 @@ import { toast } from "sonner";
 
 import { Chip, JsonView, Panel, Stat, StatRow, Tabs, Tag, relativeTime } from "@/components/ops";
 import { Button, ErrorState, LoadingState, formatDateTime } from "@/components/ui";
+import { CorrectionAttempts, CorrectionPanel } from "@/components/row-correction";
 import { apiDownload, apiFetch, eventStream } from "@/lib/api";
 import { migrationIdentity, outcomeLabel, templateNameIndex } from "@/lib/identity";
 import { formatBytes, sourceSummary, type JobSource } from "@/lib/job-source";
@@ -29,6 +30,8 @@ type Job = {
   last_error?: string | null;
   export_status?: "pending" | "succeeded" | "failed" | null;
   export_error?: string | null;
+  /** `test` executions accept source corrections (UX-04). */
+  execution_mode?: "standard" | "test";
 };
 
 type JobRow = {
@@ -40,6 +43,8 @@ type JobRow = {
   payload_json?: unknown;
   response_json?: unknown;
   updated_at?: string;
+  /** Input revision the outcome came from; null is the record as read. */
+  input_revision?: number | null;
 };
 
 type JobRowStep = {
@@ -140,13 +145,14 @@ function durationLabel(start?: string, end?: string) {
 
 /* ----- Inline inspector ----- */
 
-type InspectorTab = "request" | "response" | "source" | "attempts";
+type InspectorTab = "request" | "response" | "source" | "attempts" | "correct";
 
 function Inspector({
   jobId,
   row,
   purpose,
   templateVersion,
+  testMode,
   onRetry,
   onNextFailed,
   hasNextFailed
@@ -155,6 +161,7 @@ function Inspector({
   row: JobRow;
   purpose: string;
   templateVersion?: number | null;
+  testMode: boolean;
   onRetry: (opts: { fromStart?: boolean; confirmNotApplied?: boolean }) => void;
   onNextFailed: () => void;
   hasNextFailed: boolean;
@@ -175,6 +182,7 @@ function Inspector({
   const url = multi ? current?.request_url : undefined;
   const http = multi ? current?.response_status : httpStatusFromError(row.last_error);
   const sent = row.status !== "pending";
+  const correctable = testMode && (row.status === "failed" || row.status === "unresolved");
 
   return (
     <div className="border-t border-slate-200 bg-slate-50/60 px-5 py-4" id={`${idBase}-inspector`}>
@@ -188,15 +196,25 @@ function Inspector({
             <div className="text-[15px] text-slate-950">{row.status === "succeeded" ? "The destination accepted this record." : "This record has not been sent yet."}</div>
           )}
           <div className="mt-0.5 text-[13px] text-slate-500">
+            {testMode ? (
+              <span className="mr-2 align-middle">
+                <Tag>Test mode</Tag>
+              </span>
+            ) : null}
             Row {row.row_index} · {purpose}
             {templateVersion ? ` v${templateVersion}` : ""}
             {multi ? ` · Step ${(current?.step_index ?? 0) + 1} of ${steps.length}` : " · 1 step"}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
+          {correctable ? (
+            <Button size="sm" onClick={() => setTab("correct")} data-testid="edit-and-retry">
+              Edit and retry
+            </Button>
+          ) : null}
           {row.status === "failed" ? (
             <>
-              <Button size="sm" onClick={() => onRetry({})}>Retry this row</Button>
+              <Button size="sm" variant={correctable ? "secondary" : "default"} onClick={() => onRetry({})}>Retry this row</Button>
               <Button
                 size="sm"
                 variant="secondary"
@@ -229,7 +247,8 @@ function Inspector({
             { id: "request", label: "Request" },
             { id: "response", label: "Response" },
             { id: "source", label: "Source" },
-            { id: "attempts", label: "Attempts", count: row.attempts }
+            { id: "attempts", label: "Attempts", count: row.attempts },
+            ...(correctable ? [{ id: "correct" as const, label: "Edit & retry" }] : [])
           ]}
         />
       </div>
@@ -301,7 +320,7 @@ function Inspector({
         {tab === "source" ? (
           <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div>
-              <div className="mb-2 text-[13px] text-slate-500">Original columns</div>
+              <div className="mb-2 text-[13px] text-slate-500">{row.input_revision ? `Columns as last sent (corrected, revision ${row.input_revision})` : "Original columns"}</div>
               {row.row_json && Object.keys(row.row_json).length ? (
                 <dl className="divide-y divide-slate-200 rounded-md border border-slate-300 bg-slate-50">
                   {Object.entries(row.row_json).map(([k, v]) => (
@@ -336,10 +355,12 @@ function Inspector({
               ))}
             </ol>
             <p className="mt-2 text-xs text-slate-500">
-              Only the latest attempt&apos;s request and response are retained per step; earlier attempts are counted, not stored. An input revision history will appear here once source corrections are supported.
+              The Request and Response tabs show the latest attempt per step. A retry from corrected input keeps the evidence it replaced; those retries are listed below with their input revision.
             </p>
+            <CorrectionAttempts jobId={jobId} rowIndex={row.row_index} />
           </div>
         ) : null}
+        {tab === "correct" && correctable ? <CorrectionPanel jobId={jobId} rowIndex={row.row_index} onRetried={() => setTab("attempts")} /> : null}
       </div>
     </div>
   );
@@ -476,6 +497,11 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+          {job.execution_mode === "test" ? (
+            <span title="Test execution: failed rows can be corrected and retried one at a time" data-testid="test-mode">
+              <Tag>Test mode</Tag>
+            </span>
+          ) : null}
           <span data-testid="job-status" data-status={job.status} title={`Status: ${job.status}`}>
             <Chip tone={outcome.tone}>{outcome.label}</Chip>
           </span>
@@ -622,6 +648,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
                         row={r}
                         purpose={identity.purpose}
                         templateVersion={identity.templateVersion}
+                        testMode={job.execution_mode === "test"}
                         onRetry={(opts) => retryOne.mutate({ rowIndex: r.row_index, ...opts })}
                         hasNextFailed={!!next}
                         onNextFailed={() => next && openRow(next.r, next.i)}

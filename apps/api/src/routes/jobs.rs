@@ -43,9 +43,9 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Columns on `jobs` that map to [`JobRow`], including batch provenance.
-const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error";
+const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error, execution_mode";
 
-const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file";
+const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.execution_mode, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file";
 
 #[derive(sqlx::FromRow)]
 struct JobJoinRow {
@@ -71,6 +71,11 @@ impl JobJoinRow {
 pub struct JobCreate {
     pub rule_template_id: i64,
     pub source_ref: Value,
+    /// `standard` (default) or `test`. A test execution allows failed rows
+    /// to be corrected and retried one at a time (UX-04); the mode cannot be
+    /// changed after submission.
+    #[serde(default)]
+    pub execution_mode: Option<String>,
 }
 
 async fn create_job(
@@ -80,6 +85,8 @@ async fn create_job(
 ) -> ApiResult<Json<JobRow>> {
     require_role(&claims, &["admin", "editor", "operator"])?;
     crate::security::license::require_licensed()?;
+    let execution_mode =
+        crate::row_corrections::parse_execution_mode(req.execution_mode.as_deref())?;
 
     let tpl_version =
         crate::admission::admit_template(&state.db, claims.org, req.rule_template_id, None)
@@ -112,8 +119,8 @@ async fn create_job(
     // Insert the job first so the workflow input can carry the real job id
     // (row/step outcomes are keyed by it).
     let mut row: JobRow = sqlx::query_as(&format!(
-        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by)
-         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6)
+        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by, execution_mode)
+         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7)
          RETURNING {JOB_COLS}"
     ))
     .bind(claims.org)
@@ -122,6 +129,7 @@ async fn create_job(
     .bind(&source_ref)
     .bind(&workflow_id)
     .bind(created_by)
+    .bind(execution_mode)
     .fetch_one(&state.db)
     .await?;
 
@@ -209,7 +217,7 @@ async fn start_job(
 }
 
 /// True when the bridge refused the connection, so no workflow can exist.
-fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
+pub(crate) fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>()
         .is_some_and(reqwest::Error::is_connect)
 }
@@ -752,7 +760,7 @@ async fn list_rows(
     let cursor = q.cursor.unwrap_or(-1);
     let items: Vec<JobRowDetail> = if let Some(status) = q.status {
         sqlx::query_as(
-            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at
+            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at, input_revision
              FROM job_rows WHERE job_id = $1 AND row_index > $2 AND status = $3::row_status ORDER BY row_index ASC LIMIT $4",
         )
         .bind(id)
@@ -763,7 +771,7 @@ async fn list_rows(
         .await?
     } else {
         sqlx::query_as(
-            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at
+            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at, input_revision
              FROM job_rows WHERE job_id = $1 AND row_index > $2 ORDER BY row_index ASC LIMIT $3",
         )
         .bind(id)
@@ -850,7 +858,7 @@ async fn retry_target(state: &AppState, org: i64, id: i64) -> ApiResult<RetryTar
     })
 }
 
-fn retry_workflow_id(job_workflow_id: &str) -> String {
+pub(crate) fn retry_workflow_id(job_workflow_id: &str) -> String {
     format!("{job_workflow_id}-retry")
 }
 
