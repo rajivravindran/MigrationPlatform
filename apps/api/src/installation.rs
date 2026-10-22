@@ -46,6 +46,14 @@ impl Environment {
     }
 }
 
+impl Environment {
+    /// UAT and Production activate a release only after an admin approval
+    /// (docs/promotion.md).
+    pub fn requires_approval(self) -> bool {
+        !matches!(self, Environment::Development)
+    }
+}
+
 impl fmt::Display for Environment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -113,6 +121,20 @@ pub async fn ensure(db: &PgPool, configured: Option<&str>) -> Result<Installatio
     }
     tx.commit().await?;
     Ok(installation)
+}
+
+/// The environment recorded for this database. This, not the configured
+/// value, is authoritative: an installation started without
+/// INSTALLATION_ENVIRONMENT keeps the environment it was recorded with, so a
+/// Production database can never be treated as Development.
+pub async fn current(db: &PgPool) -> Result<Environment> {
+    let env: Option<String> = sqlx::query_scalar("SELECT environment FROM installation")
+        .fetch_optional(db)
+        .await?;
+    match env {
+        Some(env) => Environment::parse(&env),
+        None => bail!("installation environment is not recorded; the API records it at startup"),
+    }
 }
 
 #[cfg(test)]

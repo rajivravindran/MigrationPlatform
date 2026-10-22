@@ -140,6 +140,9 @@ fn check_declared_type(declared: &str, v: &Value) -> Option<String> {
     })
 }
 
+/// A corrected record and the columns that changed.
+pub type Corrected = (Map<String, Value>, Vec<String>);
+
 /// Apply `values` to `base`, the input revision being corrected. Only
 /// existing columns may be edited, a non-empty value keeps its JSON kind
 /// (text stays text), declared source types are enforced, and at least one
@@ -148,7 +151,7 @@ pub fn apply_edits(
     base: &Map<String, Value>,
     values: &Map<String, Value>,
     declared: &BTreeMap<String, String>,
-) -> Result<(Map<String, Value>, Vec<String>), Vec<FieldError>> {
+) -> Result<Corrected, Vec<FieldError>> {
     let mut errors = Vec::new();
     let mut next = base.clone();
     let mut changed = Vec::new();

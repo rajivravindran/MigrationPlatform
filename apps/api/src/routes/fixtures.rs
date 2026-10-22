@@ -221,10 +221,7 @@ async fn save_fixture(
         "template_fixture",
         Some(row.id.to_string()),
         if before.is_some() { "update" } else { "create" },
-        before
-            .map(|b| serde_json::to_value(b))
-            .transpose()?
-            .as_ref(),
+        before.map(serde_json::to_value).transpose()?.as_ref(),
         Some(&serde_json::to_value(&row)?),
     )
     .await?;

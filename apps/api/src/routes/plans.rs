@@ -93,7 +93,7 @@ const PLAN_COLS: &str =
     "id, org_id, plan_key, version, name, description, status, created_at, published_at, updated_at,
      campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = plans.campaign_id) AS campaign_name, environment";
 
-const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position, dependency_version";
+pub(crate) const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position, dependency_version";
 
 /// Live state of one step across every run of the plan (all versions) in
 /// the plan's campaign and environment.
@@ -341,7 +341,7 @@ async fn load_steps(db: &sqlx::PgPool, plan_id: i64) -> ApiResult<Vec<StepInput>
     .await?)
 }
 
-async fn write_steps(
+pub(crate) async fn write_steps(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     plan_id: i64,
     steps: &[StepInput],

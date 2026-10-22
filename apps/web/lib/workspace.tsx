@@ -62,7 +62,7 @@ export function workspacesFor(role: Me["role"] | undefined): Workspace[] {
   }
 }
 
-export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "settings" | "exceptions" };
+export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "releases" | "settings" | "exceptions" };
 
 /** Sidebar areas per workspace, most-used first. */
 export function navFor(ws: Workspace): NavItem[] {
@@ -81,7 +81,8 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/", label: "Overview", icon: "overview" },
         { href: "/templates", label: "Templates", icon: "templates" },
         { href: "/jobs", label: "Test runs", icon: "migrations" },
-        { href: "/connectors", label: "Sources", icon: "connectors" }
+        { href: "/connectors", label: "Sources", icon: "connectors" },
+        { href: "/releases", label: "Releases", icon: "releases" }
       ];
     case "coordinator":
       return [
@@ -105,6 +106,7 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/connectors", label: "Connectors", icon: "connectors" },
         { href: "/templates", label: "Templates", icon: "templates" },
         { href: "/schedules", label: "Schedules", icon: "schedules" },
+        { href: "/releases", label: "Releases", icon: "releases" },
         { href: "/settings", label: "Settings", icon: "settings" }
       ];
   }

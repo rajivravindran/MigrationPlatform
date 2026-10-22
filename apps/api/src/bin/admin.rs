@@ -12,10 +12,16 @@ use migration_api::telemetry;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    // Offline verification for CI: no env file, and nothing but the report on
+    // stdout (tracing logs to stdout), so `--json` output stays valid JSON.
+    if args.first().map(String::as_str) == Some("release-verify") {
+        return release_verify(&args[1..]);
+    }
+
     dotenvy::dotenv().ok();
     telemetry::init_tracing("migration-admin", None).ok();
 
-    let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
         print_help();
         return Ok(());
@@ -41,6 +47,8 @@ async fn main() -> Result<()> {
         "create-user" => create_user(&cfg, &args[1..]).await,
         "upsert-secret" => upsert_secret(&cfg, &args[1..]).await,
         "merge-cursors" => merge_cursors(&cfg, &args[1..]).await,
+        "release-export" => release_export(&cfg, &args[1..]).await,
+        "release-import" => release_import(&cfg, &args[1..]).await,
         other => bail!("unknown subcommand {other}; run `admin help` for usage"),
     }
 }
@@ -63,6 +71,15 @@ fn print_help() {
                          (--require-heartbeat needs --fingerprint; the install must then
                           reach the license server every 24h, with 72h offline grace)
     admin license-verify --file <license.json> [--public-key <public.pem>]
+    admin release-export --org <id> --actor <email> [--template <key>]... [--plan <key>]...
+                         [--all] [--fixtures <fixtures.json>] [--label <text>] [--commit <sha>]
+                         --out <bundle.json>   (or --out-dir <dir>: writes sha256-<hex>.json)
+    admin release-import --org <id> --actor <admin email> --file <bundle.json> [--commit <sha>]
+                         (verifies and records the release; approval and activation happen
+                          in the API/UI so they stay server-enforced and audited)
+    admin release-verify --file <bundle.json> [--json] [--digest-addressed]
+                         (offline: format, schema, checksums, digest, fixtures, compatibility;
+                          --digest-addressed also requires the file name sha256-<hex>.json)
 "#
     );
 }
@@ -462,5 +479,205 @@ async fn merge_cursors(cfg: &Config, args: &[String]) -> Result<()> {
         println!("connector {id}: {added} per-schedule entries folded into cursor.seen");
     }
     println!("{merged_connectors} connector(s) updated");
+    Ok(())
+}
+
+fn flag_values(
+    args: &[String],
+    allowed_single: &[&str],
+    allowed_multi: &[&str],
+    switches: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<String>>> {
+    let mut out: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if switches.contains(&a) {
+            out.entry(a.to_string()).or_default().push(String::new());
+            i += 1;
+        } else if allowed_single.contains(&a) || allowed_multi.contains(&a) {
+            let v = args
+                .get(i + 1)
+                .with_context(|| format!("{a} needs a value"))?;
+            let e = out.entry(a.to_string()).or_default();
+            if allowed_single.contains(&a) && !e.is_empty() {
+                bail!("{a} given twice");
+            }
+            e.push(v.clone());
+            i += 2;
+        } else {
+            bail!("unknown flag {a}");
+        }
+    }
+    Ok(out)
+}
+
+fn one(flags: &std::collections::HashMap<String, Vec<String>>, name: &str) -> Option<String> {
+    flags.get(name).and_then(|v| v.first()).cloned()
+}
+
+/// Offline bundle verification for CI: needs no database or deployment env.
+fn release_verify(args: &[String]) -> Result<()> {
+    use migration_api::releases::bundle;
+    let flags = flag_values(args, &["--file"], &[], &["--json", "--digest-addressed"])?;
+    let file = one(&flags, "--file").context("--file required")?;
+    let raw = std::fs::read(&file).with_context(|| format!("reading {file}"))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&raw).with_context(|| format!("{file} is not JSON"))?;
+    let mut report = bundle::verify_bundle(&value);
+    if flags.contains_key("--digest-addressed") {
+        let base = std::path::Path::new(&file)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let want = report
+            .computed_digest
+            .as_deref()
+            .map(|d| format!("{}.json", d.replace(':', "-")))
+            .unwrap_or_default();
+        if base != want {
+            report.problems.push(format!(
+                "file name {base:?} is not digest-addressed; expected {want:?}"
+            ));
+            report.ok = false;
+        }
+    }
+    if flags.contains_key("--json") {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{} digest={} templates={:?} plans={:?} fixtures={} transforms={}",
+            if report.ok { "VALID" } else { "INVALID" },
+            report.computed_digest.as_deref().unwrap_or("-"),
+            report.summary.templates,
+            report.summary.plans,
+            report.summary.fixtures,
+            report.summary.transforms,
+        );
+        for w in &report.warnings {
+            println!("warning: {w}");
+        }
+        for p in &report.problems {
+            println!("problem: {p}");
+        }
+    }
+    if !report.ok {
+        bail!("bundle {file} failed verification");
+    }
+    Ok(())
+}
+
+async fn release_actor(
+    pool: &sqlx::PgPool,
+    org: i64,
+    email: &str,
+    roles: &[&str],
+) -> Result<migration_api::releases::store::Actor> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT id, role::text FROM users WHERE org_id = $1 AND email = $2 AND NOT disabled",
+    )
+    .bind(org)
+    .bind(email)
+    .fetch_optional(pool)
+    .await?;
+    let (id, role) = row.with_context(|| format!("no active user {email} in org {org}"))?;
+    if !roles.contains(&role.as_str()) {
+        bail!("{email} is {role}; this needs one of {roles:?}");
+    }
+    Ok(migration_api::releases::store::Actor {
+        id,
+        email: Some(email.to_string()),
+    })
+}
+
+async fn release_export(cfg: &Config, args: &[String]) -> Result<()> {
+    use migration_api::releases::store;
+    let flags = flag_values(
+        args,
+        &[
+            "--org",
+            "--actor",
+            "--fixtures",
+            "--label",
+            "--commit",
+            "--out",
+            "--out-dir",
+        ],
+        &["--template", "--plan"],
+        &["--all"],
+    )?;
+    let org: i64 = one(&flags, "--org").context("--org required")?.parse()?;
+    let email = one(&flags, "--actor").context("--actor required")?;
+    let fixtures = match one(&flags, "--fixtures") {
+        Some(f) => serde_json::from_str(&std::fs::read_to_string(&f)?)
+            .with_context(|| format!("{f}: expected a JSON array of fixtures"))?,
+        None => Vec::new(),
+    };
+    let req = store::ExportRequest {
+        templates: flags.get("--template").cloned().unwrap_or_default(),
+        plans: flags.get("--plan").cloned().unwrap_or_default(),
+        all: flags.contains_key("--all"),
+        fixtures,
+        label: one(&flags, "--label"),
+        commit: one(&flags, "--commit"),
+    };
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&cfg.database_url)
+        .await?;
+    let actor = release_actor(&pool, org, &email, &["admin", "editor"]).await?;
+    let key = MasterKey::from_env_value(&cfg.master_key)?;
+    let bundle = store::export_bundle(&pool, &key, cfg, org, &actor, &req)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let digest = bundle["digest"].as_str().unwrap_or_default().to_string();
+    let out = match (one(&flags, "--out"), one(&flags, "--out-dir")) {
+        (Some(path), None) => path,
+        (None, Some(dir)) => {
+            std::fs::create_dir_all(&dir)?;
+            format!("{dir}/{}.json", digest.replace(':', "-"))
+        }
+        _ => bail!("give exactly one of --out or --out-dir"),
+    };
+    std::fs::write(&out, serde_json::to_string_pretty(&bundle)? + "\n")?;
+    println!("release {digest} written to {out}");
+    Ok(())
+}
+
+async fn release_import(cfg: &Config, args: &[String]) -> Result<()> {
+    use migration_api::releases::store;
+    let flags = flag_values(args, &["--org", "--actor", "--file", "--commit"], &[], &[])?;
+    let org: i64 = one(&flags, "--org").context("--org required")?.parse()?;
+    let email = one(&flags, "--actor").context("--actor required")?;
+    let file = one(&flags, "--file").context("--file required")?;
+    let bundle: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file)?)
+        .with_context(|| format!("{file} is not JSON"))?;
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&cfg.database_url)
+        .await?;
+    let actor = release_actor(&pool, org, &email, &["admin"]).await?;
+    let outcome = store::import_bundle(
+        &pool,
+        cfg,
+        org,
+        &actor,
+        &bundle,
+        one(&flags, "--commit").as_deref(),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!(
+        "release id={} digest={} status={}{}",
+        outcome.release.id,
+        outcome.release.digest,
+        outcome.release.status,
+        if outcome.already_imported {
+            " (already imported; nothing changed)"
+        } else {
+            ""
+        }
+    );
     Ok(())
 }

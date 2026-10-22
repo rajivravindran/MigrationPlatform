@@ -32,6 +32,9 @@ pub struct Config {
     /// INSTALLATION_ENVIRONMENT: development, uat or production. Recorded in
     /// the database at startup; see `installation::ensure`.
     pub installation_environment: Option<String>,
+    /// Human-readable installation name recorded in release provenance
+    /// (`INSTALLATION_ID`).
+    pub installation_id: String,
 }
 
 impl Config {
@@ -77,6 +80,7 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
+            installation_id: env_default("INSTALLATION_ID", "local"),
         })
     }
 }

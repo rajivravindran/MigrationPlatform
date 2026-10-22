@@ -22,6 +22,7 @@ jobs:
       - run: cargo test --manifest-path apps/api/Cargo.toml --test source_authz -- --ignored
       - run: cargo test --manifest-path apps/api/Cargo.toml --test operations_api -- --ignored
       - run: cargo test --manifest-path apps/api/Cargo.toml --test job_lifecycle -- --ignored
+      - run: cargo test --manifest-path apps/api/Cargo.toml --test releases -- --ignored
 
   go:
     runs-on: ubuntu-latest
