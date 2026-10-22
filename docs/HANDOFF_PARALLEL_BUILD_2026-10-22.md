@@ -1,5 +1,12 @@
 # Handoff — parallel product-plan build (paused 22 October 2026)
 
+> **Status: complete.** All eight workstreams finished and were merged into
+> `plans-dependency-graph` (merge commits `a044554`…`c1f329f`, with the main
+> checkout's work committed as `2debf79`, `4cb38c4`, `23ad543`). Every
+> suite passes on the merged tree. This file is kept as the record of how
+> the build was split; the open items per stage are in
+> `PRODUCT_VISION_AND_DELIVERY_PLAN.md`.
+
 Eight workstreams were started in parallel from the product plan
 (`PRODUCT_VISION_AND_DELIVERY_PLAN.md`, stages P0–P7). Work was paused on
 request. Everything is saved locally; nothing is merged, pushed or published.

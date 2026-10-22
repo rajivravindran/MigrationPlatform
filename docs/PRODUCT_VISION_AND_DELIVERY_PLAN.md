@@ -202,7 +202,7 @@ Read `PRINCIPAL_REVIEW_1cb02cf_2026-10-10.md`, `ARCHITECTURE_REVIEW_2026-10-17.m
 
 Next implementation work is P0 contract repair and P1 schema/API design, accompanied by a clickable role-workspace prototype for user evaluation before replacing the current UI. This planning update changes no application behavior, executes no promotions and does not complete the active product goal.
 
-### P0 progress — 22 October 2026 (orchestrator, local working tree, uncommitted)
+### P0 progress — 22 October 2026 (orchestrator; committed `4cb38c4`)
 
 The eight live-stack scenarios from the 19 October closure record ran on the real stack (Temporal + MinIO + workers + reconciler) against one working-tree revision (`f46cdde` + uncommitted diff, hashes in the record); all pass. They revealed one defect (F5), which is fixed with regression tests. Evidence: [P0 live record](evidence/P0_LIVE_2026-10-22.md), raw JSON in `evidence/raw/P0_LIVE_2026-10-22/`.
 
@@ -226,7 +226,7 @@ Remaining before P0 can be called closed: a schedule-route negative test for A5;
 
 The tested code is committed unchanged as `4cb38c4` (`git diff f46cdde 4cb38c4 -- apps infra | sha256sum` equals the hash recorded in the live evidence).
 
-### P1 progress — 22 October 2026 (local branch, not merged)
+### P1 progress — 22 October 2026 (merged into plans-dependency-graph)
 
 Status: **implemented-unverified**. Unit, route-level (real Postgres) and orchestrator DB-boundary tests pass locally; no real-stack run (Temporal + MinIO + workers) and no browser run of the new UI. Contract: [ADR 0007](adr/0007-campaigns-environments-manifest-v2.md).
 
@@ -255,7 +255,7 @@ Implemented-unverified; unit, Redis-backed, workflow and replay tests pass local
 | One-million-row runs, multi-pod worker loss/resume, bounded memory/history at scale, measured throughput under a fixed quota | not started |
 | Chunk preparation / format-aware resume, preprocessing queue bounds | not started |
 
-### P7 progress — 22 October 2026 (worktree branch, local)
+### P7 progress — 22 October 2026 (merged into plans-dependency-graph)
 
 Status: **implemented-unverified**. Product notifications (BL-006 / R14) and throughput/ETA (BL-008) with the executive numbers they feed. Evidence: [P7](evidence/P7_NOTIFICATIONS_THROUGHPUT.md).
 
