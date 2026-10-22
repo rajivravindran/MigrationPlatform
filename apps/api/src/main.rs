@@ -5,7 +5,7 @@ use tokio::net::TcpListener;
 use tracing::info;
 
 use migration_api::config::Config;
-use migration_api::{build_router, routes, security, state, telemetry, temporal};
+use migration_api::{build_router, installation, routes, security, state, telemetry, temporal};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -46,6 +46,11 @@ async fn main() -> anyhow::Result<()> {
         .run(&db_pool)
         .await
         .context("running migrations")?;
+
+    let installation = installation::ensure(&db_pool, cfg.installation_environment.as_deref())
+        .await
+        .context("recording installation environment")?;
+    info!(environment = %installation.environment, installation_id = %installation.installation_id, "installation");
 
     let redis = redis::Client::open(cfg.redis_url.clone()).context("parsing redis url")?;
     let temporal_client = temporal::TemporalClient::new(

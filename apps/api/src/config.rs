@@ -29,6 +29,9 @@ pub struct Config {
     pub jwt_issuer: String,
     pub jwt_audience: String,
     pub db_max_connections: u32,
+    /// INSTALLATION_ENVIRONMENT: development, uat or production. Recorded in
+    /// the database at startup; see `installation::ensure`.
+    pub installation_environment: Option<String>,
 }
 
 impl Config {
@@ -70,6 +73,10 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(16),
+            installation_environment: env::var("INSTALLATION_ENVIRONMENT")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
         })
     }
 }

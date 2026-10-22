@@ -10,6 +10,7 @@ import { StageGraph, type GraphNode } from "@/components/dependency/StageGraph";
 import { Breadcrumbs, Button, Card, FormField, Input, PageHeader, Select } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
 import { buildManifest, makeZip, stageFilePath, validateDraft, wouldCycle, type DraftStage } from "@/lib/package-graph";
+import { SubmissionScope, useCampaign } from "@/lib/campaign";
 
 type Template = { id: number; template_key: string; name: string; version: number };
 
@@ -22,6 +23,7 @@ export default function BuildPackagePage() {
   const [onStageFailure, setOnStageFailure] = useState<"stop" | "continue">("stop");
   const [stages, setStages] = useState<DraftStage[]>(() => [newStage()]);
   const [submitted, setSubmitted] = useState(false);
+  const { submitTo } = useCampaign();
 
   const templates = useQuery({
     queryKey: ["templates", "published"],
@@ -87,7 +89,7 @@ export default function BuildPackagePage() {
       });
       if (!res.ok) throw new Error(await res.text());
       const { source_ref } = await res.json();
-      return apiFetch<{ id: number }>("/batches", { method: "POST", body: JSON.stringify({ source_ref }) });
+      return apiFetch<{ id: number }>("/batches", { method: "POST", body: JSON.stringify({ source_ref, campaign_id: submitTo?.id }) });
     },
     onSuccess: (batch) => {
       toast.success(`Package #${batch.id} started`);
@@ -196,6 +198,7 @@ export default function BuildPackagePage() {
         <Button variant="secondary" onClick={downloadManifest}>
           <Download className="h-4 w-4" aria-hidden /> Download manifest.json
         </Button>
+        <div className="self-center"><SubmissionScope /></div>
       </div>
     </div>
   );

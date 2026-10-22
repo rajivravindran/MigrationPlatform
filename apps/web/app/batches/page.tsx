@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Button, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { STAGE_STATES, stageState } from "@/lib/package-graph";
+import { useCampaign, withFilter } from "@/lib/campaign";
 
 type Batch = {
   id: number;
@@ -17,14 +18,17 @@ type Batch = {
   started_at?: string;
   finished_at?: string;
   error_message?: string | null;
+  campaign_name?: string | null;
+  manifest_version?: number | null;
 };
 
 type StageSummary = { stage_key: string; status: string; error_message?: string | null };
 
 export default function BatchesPage() {
+  const { listFilter } = useCampaign();
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["batches"],
-    queryFn: () => apiFetch<{ items: Batch[] }>("/batches"),
+    queryKey: ["batches", listFilter],
+    queryFn: () => apiFetch<{ items: Batch[] }>(withFilter("/batches", listFilter)),
     refetchInterval: 5000
   });
   const details = useQueries({
@@ -57,6 +61,7 @@ export default function BatchesPage() {
             <tr>
               <th className="px-3 py-2 text-left">Batch</th>
               <th className="px-3 py-2 text-left">Key</th>
+              <th className="px-3 py-2 text-left">Campaign</th>
               <th className="px-3 py-2 text-left">Source</th>
               <th className="px-3 py-2 text-left">Status</th>
               <th className="px-3 py-2 text-left">Stages</th>
@@ -70,6 +75,7 @@ export default function BatchesPage() {
                   <Link className="text-brand-700 hover:underline" href={`/batches/${b.id}`}>#{b.id}</Link>
                 </td>
                 <td className="px-3 py-2">{b.batch_key ?? "—"}</td>
+                <td className="px-3 py-2 text-slate-600">{b.campaign_name ?? "—"}</td>
                 <td className="px-3 py-2 font-mono text-xs text-slate-600">
                   {b.source_ref?.key ?? "—"}
                 </td>

@@ -51,9 +51,9 @@ and `destination.headers` fields support per-row templating — see
 
 | Method | Path                                       | Role     | Purpose |
 | ------ | ------------------------------------------ | -------- | ------- |
-| GET    | `/jobs`                                    | viewer+  | List with filters: `status`, `template_id`, `schedule_id`. Each item includes `batch_id` and a `source` summary (filename, package vs stage file, size, etag). |
-| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref }`. |
-| GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary and `batch_id`. |
+| GET    | `/jobs`                                    | viewer+  | List with filters: `status`, `campaign_id`. Each item includes `batch_id`, `campaign_id`, `campaign_name`, `environment` and a `source` summary (filename, package vs stage file, size, etag). |
+| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id? }`; without `campaign_id` the job is recorded in the organization's default campaign. Another organization's campaign is `400`. |
+| GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign and environment. |
 | POST   | `/jobs/{id}/pause`                         | operator | Signal Temporal to pause. |
 | POST   | `/jobs/{id}/resume`                        | operator | Resume a paused job. |
 | POST   | `/jobs/{id}/cancel`                        | operator | Cancel; rows in-flight finish. |
@@ -87,6 +87,76 @@ The stored and dispatched reference is canonical:
 `{type, source_id, bucket, key, filename, size, sha256, etag}`. The worker
 re-checks ownership and the object's ETag/size before reading; a changed
 object fails the job with `SourceChanged` instead of reading different bytes.
+
+## Campaigns and installation (P1)
+
+Every job, package (`batch`), plan, plan run and plan intake records the
+campaign it was submitted to and the installation environment it ran in
+(ADR 0007). Dependency completion between plan steps is scoped to campaign +
+environment + dependency version.
+
+| Method | Path               | Role     | Notes |
+| ------ | ------------------ | -------- | ----- |
+| GET    | `/installation`    | viewer+  | `{ installation_id, environment, configured_at }`. `environment` ∈ `development`, `uat`, `production`, set by the `INSTALLATION_ENVIRONMENT` env var and recorded at first start; a later mismatch stops the API. Not settable through the API. |
+| GET    | `/campaigns`       | viewer+  | The organization's campaigns (the default campaign first, created on first use) with `jobs`, `batches`, `plans` counts. |
+| POST   | `/campaigns`       | operator, editor, admin | `{ name, campaign_key?, description? }`. The key defaults to a slug of the name (`^[a-z0-9][a-z0-9._-]{0,63}$`); `default` is reserved; a duplicate key is `409`. |
+| GET    | `/campaigns/{id}`  | viewer+  | One campaign; another organization's is `404`. |
+
+Campaign and environment are immutable once recorded. Executions recorded
+before campaigns existed belong to the default campaign; scheduled and
+watched executions currently record the default campaign.
+
+## Packages (batches)
+
+| Method | Path              | Role     | Notes |
+| ------ | ----------------- | -------- | ----- |
+| GET    | `/batches`        | viewer+  | Filters: `status`, `campaign_id`. |
+| POST   | `/batches`        | operator | `{ source_ref, connector_id?, campaign_id? }` for a `.tar.gz`/`.tgz`/`.zip` with a root `manifest.json`. |
+| GET    | `/batches/{id}`   | viewer+  | Batch plus stages. P1 fields: `campaign_id`, `campaign_name`, `environment`, `manifest_version` (1 or 2; `null` before P1 or before admission), `plan_id` (a v2 plan reference), `binding_json` (the pinned form every file runs under: per file `sha256`, `template {key, id, version, digest}`, `requires`, `provides`, `dependsOn`, `onFailure`). Stages add `sha256`, `template_digest`, `requires`, `provides`. |
+
+`manifest.json` version 1 is unchanged (stages run in array order without
+`dependsOn`, as a DAG with it). Version 2:
+
+```json
+{
+  "version": 2,
+  "packageKey": "wave-1-subscriptions",
+  "plan": {"key": "<plan_key>", "version": "1"},
+  "files": [
+    {"id": "customers", "path": "customers.csv", "sha256": "<hex>",
+     "template": {"key": "customers", "version": 1},
+     "provides": [{"key": "customers", "version": "1"}]},
+    {"id": "subscriptions", "path": "subscriptions.csv", "sha256": "<hex>",
+     "template": {"key": "subscriptions", "version": 3, "digest": "<hex>"},
+     "requires": [{"key": "customers", "version": "1"}],
+     "provides": [{"key": "subscriptions", "version": "1"}],
+     "onFailure": "stop"}
+  ]
+}
+```
+
+`plan` is optional; `template.digest` is optional (sha256 of the bound
+version's stored definition, provisional until release bundles). Admission
+quarantines the archive when: the version is not 1 or 2; a field is unknown
+or invalid; ids or paths repeat; a file is missing or its sha256 differs; an
+archive entry appears twice; a pinned template version is not published or
+its digest differs; two files provide the same key and version; a
+requirement matches only another version, its own file, or forms a cycle; a
+requirement is provided by no file in the package (prerequisites from earlier
+packages are not supported yet); or the plan reference is missing,
+unpublished or in another campaign. Without requires/provides edges files
+run in array order.
+
+## Plans
+
+See [PLANS.md](./PLANS.md). P1 additions: `POST /plans` accepts
+`campaign_id` (fixed at creation, copied to every revision); `GET /plans`
+accepts `?campaign_id=`; plans carry `campaign_id`, `campaign_name`,
+`environment`; steps accept `dependency_version` (default `"1"`);
+`step_status[].completed` counts only completions in the plan's campaign and
+environment at the version this plan version requires, and
+`completed_versions` lists every version the step completed at.
+`POST /plans/{id}/runs` refuses a `campaign_id` other than the plan's.
 
 ## Files
 

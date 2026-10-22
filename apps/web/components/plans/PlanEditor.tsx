@@ -11,6 +11,7 @@ import { Button, Card, FormField, Input, Select, Textarea } from "@/components/u
 import { apiFetch } from "@/lib/api";
 import { SAFE_STAGE_ID, wouldCycle } from "@/lib/package-graph";
 import { ruleText, type CompletionRule, type Plan, type PlanDetail, type PlanStep } from "@/lib/plans";
+import { SubmissionScope, useCampaign } from "@/lib/campaign";
 
 type Template = { id: number; template_key: string; name: string; version: number; schema_json?: { source?: { type?: string } } };
 
@@ -23,6 +24,8 @@ type DraftStep = {
   rule: CompletionRule;
   maxPct: string;
   position?: XY | null;
+  /** Version of what this step provides to the steps that wait for it. */
+  dependencyVersion: string;
 };
 
 let nextUid = 0;
@@ -33,7 +36,8 @@ const blankStep = (): DraftStep => ({
   defaultTemplateKey: "",
   filePattern: "",
   rule: "strict",
-  maxPct: "5"
+  maxPct: "5",
+  dependencyVersion: "1"
 });
 
 function fromPlan(steps: PlanStep[]): DraftStep[] {
@@ -45,7 +49,8 @@ function fromPlan(steps: PlanStep[]): DraftStep[] {
     filePattern: s.file_pattern ?? "",
     rule: s.completion_rule,
     maxPct: String(s.max_failed_pct ?? 5),
-    position: s.position ?? null
+    position: s.position ?? null,
+    dependencyVersion: s.dependency_version ?? "1"
   }));
   const uidOf = new Map(drafts.map((d) => [d.key, d.uid]));
   steps.forEach((s, i) => (drafts[i].dependsOn = s.depends_on.map((k) => uidOf.get(k)!).filter(Boolean)));
@@ -69,7 +74,9 @@ function problemsOf(name: string, steps: DraftStep[]): Map<string, string> {
             ? "Allowed failures must be a percentage from 0 to 100."
             : s.filePattern.includes("/")
               ? "A file pattern matches a file name, not a folder (e.g. accounts_*.csv)."
-              : null;
+              : !SAFE_STAGE_ID.test(s.dependencyVersion) || s.dependencyVersion.length > 64
+                ? "Dependency version: letters, digits, '.', '_' or '-', e.g. 1 or 2026.1."
+                : null;
     if (issue) out.set(s.uid, issue);
     seen.add(s.key);
   }
@@ -82,6 +89,7 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
   const [description, setDescription] = useState(existing?.plan.description ?? "");
   const [steps, setSteps] = useState<DraftStep[]>(() => (existing?.steps.length ? fromPlan(existing.steps) : [blankStep()]));
   const [submitted, setSubmitted] = useState(false);
+  const { submitTo } = useCampaign();
 
   const templates = useQuery({
     queryKey: ["templates", "published"],
@@ -132,8 +140,11 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
         file_pattern: s.filePattern.trim() || null,
         completion_rule: s.rule,
         max_failed_pct: s.rule === "max_failed_pct" ? Number(s.maxPct) : null,
-        position: s.position ?? null
-      }))
+        position: s.position ?? null,
+        dependency_version: s.dependencyVersion
+      })),
+      // A plan's campaign is fixed when it is created.
+      ...(existing ? {} : { campaign_id: submitTo?.id })
     };
   };
 
@@ -221,12 +232,15 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
                   </Button>
                 </div>
               </div>
-              <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_2.3fr]">
+              <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_0.8fr_1.5fr]">
                 <FormField label="Dependents may start when">
                   <Select value={s.rule} onChange={(e) => update(s.uid, { rule: e.target.value as CompletionRule })}>
                     <option value="strict">Every record succeeded</option>
                     <option value="max_failed_pct">Failures are within a percentage</option>
                   </Select>
+                </FormField>
+                <FormField label="Dependency version" hint="Bump it when steps that wait for this one must not accept runs completed at an earlier version.">
+                  <Input value={s.dependencyVersion} onChange={(e) => update(s.uid, { dependencyVersion: e.target.value.trim() })} className="max-w-[10rem]" />
                 </FormField>
                 {s.rule === "max_failed_pct" ? (
                   <FormField label="Allowed failed records (%)" hint="Failed and unresolved records both count. A run that didn't finish never passes.">
@@ -265,6 +279,9 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
         <Button onClick={() => save.mutate(true)} disabled={save.isPending}>Publish plan</Button>
         <Button variant="secondary" onClick={() => save.mutate(false)} disabled={save.isPending}>Save draft</Button>
         <span className="self-center text-sm text-slate-500">Files can run against a plan once it is published. Changing a published plan creates its next version.</span>
+        <div className="basis-full">
+          <SubmissionScope campaign={existing ? { name: existing.plan.campaign_name ?? "not recorded" } : undefined} />
+        </div>
       </div>
     </div>
   );

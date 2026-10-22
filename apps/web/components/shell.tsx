@@ -18,6 +18,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { logout, useMe } from "@/lib/auth";
+import { ENVIRONMENT_LABEL, useCampaign } from "@/lib/campaign";
 import { WORKSPACES, navFor, useWorkspace, type NavItem } from "@/lib/workspace";
 
 const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>> = {
@@ -53,6 +54,95 @@ function initials(email?: string) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
 }
 
+/**
+ * Persistent campaign/environment context (product plan P1). The environment
+ * is the installation's and is only displayed; the campaign scopes lists and
+ * is where new submissions are recorded.
+ */
+function CampaignContextBar() {
+  const me = useMe();
+  const mounted = useMounted();
+  const { campaigns, selected, environment, select, create } = useCampaign();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!mounted || !me.data) return null;
+  const canCreate = me.data.role !== "viewer";
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      await create(name.trim());
+      setName("");
+      setAdding(false);
+    } catch {
+      // the query client reports the error
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-sm" data-testid="campaign-context">
+      {environment ? (
+        <span
+          title="This installation's environment. Development, UAT and Production are separate installations."
+          className={clsx(
+            "inline-flex shrink-0 items-center rounded px-2 py-0.5 text-[11.5px] font-semibold uppercase tracking-wide ring-1",
+            environment === "production" ? "bg-rose-50 text-rose-800 ring-rose-200" : "bg-brand-50 text-brand-700 ring-brand-200"
+          )}
+          data-testid="environment-tag"
+        >
+          {ENVIRONMENT_LABEL[environment]}
+        </span>
+      ) : null}
+      {adding ? (
+        <form onSubmit={submit} className="flex items-center gap-1">
+          <label className="sr-only" htmlFor="new-campaign">New campaign name</label>
+          <input
+            id="new-campaign"
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+            placeholder="Campaign name"
+            className="h-8 w-44 rounded-md border border-slate-300 bg-white px-2 text-sm"
+          />
+          <button type="submit" disabled={busy || !name.trim()} className="h-8 rounded-md bg-brand-500 px-2.5 text-white disabled:opacity-50">
+            Create
+          </button>
+          <button type="button" onClick={() => setAdding(false)} className="h-8 rounded-md px-2 text-slate-500 hover:text-slate-800">
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <>
+          <label className="sr-only" htmlFor="campaign-select">Campaign</label>
+          <select
+            id="campaign-select"
+            value={selected?.id ?? ""}
+            onChange={(e) => select(e.target.value ? Number(e.target.value) : null)}
+            className="h-8 max-w-[14rem] truncate rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900"
+            title="Scopes migration, package and plan lists; new submissions are recorded in this campaign (the default campaign when All campaigns is selected)."
+          >
+            <option value="">All campaigns</option>
+            {campaigns.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {canCreate ? (
+            <button type="button" onClick={() => setAdding(true)} className="hidden h-8 shrink-0 rounded-md px-2 text-slate-600 hover:bg-slate-50 hover:text-slate-900 md:inline-block">
+              New campaign
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Topbar() {
   const pathname = usePathname();
   const inDetail = /^\/(jobs|batches)\/\d+/.test(pathname ?? "");
@@ -63,6 +153,7 @@ export function Topbar() {
           <Mark />
           <span className="hidden sm:inline">Migration Platform</span>
         </Link>
+        <CampaignContextBar />
         <div className="ml-auto flex items-center gap-1 rounded-lg bg-slate-50 p-1 text-sm ring-1 ring-slate-200" role="tablist" aria-label="View">
           <Link
             href="/"

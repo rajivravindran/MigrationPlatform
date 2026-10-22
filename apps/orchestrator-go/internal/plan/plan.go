@@ -79,15 +79,32 @@ func fmtPct(p float64) string {
 }
 
 // Prerequisite is the state of one step a run depends on, across every run
-// of that step in the plan (all versions).
+// of that step in the plan (all plan versions) in the same campaign and
+// environment that provided the required dependency version.
 type Prerequisite struct {
 	Step string
+	// Version is the dependency version the waiting run requires ("" or "1"
+	// for plans that never versioned the step).
+	Version string
 	// Completed: some run of the step met its completion rule.
 	Completed bool
 	// Running: a run of the step is waiting or in progress.
 	Running bool
 	// FailedReason: the latest finished run did not meet the rule (empty if none).
 	FailedReason string
+	// CompletedOtherVersions: dependency versions the step completed at that
+	// do not satisfy Version. Reported so a waiting run says why an existing
+	// completion does not count.
+	CompletedOtherVersions []string
+}
+
+// label names the prerequisite in a reason, with its version when that
+// explains the wait.
+func (p Prerequisite) label() string {
+	if len(p.CompletedOtherVersions) == 0 {
+		return p.Step
+	}
+	return fmt.Sprintf("%s version %s (completed only at version %s)", p.Step, p.Version, strings.Join(p.CompletedOtherVersions, ", "))
 }
 
 // GateDecision is whether a waiting run may start.
@@ -107,10 +124,10 @@ func Gate(prereqs []Prerequisite) GateDecision {
 			continue
 		}
 		if p.FailedReason != "" && !p.Running {
-			blocked = append(blocked, fmt.Sprintf("%s (%s)", p.Step, p.FailedReason))
+			blocked = append(blocked, fmt.Sprintf("%s (%s)", p.label(), p.FailedReason))
 			continue
 		}
-		waiting = append(waiting, p.Step)
+		waiting = append(waiting, p.label())
 	}
 	switch {
 	case len(blocked) > 0:

@@ -11,6 +11,7 @@ import { Button, ErrorState, LoadingState } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { migrationIdentity, outcomeLabel, searchText, templateNameIndex } from "@/lib/identity";
 import type { JobSource } from "@/lib/job-source";
+import { useCampaign, withFilter } from "@/lib/campaign";
 
 type Job = {
   id: number;
@@ -45,7 +46,8 @@ export default function JobsPage() {
     const s = new URLSearchParams(window.location.search).get("status") as Filter | null;
     if (s && FILTERS.some(([f]) => f === s)) setStatus(s);
   }, []);
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => apiFetch<{ items: Job[] }>("/jobs?limit=200"), refetchInterval: 5000 });
+  const { listFilter } = useCampaign();
+  const jobs = useQuery({ queryKey: ["jobs", listFilter], queryFn: () => apiFetch<{ items: Job[] }>(withFilter("/jobs?limit=200", listFilter)), refetchInterval: 5000 });
   const templates = useQuery({ queryKey: ["templates"], queryFn: () => apiFetch<{ items: Template[] }>("/rule-templates"), staleTime: 60_000 });
   const names = useMemo(() => templateNameIndex(templates.data?.items), [templates.data]);
 

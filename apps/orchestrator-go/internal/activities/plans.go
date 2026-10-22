@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/migration-platform/orchestrator/internal/batch"
 	"github.com/migration-platform/orchestrator/internal/plan"
 )
 
@@ -43,20 +44,31 @@ type CheckPlanRunGateOutput struct {
 
 // CheckPlanRunGate evaluates a waiting run's prerequisites and records why it
 // is still waiting (or blocked) on the run, so the plan view can say so.
+//
+// Dependency completion is scoped to campaign + environment + dependency
+// version (product plan, confirmed decisions): a prerequisite counts only
+// runs of the same plan in the waiting run's campaign and environment whose
+// step provided the dependency version this run's plan version requires.
+// Production cannot inherit UAT completion, one campaign cannot satisfy
+// another, and a completion at an older dependency version does not satisfy
+// a plan version that requires a newer one.
 func (a *Activities) CheckPlanRunGate(ctx context.Context, in CheckPlanRunGateInput) (CheckPlanRunGateOutput, error) {
 	var (
-		orgID   int64
-		planKey string
-		status  string
-		deps    []string
+		orgID       int64
+		planID      int64
+		planKey     string
+		status      string
+		campaignID  int64
+		environment *string
+		deps        []string
 	)
 	err := a.d.DB.QueryRow(ctx, `
-		SELECT r.org_id, p.plan_key, r.status, COALESCE(s.depends_on, '{}')
+		SELECT r.org_id, r.plan_id, p.plan_key, r.status, r.campaign_id, r.environment, COALESCE(s.depends_on, '{}')
 		FROM plan_runs r
 		JOIN plans p ON p.id = r.plan_id
 		LEFT JOIN plan_steps s ON s.plan_id = r.plan_id AND s.step_key = r.step_key
 		WHERE r.id = $1`, in.PlanRunID,
-	).Scan(&orgID, &planKey, &status, &deps)
+	).Scan(&orgID, &planID, &planKey, &status, &campaignID, &environment, &deps)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CheckPlanRunGateOutput{Stop: true, Reason: "plan run no longer exists"}, nil
 	}
@@ -67,24 +79,54 @@ func (a *Activities) CheckPlanRunGate(ctx context.Context, in CheckPlanRunGateIn
 		return CheckPlanRunGateOutput{Stop: true, Reason: "plan run is " + status}, nil
 	}
 
+	// The dependency version each prerequisite must have provided, as this
+	// run's (immutable, published) plan version declares it.
+	required := map[string]string{}
+	rows, err := a.d.DB.Query(ctx, `SELECT step_key, dependency_version FROM plan_steps WHERE plan_id = $1 AND step_key = ANY($2)`,
+		planID, deps)
+	if err != nil {
+		return CheckPlanRunGateOutput{}, err
+	}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			rows.Close()
+			return CheckPlanRunGateOutput{}, err
+		}
+		required[k] = v
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return CheckPlanRunGateOutput{}, err
+	}
+
 	prereqs := make([]plan.Prerequisite, 0, len(deps))
 	for _, dep := range deps {
-		p := plan.Prerequisite{Step: dep}
+		version := required[dep]
+		if version == "" {
+			version = "1"
+		}
+		p := plan.Prerequisite{Step: dep, Version: version}
 		var latestStatus, latestReason *string
 		err := a.d.DB.QueryRow(ctx, `
+			WITH runs AS (
+			  SELECT r.id, r.status, r.reason, r.finished_at, ps.dependency_version AS dv
+			  FROM plan_runs r
+			  JOIN plans p ON p.id = r.plan_id
+			  JOIN plan_steps ps ON ps.plan_id = r.plan_id AND ps.step_key = r.step_key
+			  WHERE r.org_id = $1 AND p.plan_key = $2 AND r.step_key = $3
+			    AND r.campaign_id = $4 AND r.environment IS NOT DISTINCT FROM $5
+			)
 			SELECT
-			  EXISTS (SELECT 1 FROM plan_runs r JOIN plans p ON p.id = r.plan_id
-			          WHERE r.org_id = $1 AND p.plan_key = $2 AND r.step_key = $3 AND r.status = 'completed'),
-			  EXISTS (SELECT 1 FROM plan_runs r JOIN plans p ON p.id = r.plan_id
-			          WHERE r.org_id = $1 AND p.plan_key = $2 AND r.step_key = $3 AND r.status IN ('waiting', 'running')),
-			  (SELECT r.status FROM plan_runs r JOIN plans p ON p.id = r.plan_id
-			   WHERE r.org_id = $1 AND p.plan_key = $2 AND r.step_key = $3 AND r.status IN ('completed', 'failed')
-			   ORDER BY r.finished_at DESC NULLS LAST, r.id DESC LIMIT 1),
-			  (SELECT r.reason FROM plan_runs r JOIN plans p ON p.id = r.plan_id
-			   WHERE r.org_id = $1 AND p.plan_key = $2 AND r.step_key = $3 AND r.status IN ('completed', 'failed')
-			   ORDER BY r.finished_at DESC NULLS LAST, r.id DESC LIMIT 1)`,
-			orgID, planKey, dep,
-		).Scan(&p.Completed, &p.Running, &latestStatus, &latestReason)
+			  EXISTS (SELECT 1 FROM runs WHERE dv = $6 AND status = 'completed'),
+			  EXISTS (SELECT 1 FROM runs WHERE dv = $6 AND status IN ('waiting', 'running')),
+			  (SELECT status FROM runs WHERE dv = $6 AND status IN ('completed', 'failed')
+			   ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1),
+			  (SELECT reason FROM runs WHERE dv = $6 AND status IN ('completed', 'failed')
+			   ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1),
+			  COALESCE((SELECT array_agg(DISTINCT dv ORDER BY dv) FROM runs WHERE dv <> $6 AND status = 'completed'), '{}')`,
+			orgID, planKey, dep, campaignID, environment, version,
+		).Scan(&p.Completed, &p.Running, &latestStatus, &latestReason, &p.CompletedOtherVersions)
 		if err != nil {
 			return CheckPlanRunGateOutput{}, fmt.Errorf("prerequisite %s: %w", dep, err)
 		}
@@ -144,11 +186,12 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 		version    *int32
 		srcJSON    []byte
 		jobID      *int64
+		campaignID int64
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT org_id, status, schedule_id, rule_template_id, rule_template_version, source_ref, job_id
+		SELECT org_id, status, schedule_id, rule_template_id, rule_template_version, source_ref, job_id, campaign_id
 		FROM plan_runs WHERE id = $1 FOR UPDATE`, in.PlanRunID,
-	).Scan(&out.OrgID, &status, &scheduleID, &templateID, &version, &srcJSON, &jobID)
+	).Scan(&out.OrgID, &status, &scheduleID, &templateID, &version, &srcJSON, &jobID, &campaignID)
 	if err != nil {
 		return out, fmt.Errorf("load plan run %d: %w", in.PlanRunID, err)
 	}
@@ -173,14 +216,15 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 		return out, nil
 	}
 
+	// The job is recorded in the run's campaign (the plan's).
 	err = tx.QueryRow(ctx, `
 		INSERT INTO jobs (
 			org_id, rule_template_id, rule_template_version, schedule_id,
-			source_ref, status, temporal_workflow_id, started_at
-		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now())
+			source_ref, status, temporal_workflow_id, started_at, campaign_id
+		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7)
 		ON CONFLICT (temporal_workflow_id) DO UPDATE SET updated_at = jobs.updated_at
 		RETURNING id`,
-		out.OrgID, out.RuleTemplateID, out.RuleTemplateVersion, scheduleID, srcJSON, out.WorkflowID,
+		out.OrgID, out.RuleTemplateID, out.RuleTemplateVersion, scheduleID, srcJSON, out.WorkflowID, campaignID,
 	).Scan(&out.JobID)
 	if err != nil {
 		return out, fmt.Errorf("insert plan run job: %w", err)
@@ -316,15 +360,32 @@ func planIntakePrefix(intakeID int64) string {
 }
 
 // StagePlanArchive unpacks an archive that arrived for a plan and stages each
-// manifest file under plan-intakes/<intake>/files/<stage id>/.
+// manifest file under plan-intakes/<intake>/files/<stage id>/. A v2 manifest
+// that names a plan release must name the plan version the archive was
+// submitted to. Requirements no file provides are left to the plan's step
+// dependencies, which govern order for plan archives.
 func (a *Activities) StagePlanArchive(ctx context.Context, in StagePlanArchiveInput) (StagePlanArchiveOutput, error) {
 	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("plan-intake-%d", in.IntakeID))
 	if err != nil {
 		return StagePlanArchiveOutput{}, err
 	}
 	defer os.RemoveAll(arc.tmpRoot)
-	out := StagePlanArchiveOutput{Files: make([]StagedFile, 0, len(arc.manifest.Stages))}
-	for _, st := range arc.manifest.Stages {
+	if ref := arc.pkg.Plan; ref != nil {
+		var key string
+		var version int
+		if err := a.d.DB.QueryRow(ctx, `
+			SELECT p.plan_key, p.version FROM plan_intakes i JOIN plans p ON p.id = i.plan_id
+			WHERE i.id = $1 AND i.org_id = $2`, in.IntakeID, in.OrgID).Scan(&key, &version); err != nil {
+			return StagePlanArchiveOutput{}, fmt.Errorf("load intake %d plan: %w", in.IntakeID, err)
+		}
+		if key != ref.Key || version != ref.PlanVersion() {
+			msg := fmt.Sprintf("the package names plan %s version %s but was submitted to plan %s version %d",
+				ref.Key, ref.Version, key, version)
+			return StagePlanArchiveOutput{}, temporal.NewNonRetryableApplicationError(msg, ErrTypeInvalidManifest, nil)
+		}
+	}
+	out := StagePlanArchiveOutput{Files: make([]StagedFile, 0, len(arc.pkg.Files))}
+	for _, st := range arc.pkg.Files {
 		staged, err := arc.stageFile(ctx, in.Bucket, planIntakePrefix(in.IntakeID), st)
 		if err != nil {
 			return out, err
@@ -417,7 +478,13 @@ func (a *Activities) CreatePlanIntakeRuns(ctx context.Context, in CreatePlanInta
 		} else {
 			bind.StepKey = stepKey
 			tplKey := firstNonEmpty(ov.TemplateKey, f.TemplateKey, step.defaultTemplate)
-			if err := bind.resolveTemplate(ctx, tx, tplKey, f.Filename); err != nil {
+			// A v2 pin applies to the manifest's own template, not to an
+			// override or step default chosen instead of it.
+			var pin batch.TemplatePin
+			if tplKey == f.TemplateKey {
+				pin = batch.TemplatePin{Key: f.TemplateKey, Version: int(f.TemplateVersion), Digest: f.TemplateDigest}
+			}
+			if err := bind.resolveTemplate(ctx, tx, tplKey, pin, f.Filename); err != nil {
 				return out, err
 			}
 		}
@@ -568,7 +635,7 @@ func (a *Activities) RoutePlanFile(ctx context.Context, in RoutePlanFileInput) (
 	sid := in.ScheduleID
 	bind := planRunBinding{OrgID: in.OrgID, PlanID: in.PlanID, ScheduleID: &sid, StepKey: stepKey, Filename: in.Filename, DedupeKey: dedupe}
 	if step.defaultTemplate != "" {
-		if err := bind.resolveTemplate(ctx, tx, step.defaultTemplate, in.Filename); err != nil {
+		if err := bind.resolveTemplate(ctx, tx, step.defaultTemplate, batch.TemplatePin{}, in.Filename); err != nil {
 			return RoutePlanFileOutput{}, err
 		}
 	} else {
@@ -671,24 +738,35 @@ type planRunBinding struct {
 	Failure string
 }
 
-// resolveTemplate binds the latest published version of templateKey and
-// checks the file's format against the template's source type.
-func (b *planRunBinding) resolveTemplate(ctx context.Context, tx pgx.Tx, templateKey, filename string) error {
+// resolveTemplate binds templateKey — the version a v2 manifest pinned, else
+// the latest published version — and checks the file's format against the
+// template's source type. A pinned digest must match the bound version.
+func (b *planRunBinding) resolveTemplate(ctx context.Context, tx pgx.Tx, templateKey string, pin batch.TemplatePin, filename string) error {
 	if templateKey == "" {
 		b.Failure = fmt.Sprintf("no template for %s: the manifest names none and step %q has no default", filename, b.StepKey)
 		return nil
 	}
+	var digest string
 	err := tx.QueryRow(ctx, `
-		SELECT id, version FROM rule_templates
+		SELECT id, version, `+TemplateDigestSQL+` FROM rule_templates
 		WHERE org_id = $1 AND template_key = $2 AND published = true
-		ORDER BY version DESC LIMIT 1`, b.OrgID, templateKey,
-	).Scan(&b.TemplateID, &b.TemplateVersion)
+		  AND ($3::int = 0 OR version = $3)
+		ORDER BY version DESC LIMIT 1`, b.OrgID, templateKey, pin.Version,
+	).Scan(&b.TemplateID, &b.TemplateVersion, &digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		b.Failure = fmt.Sprintf("template %q has no published version", templateKey)
+		if pin.Version > 0 {
+			b.Failure = fmt.Sprintf("template %q version %d is not a published version", templateKey, pin.Version)
+		}
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if pin.Digest != "" && pin.Digest != digest {
+		b.Failure = fmt.Sprintf("template %q version %d has digest %s, not the %s the manifest pins",
+			templateKey, b.TemplateVersion, digest, pin.Digest)
+		return nil
 	}
 	return b.checkFormat(ctx, tx, filename)
 }

@@ -189,6 +189,15 @@ type StagedFile struct {
 	Size        int64    `json:"size"`
 	// ETag is the staged object's content version, recorded at upload (F3).
 	ETag string `json:"etag,omitempty"`
+	// SHA256 is the content digest verified at unpack (P1); empty in
+	// histories recorded before it.
+	SHA256 string `json:"sha256,omitempty"`
+	// TemplateVersion/TemplateDigest are a v2 manifest's template pin; zero
+	// and empty for v1, which binds the latest published version.
+	TemplateVersion int32                 `json:"templateVersion,omitempty"`
+	TemplateDigest  string                `json:"templateDigest,omitempty"`
+	Requires        []batch.DependencyRef `json:"requires,omitempty"`
+	Provides        []batch.DependencyRef `json:"provides,omitempty"`
 }
 
 type UnpackAndStageArchiveOutput struct {
@@ -196,6 +205,10 @@ type UnpackAndStageArchiveOutput struct {
 	OnStageFailure string          `json:"onStageFailure"`
 	BatchKey       string          `json:"batchKey,omitempty"`
 	Stages         []StagedFile    `json:"stages"`
+	// ManifestVersion and Plan come from the pinned package (P1); zero and
+	// nil in histories recorded before manifest v2.
+	ManifestVersion int            `json:"manifestVersion,omitempty"`
+	Plan            *batch.PlanRef `json:"plan,omitempty"`
 }
 
 func unpackLimitsFromEnv() batch.UnpackLimits {
@@ -219,13 +232,14 @@ func unpackLimitsFromEnv() batch.UnpackLimits {
 }
 
 // openedArchive is a registered archive that was downloaded at its recorded
-// version, safely unpacked and whose manifest.json validated. The caller
-// removes tmpRoot.
+// version, safely unpacked, whose manifest.json (v1 or v2) validated and was
+// translated to the pinned package form, and whose files were all present
+// with verified digests. The caller removes tmpRoot.
 type openedArchive struct {
-	tmpRoot  string
-	files    map[string]string
-	raw      []byte
-	manifest *batch.Manifest
+	tmpRoot string
+	files   map[string]string
+	raw     []byte
+	pkg     *batch.Package
 }
 
 // openArchive is the shared front half of every archive intake (batches and
@@ -299,66 +313,83 @@ func (a *Activities) openArchive(ctx context.Context, orgID int64, bucket, key, 
 	if err != nil {
 		return fail(err)
 	}
-	manifest, err := batch.ParseManifest(raw)
+	pkg, err := batch.ParsePackage(raw)
 	if err != nil {
-		return fail(err)
+		return fail(temporal.NewNonRetryableApplicationError(err.Error(), ErrTypeInvalidManifest, err))
 	}
-	return &openedArchive{tmpRoot: tmpRoot, files: unpacked.Files, raw: raw, manifest: manifest}, nil
+	if err := pkg.VerifyFiles(unpacked.Files); err != nil {
+		return fail(temporal.NewNonRetryableApplicationError(err.Error(), ErrTypeInvalidManifest, err))
+	}
+	return &openedArchive{tmpRoot: tmpRoot, files: unpacked.Files, raw: raw, pkg: pkg}, nil
 }
 
-// stageFile uploads one manifest stage's file under destPrefix/<stage id>/.
-func (o *openedArchive) stageFile(ctx context.Context, bucket, destPrefix string, st batch.ManifestStage) (StagedFile, error) {
-	abs, ok := o.files[st.File]
+// ErrTypeInvalidManifest marks a manifest or package content that can never
+// be admitted (bad shape, unknown version, missing file, digest mismatch,
+// cycle); retrying the same archive cannot succeed.
+const ErrTypeInvalidManifest = "InvalidManifest"
+
+// stageFile uploads one package file under destPrefix/<file id>/.
+func (o *openedArchive) stageFile(ctx context.Context, bucket, destPrefix string, f batch.PackageFile) (StagedFile, error) {
+	abs, ok := batch.LookupFile(o.files, f.Path)
 	if !ok {
-		// Also try clean slash form.
-		abs, ok = o.files[path.Clean(st.File)]
-	}
-	if !ok {
-		return StagedFile{}, fmt.Errorf("stage %q file %q not found in archive", st.ID, st.File)
+		return StagedFile{}, fmt.Errorf("stage %q file %q not found in archive", f.ID, f.Path)
 	}
 	fi, err := os.Stat(abs)
 	if err != nil {
 		return StagedFile{}, err
 	}
-	destKey := path.Join(destPrefix, st.ID, path.Base(st.File))
+	destKey := path.Join(destPrefix, f.ID, path.Base(f.Path))
 	stored, err := connectors.PutObject(ctx, bucket, destKey, abs, "application/octet-stream")
 	if err != nil {
-		return StagedFile{}, fmt.Errorf("upload stage %s: %w", st.ID, err)
+		return StagedFile{}, fmt.Errorf("upload stage %s: %w", f.ID, err)
 	}
 	return StagedFile{
-		StageKey:    st.ID,
-		File:        st.File,
-		TemplateKey: st.TemplateKey,
-		OnFailure:   o.manifest.EffectiveOnFailure(st),
-		DependsOn:   append([]string(nil), st.DependsOn...),
-		Bucket:      bucket,
-		Key:         destKey,
-		Filename:    path.Base(st.File),
-		Size:        fi.Size(),
-		ETag:        stored.ETag,
+		StageKey:        f.ID,
+		File:            f.Path,
+		TemplateKey:     f.Template.Key,
+		OnFailure:       f.OnFailure,
+		DependsOn:       append([]string(nil), f.DependsOn...),
+		Bucket:          bucket,
+		Key:             destKey,
+		Filename:        path.Base(f.Path),
+		Size:            fi.Size(),
+		ETag:            stored.ETag,
+		SHA256:          f.SHA256,
+		TemplateVersion: int32(f.Template.Version),
+		TemplateDigest:  f.Template.Digest,
+		Requires:        append([]batch.DependencyRef(nil), f.Requires...),
+		Provides:        append([]batch.DependencyRef(nil), f.Provides...),
 	}, nil
 }
 
-// UnpackAndStageArchive downloads, safely unpacks, validates manifest.json, and
-// re-uploads each stage file under batches/{batchId}/stages/...
+// UnpackAndStageArchive downloads, safely unpacks, validates manifest.json (v1
+// or v2), verifies every file, and re-uploads each stage file under
+// batches/{batchId}/stages/... A standalone package must be self-contained:
+// requirements no file provides are refused (cross-package gating is not
+// implemented).
 func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStageArchiveInput) (UnpackAndStageArchiveOutput, error) {
 	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("batch-%d", in.BatchID))
 	if err != nil {
 		return UnpackAndStageArchiveOutput{}, err
 	}
 	defer os.RemoveAll(arc.tmpRoot)
-	raw, manifest := arc.raw, arc.manifest
+	raw, pkg := arc.raw, arc.pkg
+	if err := pkg.RequireSelfContained(); err != nil {
+		return UnpackAndStageArchiveOutput{}, temporal.NewNonRetryableApplicationError(err.Error(), ErrTypeInvalidManifest, err)
+	}
 
 	out := UnpackAndStageArchiveOutput{
-		ManifestJSON:   raw,
-		OnStageFailure: manifest.OnStageFailure,
-		BatchKey:       manifest.BatchID,
-		Stages:         make([]StagedFile, 0, len(manifest.Stages)),
+		ManifestJSON:    raw,
+		OnStageFailure:  pkg.OnFailure,
+		BatchKey:        pkg.PackageKey,
+		Stages:          make([]StagedFile, 0, len(pkg.Files)),
+		ManifestVersion: pkg.ManifestVersion,
+		Plan:            pkg.Plan,
 	}
 
 	prefix := path.Join("batches", fmt.Sprintf("%d", in.BatchID), "stages")
-	for _, st := range manifest.Stages {
-		staged, err := arc.stageFile(ctx, in.Bucket, prefix, st)
+	for _, f := range pkg.Files {
+		staged, err := arc.stageFile(ctx, in.Bucket, prefix, f)
 		if err != nil {
 			return UnpackAndStageArchiveOutput{}, err
 		}
@@ -367,9 +398,9 @@ func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStag
 
 	if _, err := a.d.DB.Exec(ctx, `
 		UPDATE batches SET batch_key = COALESCE(NULLIF($1, ''), batch_key),
-			manifest_json = $2, on_stage_failure = $3, updated_at = now()
+			manifest_json = $2, on_stage_failure = $3, manifest_version = $5, updated_at = now()
 		WHERE id = $4`,
-		manifest.BatchID, raw, manifest.OnStageFailure, in.BatchID,
+		pkg.PackageKey, raw, pkg.OnFailure, in.BatchID, pkg.ManifestVersion,
 	); err != nil {
 		return UnpackAndStageArchiveOutput{}, fmt.Errorf("persist manifest: %w", err)
 	}
@@ -438,6 +469,11 @@ type MaterializeBatchStagesInput struct {
 	BatchID        int64        `json:"batchId"`
 	OnStageFailure string       `json:"onStageFailure"`
 	Stages         []StagedFile `json:"stages"`
+	// ManifestVersion, BatchKey and Plan describe the package being bound
+	// (P1); zero values in histories recorded before manifest v2.
+	ManifestVersion int            `json:"manifestVersion,omitempty"`
+	BatchKey        string         `json:"batchKey,omitempty"`
+	Plan            *batch.PlanRef `json:"plan,omitempty"`
 }
 
 type ResolvedStage struct {
@@ -454,6 +490,7 @@ type ResolvedStage struct {
 	Filename            string   `json:"filename"`
 	Size                int64    `json:"size"`
 	ETag                string   `json:"etag,omitempty"`
+	TemplateDigest      string   `json:"templateDigest,omitempty"`
 }
 
 type MaterializeBatchStagesOutput struct {
@@ -470,6 +507,12 @@ type MaterializeBatchStagesOutput struct {
 // "future plan binding"). Stage key, file and template key are fixed by the
 // archive's manifest; a row that disagrees with the manifest is a conflict,
 // not something to overwrite.
+//
+// A v2 manifest pins each template version (and optionally its digest) and
+// may name a plan release; those are checked here, and the whole binding —
+// campaign, environment, plan, and per file the verified content digest,
+// template id/version/digest and dependency keys — is persisted once as
+// batches.binding_json (P1). A redelivery keeps the first binding.
 func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeBatchStagesInput) (MaterializeBatchStagesOutput, error) {
 	out := MaterializeBatchStagesOutput{Stages: make([]ResolvedStage, 0, len(in.Stages))}
 	hasDependencies := false
@@ -478,6 +521,30 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+
+	var (
+		campaignID  int64
+		environment *string
+	)
+	if err := tx.QueryRow(ctx, `SELECT campaign_id, environment FROM batches WHERE id = $1 AND org_id = $2 FOR UPDATE`,
+		in.BatchID, in.OrgID).Scan(&campaignID, &environment); err != nil {
+		return out, fmt.Errorf("load batch %d: %w", in.BatchID, err)
+	}
+	var planID *int64
+	if in.Plan != nil {
+		id, err := bindPackagePlan(ctx, tx, in.OrgID, in.BatchID, campaignID, *in.Plan)
+		if err != nil {
+			return out, err
+		}
+		planID = &id
+	}
+	binding := packageBinding{
+		ManifestVersion: in.ManifestVersion, PackageKey: in.BatchKey,
+		CampaignID: campaignID, Environment: environment,
+	}
+	if in.Plan != nil {
+		binding.Plan = &bindingPlan{Key: in.Plan.Key, Version: in.Plan.PlanVersion(), ID: *planID}
+	}
 
 	for i, st := range in.Stages {
 		hasDependencies = hasDependencies || len(st.DependsOn) > 0
@@ -493,37 +560,59 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 			deps = []string{}
 		}
 
-		// Latest published version, used only when this stage has no binding yet.
+		// The pinned version (v2), else the latest published version; used
+		// only when this stage has no binding yet.
 		var latestID int64
 		var latestVer int32
 		err := tx.QueryRow(ctx, `
 			SELECT id, version FROM rule_templates
 			WHERE org_id = $1 AND template_key = $2 AND published = true
+			  AND ($3::int = 0 OR version = $3)
 			ORDER BY version DESC LIMIT 1`,
-			in.OrgID, st.TemplateKey,
+			in.OrgID, st.TemplateKey, st.TemplateVersion,
 		).Scan(&latestID, &latestVer)
+		if errors.Is(err, pgx.ErrNoRows) && st.TemplateVersion > 0 {
+			return out, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+				"stage %q pins template %q version %d, which is not a published version",
+				st.StageKey, st.TemplateKey, st.TemplateVersion), ErrTypeInvalidManifest, nil)
+		}
 		if err != nil {
 			return out, fmt.Errorf("resolve templateKey %q: %w", st.TemplateKey, err)
+		}
+
+		requires, err := json.Marshal(nonNilRefs(st.Requires))
+		if err != nil {
+			return out, err
+		}
+		provides, err := json.Marshal(nonNilRefs(st.Provides))
+		if err != nil {
+			return out, err
 		}
 
 		var stageRowID int64
 		var boundID int64
 		var boundVer int32
 		var boundStageKey, boundTemplateKey, boundFile string
+		var boundSHA *string
 		err = tx.QueryRow(ctx, `
 			INSERT INTO batch_stages (
 				batch_id, stage_index, stage_key, file_path, template_key,
-				rule_template_id, rule_template_version, status, on_stage_failure, depends_on
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending'::batch_status, $8, $9)
+				rule_template_id, rule_template_version, status, on_stage_failure, depends_on,
+				sha256, requires, provides
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending'::batch_status, $8, $9, NULLIF($10, ''), $11, $12)
 			ON CONFLICT (batch_id, stage_index) DO UPDATE SET
 				rule_template_id = COALESCE(batch_stages.rule_template_id, EXCLUDED.rule_template_id),
 				rule_template_version = COALESCE(batch_stages.rule_template_version, EXCLUDED.rule_template_version),
 				on_stage_failure = EXCLUDED.on_stage_failure,
 				depends_on = EXCLUDED.depends_on,
+				sha256 = COALESCE(batch_stages.sha256, EXCLUDED.sha256),
+				requires = EXCLUDED.requires,
+				provides = EXCLUDED.provides,
 				updated_at = now()
-			RETURNING id, rule_template_id, rule_template_version, stage_key, template_key, file_path`,
+			RETURNING id, rule_template_id, rule_template_version, stage_key, template_key, file_path, sha256`,
 			in.BatchID, i, st.StageKey, st.File, st.TemplateKey, latestID, latestVer, onFail, deps,
-		).Scan(&stageRowID, &boundID, &boundVer, &boundStageKey, &boundTemplateKey, &boundFile)
+			st.SHA256, requires, provides,
+		).Scan(&stageRowID, &boundID, &boundVer, &boundStageKey, &boundTemplateKey, &boundFile, &boundSHA)
 		if err != nil {
 			return out, fmt.Errorf("insert batch_stage: %w", err)
 		}
@@ -533,12 +622,59 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 				in.BatchID, i, boundStageKey, boundTemplateKey, boundFile, st.StageKey, st.TemplateKey, st.File),
 				"StageBindingConflict", nil)
 		}
+		if st.TemplateVersion > 0 && boundVer != st.TemplateVersion {
+			return out, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+				"batch %d stage %q is bound to template version %d but the manifest pins %d",
+				in.BatchID, st.StageKey, boundVer, st.TemplateVersion), "StageBindingConflict", nil)
+		}
+		if boundSHA != nil && st.SHA256 != "" && *boundSHA != st.SHA256 {
+			return out, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+				"batch %d stage %q was admitted with content %s but the archive now has %s",
+				in.BatchID, st.StageKey, *boundSHA, st.SHA256), "StageBindingConflict", nil)
+		}
+		// The digest is of the template version actually bound, which on a
+		// redelivery may be older than the latest published one.
+		var tplDigest string
+		if err := tx.QueryRow(ctx, `
+			UPDATE batch_stages SET template_digest = COALESCE(template_digest,
+				(SELECT `+TemplateDigestSQL+` FROM rule_templates WHERE id = $2))
+			WHERE id = $1 RETURNING template_digest`, stageRowID, boundID).Scan(&tplDigest); err != nil {
+			return out, fmt.Errorf("template digest: %w", err)
+		}
+		if st.TemplateDigest != "" && st.TemplateDigest != tplDigest {
+			return out, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+				"stage %q pins template %q version %d with digest %s, but that version's digest is %s",
+				st.StageKey, st.TemplateKey, boundVer, st.TemplateDigest, tplDigest), ErrTypeInvalidManifest, nil)
+		}
 		out.Stages = append(out.Stages, ResolvedStage{
 			StageRowID: stageRowID, StageIndex: i, StageKey: st.StageKey,
 			TemplateKey: st.TemplateKey, RuleTemplateID: boundID, RuleTemplateVersion: boundVer,
 			OnFailure: onFail, DependsOn: append([]string(nil), st.DependsOn...),
 			Bucket: st.Bucket, Key: st.Key, Filename: st.Filename, Size: st.Size, ETag: st.ETag,
+			TemplateDigest: tplDigest,
 		})
+		sha := st.SHA256
+		if boundSHA != nil {
+			sha = *boundSHA
+		}
+		binding.Files = append(binding.Files, bindingFile{
+			ID: st.StageKey, Path: st.File, SHA256: sha,
+			Template:  bindingTemplate{Key: st.TemplateKey, ID: boundID, Version: boundVer, Digest: tplDigest},
+			Requires:  nonNilRefs(st.Requires),
+			Provides:  nonNilRefs(st.Provides),
+			DependsOn: deps,
+			OnFailure: onFail,
+		})
+	}
+	bindingJSON, err := json.Marshal(binding)
+	if err != nil {
+		return out, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE batches SET binding_json = COALESCE(binding_json, $2),
+			manifest_version = COALESCE(manifest_version, NULLIF($3, 0)), updated_at = now()
+		WHERE id = $1`, in.BatchID, bindingJSON, in.ManifestVersion); err != nil {
+		return out, fmt.Errorf("persist binding: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
@@ -547,6 +683,95 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 		metrics.DAGBatches.Inc()
 	}
 	return out, nil
+}
+
+// TemplateDigestSQL computes a template version's digest from its stored
+// definition: sha256 over Postgres' canonical jsonb text. Published versions
+// are immutable, so the digest is stable. It is a provisional identity until
+// release bundles (P3) define a portable digest.
+const TemplateDigestSQL = `encode(sha256(convert_to(schema_json::text, 'UTF8')), 'hex')`
+
+// packageBinding is the persisted admission binding (batches.binding_json).
+type packageBinding struct {
+	ManifestVersion int           `json:"manifestVersion,omitempty"`
+	PackageKey      string        `json:"packageKey,omitempty"`
+	CampaignID      int64         `json:"campaignId"`
+	Environment     *string       `json:"environment"`
+	Plan            *bindingPlan  `json:"plan,omitempty"`
+	Files           []bindingFile `json:"files"`
+}
+
+type bindingPlan struct {
+	Key     string `json:"key"`
+	Version int    `json:"version"`
+	ID      int64  `json:"id"`
+}
+
+type bindingTemplate struct {
+	Key     string `json:"key"`
+	ID      int64  `json:"id"`
+	Version int32  `json:"version"`
+	Digest  string `json:"digest"`
+}
+
+type bindingFile struct {
+	ID        string                `json:"id"`
+	Path      string                `json:"path"`
+	SHA256    string                `json:"sha256,omitempty"`
+	Template  bindingTemplate       `json:"template"`
+	Requires  []batch.DependencyRef `json:"requires"`
+	Provides  []batch.DependencyRef `json:"provides"`
+	DependsOn []string              `json:"dependsOn"`
+	OnFailure string                `json:"onFailure"`
+}
+
+func nonNilRefs(refs []batch.DependencyRef) []batch.DependencyRef {
+	if refs == nil {
+		return []batch.DependencyRef{}
+	}
+	return refs
+}
+
+// bindPackagePlan resolves the plan release a v2 manifest names: a published
+// version of that plan in this organization and in the batch's campaign. The
+// plan is recorded on the batch the first time; a redelivery must agree.
+func bindPackagePlan(ctx context.Context, tx pgx.Tx, orgID, batchID, campaignID int64, ref batch.PlanRef) (int64, error) {
+	var (
+		planID         int64
+		status         string
+		planCampaignID int64
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT id, status, campaign_id FROM plans
+		WHERE org_id = $1 AND plan_key = $2 AND version = $3`,
+		orgID, ref.Key, ref.PlanVersion()).Scan(&planID, &status, &planCampaignID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"manifest names plan %s version %s, which does not exist", ref.Key, ref.Version), ErrTypeInvalidManifest, nil)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if status != "published" {
+		return 0, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"manifest names plan %s version %s, which is not published", ref.Key, ref.Version), ErrTypeInvalidManifest, nil)
+	}
+	if planCampaignID != campaignID {
+		return 0, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"manifest names plan %s version %s, which belongs to another campaign than this package", ref.Key, ref.Version),
+			ErrTypeInvalidManifest, nil)
+	}
+	var bound int64
+	if err := tx.QueryRow(ctx, `
+		UPDATE batches SET plan_id = COALESCE(plan_id, $2) WHERE id = $1 RETURNING plan_id`,
+		batchID, planID).Scan(&bound); err != nil {
+		return 0, err
+	}
+	if bound != planID {
+		return 0, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"batch %d is already bound to plan id %d, not %d", batchID, bound, planID), "StageBindingConflict", nil)
+	}
+	return planID, nil
 }
 
 // ---------------- StartBatchStageJob ----------------

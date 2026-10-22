@@ -9,7 +9,7 @@ Status: implemented-unverified (built, linted, type-checked; Playwright run agai
 - `lib/workspace.tsx`: a *workspace* is a view, not a permission. `workspacesFor(role)` maps the server roles to the workspaces a person may open (admin → all; editor → designer, executive; operator → operator, coordinator, executive; viewer → executive). The choice is remembered per browser (`migration.workspace`). The API still authorizes every action by role; hiding a button never substitutes.
 - `components/shell.tsx`: sidebar per workspace (`navFor`), switcher in the account block, top bar with the Operations overview / Migration details toggle.
 - `app/page.tsx`: one home page, five leads: Operator (running / needs attention / reconciled / quarantined, search and status filters with counts, next-action line per migration), Executive (planned / processed / reconciled % / unresolved, blocked work, packages — percentages use source records as the unit; retries do not inflate), Coordinator (ready / in flight / blocked packages / scheduled, packages with blockers, migrations blocking dependents), Designer (drafts, templates needing attention, recent runs), Administrator (counts and recent migrations).
-- Campaign/environment context is not yet recorded by the API (P1 work), so the executive and coordinator views scope to the installation and say so.
+- Campaign/environment context (P1, 22 October 2026, implemented-unverified): the top bar shows the installation environment and a campaign selector (`lib/campaign.tsx`); the overview, migrations, packages and plans lists are scoped to the selected campaign, and submissions are recorded in it.
 
 ### UX-01 meaningful identity, UX-02 dashboard, UX-03 inline inspector
 
@@ -19,7 +19,7 @@ Status: implemented-unverified (built, linted, type-checked; Playwright run agai
 - `components/ops.tsx`: Chip (text + icon, never colour alone), Stat, Panel, JsonView (highlighted, wrapping, copy, expand), Tabs (keyboard-operable).
 - Visual system: dark navy surfaces, one serif family for text and numerals, monospace for payloads and ids; `tailwind.config.ts` remaps the neutral and tinted scales so the existing pages render on the dark surfaces without per-file edits.
 
-Not done (needs API work): UX-04 edit-and-retry of a failed test row (no source-override endpoint or test-mode flag yet); per-attempt history (only the latest attempt per step is stored); configured business keys; campaign/environment chips.
+Not done (needs API work): UX-04 edit-and-retry of a failed test row (no source-override endpoint or test-mode flag yet); per-attempt history (only the latest attempt per step is stored); configured business keys.
 
 ### Mapping canvas: one source to many destinations
 

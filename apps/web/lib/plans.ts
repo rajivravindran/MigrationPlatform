@@ -16,6 +16,8 @@ export type PlanStep = {
   completion_rule: CompletionRule;
   max_failed_pct?: number | null;
   position?: { x: number; y: number } | null;
+  /** Version of the output this step provides to its dependents ("1" by default). */
+  dependency_version?: string | null;
 };
 
 export type Plan = {
@@ -28,6 +30,9 @@ export type Plan = {
   created_at: string;
   published_at?: string | null;
   updated_at: string;
+  campaign_id: number;
+  campaign_name?: string | null;
+  environment?: string | null;
 };
 
 export type PlanSummary = Plan & {
@@ -40,7 +45,10 @@ export type PlanSummary = Plan & {
 
 export type StepStatus = {
   step_key: string;
+  /** Completed at the dependency version this plan version requires, in its campaign and environment. */
   completed: boolean;
+  /** Every dependency version some run of the step completed at. */
+  completed_versions?: string[];
   running: boolean;
   waiting: boolean;
   blocked: boolean;
@@ -56,6 +64,8 @@ export type PlanRun = {
   id: number;
   plan_id: number;
   plan_version: number;
+  campaign_id?: number;
+  environment?: string | null;
   step_key?: string | null;
   intake_id?: number | null;
   filename?: string | null;

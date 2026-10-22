@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -49,6 +49,10 @@ pub struct StepInput {
     pub max_failed_pct: Option<f64>,
     #[serde(default)]
     pub position: Option<Value>,
+    /// Version of the output this step provides to its dependents; "1" when
+    /// omitted. Bump it when dependents must not accept earlier completions.
+    #[serde(default)]
+    pub dependency_version: Option<String>,
 }
 
 fn default_rule() -> String {
@@ -62,6 +66,10 @@ pub struct PlanInput {
     pub description: Option<String>,
     #[serde(default)]
     pub steps: Vec<StepInput>,
+    /// Campaign the plan belongs to (create only); the organization's
+    /// default when omitted. Every run of the plan is recorded in it.
+    #[serde(default)]
+    pub campaign_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -76,18 +84,26 @@ pub struct PlanRow {
     pub created_at: DateTime<Utc>,
     pub published_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
+    pub campaign_id: i64,
+    pub campaign_name: Option<String>,
+    pub environment: Option<String>,
 }
 
 const PLAN_COLS: &str =
-    "id, org_id, plan_key, version, name, description, status, created_at, published_at, updated_at";
+    "id, org_id, plan_key, version, name, description, status, created_at, published_at, updated_at,
+     campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = plans.campaign_id) AS campaign_name, environment";
 
-const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position";
+const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position, dependency_version";
 
-/// Live state of one step across every run of the plan (all versions).
+/// Live state of one step across every run of the plan (all versions) in
+/// the plan's campaign and environment.
 #[derive(Debug, Serialize, FromRow)]
 pub struct StepStatus {
     pub step_key: String,
+    /// A run completed at the dependency version this plan version requires.
     pub completed: bool,
+    /// Every dependency version some run of the step completed at.
+    pub completed_versions: Vec<String>,
     pub running: bool,
     pub waiting: bool,
     pub blocked: bool,
@@ -102,6 +118,8 @@ pub struct RunRow {
     pub id: i64,
     pub plan_id: i64,
     pub plan_version: i32,
+    pub campaign_id: i64,
+    pub environment: Option<String>,
     pub step_key: Option<String>,
     pub intake_id: Option<i64>,
     pub filename: Option<String>,
@@ -122,7 +140,7 @@ pub struct RunRow {
 }
 
 const RUN_SELECT: &str =
-    "SELECT r.id, r.plan_id, p.version AS plan_version, r.step_key, r.intake_id, r.filename,
+    "SELECT r.id, r.plan_id, p.version AS plan_version, r.campaign_id, r.environment, r.step_key, r.intake_id, r.filename,
        r.rule_template_id, t.name AS template_name, r.status, r.blocked, r.rule_met,
        r.failed_pct::float8 AS failed_pct, r.reason, r.job_id, j.status::text AS job_status,
        j.totals_json AS job_totals, r.schedule_id, r.created_at, r.started_at, r.finished_at
@@ -170,6 +188,14 @@ pub fn validate_steps(steps: &[StepInput]) -> Result<(), String> {
         }
         if !keys.insert(s.step_key.as_str()) {
             return Err(format!("two steps are called {:?}", s.step_key));
+        }
+        if let Some(v) = s.dependency_version.as_deref() {
+            if !safe_key(v) || v.len() > 64 {
+                return Err(format!(
+                    "step {:?}: dependency version {v:?}: use letters, digits, '.', '_' or '-' (at most 64)",
+                    s.step_key
+                ));
+            }
         }
         match s.completion_rule.as_str() {
             "strict" => {}
@@ -330,8 +356,8 @@ async fn write_steps(
             .flatten();
         sqlx::query(
             "INSERT INTO plan_steps (plan_id, step_key, label, ordinal, depends_on, default_template_key,
-                file_pattern, completion_rule, max_failed_pct, position)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::float8::numeric, $10)",
+                file_pattern, completion_rule, max_failed_pct, position, dependency_version)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::float8::numeric, $10, COALESCE($11, '1'))",
         )
         .bind(plan_id)
         .bind(&s.step_key)
@@ -343,6 +369,12 @@ async fn write_steps(
         .bind(&s.completion_rule)
         .bind(max_pct)
         .bind(&s.position)
+        .bind(
+            s.dependency_version
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty()),
+        )
         .execute(&mut **tx)
         .await?;
     }
@@ -361,21 +393,35 @@ struct PlanSummary {
     runs_failed: i64,
 }
 
+#[derive(Deserialize)]
+pub struct PlansQuery {
+    /// Only plans that belong to this campaign.
+    pub campaign_id: Option<i64>,
+}
+
 async fn list_plans(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
+    Query(q): Query<PlansQuery>,
 ) -> ApiResult<Json<Value>> {
-    // Latest version per plan, with progress across all versions.
+    // Latest version per plan, with progress across all versions. A step
+    // counts as completed only at the dependency version the latest version
+    // requires, in the plan's campaign and environment.
     let items: Vec<PlanSummary> = sqlx::query_as(&format!(
         "WITH latest AS (
            SELECT DISTINCT ON (plan_key) {PLAN_COLS} FROM plans
-           WHERE org_id = $1 ORDER BY plan_key, version DESC
+           WHERE org_id = $1 AND ($2::bigint IS NULL OR campaign_id = $2)
+           ORDER BY plan_key, version DESC
          )
          SELECT l.*,
            (SELECT count(*) FROM plan_steps s WHERE s.plan_id = l.id) AS steps,
-           (SELECT count(DISTINCT r.step_key) FROM plan_runs r JOIN plans p ON p.id = r.plan_id
-              JOIN plan_steps s ON s.plan_id = l.id AND s.step_key = r.step_key
-              WHERE p.org_id = $1 AND p.plan_key = l.plan_key AND r.status = 'completed') AS steps_completed,
+           (SELECT count(*) FROM plan_steps s WHERE s.plan_id = l.id AND EXISTS (
+              SELECT 1 FROM plan_runs r JOIN plans p ON p.id = r.plan_id
+              JOIN plan_steps rs ON rs.plan_id = r.plan_id AND rs.step_key = r.step_key
+              WHERE p.org_id = $1 AND p.plan_key = l.plan_key AND r.step_key = s.step_key
+                AND r.status = 'completed' AND r.campaign_id = l.campaign_id
+                AND r.environment IS NOT DISTINCT FROM l.environment
+                AND rs.dependency_version = s.dependency_version)) AS steps_completed,
            (SELECT count(*) FROM plan_runs r JOIN plans p ON p.id = r.plan_id
               WHERE p.org_id = $1 AND p.plan_key = l.plan_key AND r.status = 'waiting') AS runs_waiting,
            (SELECT count(*) FROM plan_runs r JOIN plans p ON p.id = r.plan_id
@@ -385,6 +431,7 @@ async fn list_plans(
          FROM latest l ORDER BY l.updated_at DESC"
     ))
     .bind(claims.org)
+    .bind(q.campaign_id)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(json!({ "items": items })))
@@ -405,18 +452,21 @@ async fn create_plan(
         validate_steps(&req.steps).map_err(ApiError::BadRequest)?;
         check_template_keys(&state.db, claims.org, &req.steps).await?;
     }
+    let campaign =
+        crate::routes::campaigns::admit_campaign(&state.db, claims.org, req.campaign_id).await?;
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let plan_key = format!("plan_{}", uuid::Uuid::new_v4().simple());
     let mut tx = state.db.begin().await?;
     let plan: PlanRow = sqlx::query_as(&format!(
-        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by)
-         VALUES ($1, $2, 1, $3, $4, $5) RETURNING {PLAN_COLS}"
+        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by, campaign_id)
+         VALUES ($1, $2, 1, $3, $4, $5, $6) RETURNING {PLAN_COLS}"
     ))
     .bind(claims.org)
     .bind(&plan_key)
     .bind(name)
     .bind(req.description.as_deref())
     .bind(created_by)
+    .bind(campaign.id)
     .fetch_one(&mut *tx)
     .await?;
     write_steps(&mut tx, plan.id, &req.steps).await?;
@@ -450,6 +500,11 @@ async fn update_plan(
     }
     if req.name.trim().is_empty() {
         return Err(ApiError::BadRequest("name the plan".into()));
+    }
+    if req.campaign_id.is_some_and(|c| c != plan.campaign_id) {
+        return Err(ApiError::BadRequest(
+            "a plan's campaign is fixed when it is created".into(),
+        ));
     }
     if !req.steps.is_empty() {
         validate_steps(&req.steps).map_err(ApiError::BadRequest)?;
@@ -520,8 +575,8 @@ async fn revise_plan(
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let mut tx = state.db.begin().await?;
     let next: PlanRow = sqlx::query_as(&format!(
-        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by)
-         SELECT org_id, plan_key, (SELECT max(version) + 1 FROM plans WHERE org_id = $1 AND plan_key = $2), name, description, $4
+        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by, campaign_id)
+         SELECT org_id, plan_key, (SELECT max(version) + 1 FROM plans WHERE org_id = $1 AND plan_key = $2), name, description, $4, campaign_id
          FROM plans WHERE id = $3
          RETURNING {PLAN_COLS}"
     ))
@@ -547,9 +602,12 @@ async fn get_plan(
 async fn plan_detail(state: &AppState, org: i64, id: i64) -> ApiResult<Json<Value>> {
     let plan = load_plan(&state.db, org, id).await?;
     let steps = load_steps(&state.db, id).await?;
+    // Completion counts only within the plan's campaign and environment and
+    // at the dependency version this plan version declares for the step.
     let status: Vec<StepStatus> = sqlx::query_as(
         "SELECT r.step_key,
-           bool_or(r.status = 'completed') AS completed,
+           COALESCE(bool_or(r.status = 'completed' AND rs.dependency_version = cur.dependency_version), false) AS completed,
+           COALESCE(array_agg(DISTINCT rs.dependency_version) FILTER (WHERE r.status = 'completed'), '{}') AS completed_versions,
            bool_or(r.status = 'running') AS running,
            bool_or(r.status = 'waiting' AND NOT r.blocked) AS waiting,
            bool_or(r.status = 'waiting' AND r.blocked) AS blocked,
@@ -558,11 +616,17 @@ async fn plan_detail(state: &AppState, org: i64, id: i64) -> ApiResult<Json<Valu
            (array_agg(r.job_id ORDER BY r.created_at DESC, r.id DESC) FILTER (WHERE r.job_id IS NOT NULL))[1] AS latest_job_id,
            count(*) AS runs
          FROM plan_runs r JOIN plans p ON p.id = r.plan_id
+         JOIN plan_steps rs ON rs.plan_id = r.plan_id AND rs.step_key = r.step_key
+         LEFT JOIN plan_steps cur ON cur.plan_id = $3 AND cur.step_key = r.step_key
          WHERE r.org_id = $1 AND p.plan_key = $2 AND r.step_key IS NOT NULL
+           AND r.campaign_id = $4 AND r.environment IS NOT DISTINCT FROM $5
          GROUP BY r.step_key",
     )
     .bind(org)
     .bind(&plan.plan_key)
+    .bind(plan.id)
+    .bind(plan.campaign_id)
+    .bind(&plan.environment)
     .fetch_all(&state.db)
     .await?;
     let runs: Vec<RunRow> = sqlx::query_as(&format!(
@@ -627,6 +691,10 @@ pub struct RunCreate {
     /// Archive: per manifest stage id, the step and/or template to use.
     #[serde(default)]
     pub overrides: HashMap<String, StepOverride>,
+    /// Optional; a plan's runs always belong to the plan's campaign, so a
+    /// different campaign is refused rather than silently ignored.
+    #[serde(default)]
+    pub campaign_id: Option<i64>,
 }
 
 fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
@@ -647,6 +715,12 @@ async fn create_run(
         return Err(ApiError::BadRequest(
             "publish the plan before running files against it".into(),
         ));
+    }
+    if req.campaign_id.is_some_and(|c| c != plan.campaign_id) {
+        return Err(ApiError::BadRequest(format!(
+            "this plan belongs to campaign {:?}; its files run in that campaign",
+            plan.campaign_name.as_deref().unwrap_or("?")
+        )));
     }
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let source_req = sources::parse_source_request(&req.source_ref)?;
@@ -891,6 +965,7 @@ mod tests {
             completion_rule: "strict".into(),
             max_failed_pct: None,
             position: None,
+            dependency_version: None,
         }
     }
 
@@ -943,6 +1018,22 @@ mod tests {
             .contains("no folders"));
         p.file_pattern = Some("accounts_[0-9.csv".into());
         assert!(validate_steps(&[p]).unwrap_err().contains("unbalanced"));
+    }
+
+    #[test]
+    fn validates_dependency_versions() {
+        let mut s = step("a", &[]);
+        s.dependency_version = Some("2026.1".into());
+        assert_eq!(validate_steps(&[s.clone()]), Ok(()));
+        for bad in ["", "-1", "v 2", &"9".repeat(65)] {
+            s.dependency_version = Some(bad.into());
+            assert!(
+                validate_steps(&[s.clone()])
+                    .unwrap_err()
+                    .contains("dependency version"),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

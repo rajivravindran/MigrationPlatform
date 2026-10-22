@@ -109,7 +109,7 @@ Status update, 19 October 2026: UX-01, UX-02 and UX-03 are implemented-unverifie
 
 Current storage/API terminology calls the archive a `batch` and a file execution a `job`. Introduce user-facing terminology from `../CONTEXT.md` through an adapter, retaining existing IDs and compatible endpoints during migration.
 
-Proposed manifest v2 shape (design example, **not accepted by the current parser**):
+Manifest v2 shape (design example; accepted by the parser since P1, implemented-unverified, see the P1 progress note below and `api.md`):
 
 ```json
 {
@@ -215,3 +215,19 @@ Implemented-unverified in `apps/orchestrator-go`; unit, workflow and replay test
 | F5 export revision fence | verified at DB boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 
 Remaining before P0 can be called closed: the eight live-stack scenarios listed in the closure record (Temporal + MinIO + workers), run on one immutable revision with raw evidence retained.
+
+### P1 progress — 22 October 2026 (local branch, not merged)
+
+Status: **implemented-unverified**. Unit, route-level (real Postgres) and orchestrator DB-boundary tests pass locally; no real-stack run (Temporal + MinIO + workers) and no browser run of the new UI. Contract: [ADR 0007](adr/0007-campaigns-environments-manifest-v2.md).
+
+| Item | State | Evidence |
+|---|---|---|
+| Installation environment identity (`INSTALLATION_ENVIRONMENT` recorded in `installation`; mismatch stops the API; DB trigger stamps every execution row) | implemented-unverified | `apps/api/tests/campaigns.rs`, `scope_integration_test.go` |
+| Campaigns (org-scoped, default campaign, composite org FK, immutable scope) on jobs, batches, plans, plan runs, plan intakes; create/list/get API; campaign chosen at submission | implemented-unverified | `apps/api/tests/campaigns.rs` |
+| Dependency completion scoped to campaign + environment + dependency version (`plan_steps.dependency_version`, `CheckPlanRunGate`, plan views) | implemented-unverified | `TestPGPlanGateScopesCompletion` (version, campaign and environment negatives) |
+| Manifest v2 parser, v1 adapter, one pinned internal form; checksums, duplicate ids/paths/entries, missing files, ambiguous providers, version mismatch, cycles; unknown versions rejected; v1 order and DAG preserved | implemented-unverified | `internal/batch/package_test.go` |
+| Admission binding persisted once (`batches.binding_json`, stage sha256/template digest/requires/provides), stable under redelivery; v2 template and plan pins | implemented-unverified | `TestPGMaterializeBindsPinnedPackage`, `TestPGPlanIntakeHonoursTemplatePin` |
+| Web: campaign selector + environment tag in the top bar, lists scoped by campaign, campaign shown on job/package/plan pages and at submission, step dependency version in the plan editor | implemented-unverified (type-checked, linted; not exercised in a browser) | — |
+
+Not in P1: cross-package prerequisites and completion-evidence identity (P4; a standalone package that requires something it does not provide is refused); completion based on reconciliation evidence (P6); portable release digests (P3; the template digest is provisional); campaigns on schedules (watched executions record the default campaign); reusing one plan across campaigns.
+

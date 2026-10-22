@@ -66,6 +66,14 @@ func TestGate(t *testing.T) {
 	require.False(t, rerun.Blocked, "a failed step being re-run is waited on, not blocked")
 }
 
+func TestGateExplainsVersionMismatch(t *testing.T) {
+	// A completion at another dependency version is not a completion: the
+	// run keeps waiting and says why the existing completion does not count.
+	d := plan.Gate([]plan.Prerequisite{{Step: "accounts", Version: "2", CompletedOtherVersions: []string{"1"}}})
+	require.False(t, d.Ready)
+	require.Equal(t, "waiting for accounts version 2 (completed only at version 1) to complete", d.Reason)
+}
+
 func TestMatchStep(t *testing.T) {
 	steps := []plan.Step{
 		{Key: "orders", Ordinal: 2, FilePattern: "orders_*.csv"},
