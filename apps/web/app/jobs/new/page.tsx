@@ -19,6 +19,7 @@ export default function NewJobPage() {
   const [advanced, setAdvanced] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const { submitTo } = useCampaign();
+  const [testRun, setTestRun] = useState(false);
 
   const templates = useQuery({
     queryKey: ["templates", "published"],
@@ -49,7 +50,7 @@ export default function NewJobPage() {
       }
       return apiFetch<{ id: number }>("/jobs", {
         method: "POST",
-        body: JSON.stringify({ rule_template_id: templateId, source_ref: sourceRef, campaign_id: submitTo?.id })
+        body: JSON.stringify({ rule_template_id: templateId, source_ref: sourceRef, campaign_id: submitTo?.id, execution_mode: testRun ? "test" : "standard" })
       });
     },
     onSuccess: (job) => {
@@ -107,6 +108,19 @@ export default function NewJobPage() {
             </div>
           </details>
         </div>
+      </Card>
+
+      <Card>
+        <h2 className="mb-1 text-lg font-semibold">3. Execution type</h2>
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="mt-1" checked={testRun} onChange={(e) => setTestRun(e.target.checked)} data-testid="test-execution" />
+          <span>
+            Test execution
+            <span className="block text-slate-500">
+              Failed rows can have their source values corrected and be retried one at a time, with every correction audited. Use it against a test destination; it cannot be changed after the job starts.
+            </span>
+          </span>
+        </label>
       </Card>
 
       <div className="flex items-center justify-end gap-4 border-t border-slate-200 pt-5"><SubmissionScope /><Button onClick={() => start.mutate()} disabled={start.isPending || !templateId}>

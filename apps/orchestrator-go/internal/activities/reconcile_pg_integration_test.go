@@ -19,7 +19,7 @@ func reconcileEnv(a *Activities) *testsuite.TestActivityEnvironment {
 	return env
 }
 
-func newRun(t *testing.T, pool *pgxpool.Pool, org, job, revision int64) int64 {
+func newReconcileRun(t *testing.T, pool *pgxpool.Pool, org, job, revision int64) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(context.Background(), `
@@ -55,7 +55,7 @@ func TestPGReconciliationCountsRowsOnceAndIsFenced(t *testing.T) {
 	a := pgActivities(pool)
 	env := reconcileEnv(a)
 
-	run1 := newRun(t, pool, org, job, 1)
+	run1 := newReconcileRun(t, pool, org, job, 1)
 	if _, err := env.ExecuteActivity(a.StartReconciliation, ReconcileRunInput{RunID: run1}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestPGReconciliationCountsRowsOnceAndIsFenced(t *testing.T) {
 	}
 
 	// Run 2 reads revision N; a row retry lands before it finishes.
-	run2 := newRun(t, pool, org, job, 2)
+	run2 := newReconcileRun(t, pool, org, job, 2)
 	if _, err := env.ExecuteActivity(a.StartReconciliation, ReconcileRunInput{RunID: run2}); err != nil {
 		t.Fatal(err)
 	}

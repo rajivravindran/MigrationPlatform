@@ -73,6 +73,9 @@ pub struct JobRow {
     pub campaign_id: i64,
     /// Installation environment the job ran in.
     pub environment: Option<String>,
+    /// `standard` or `test`, fixed at submission. Only test executions accept
+    /// source corrections (UX-04).
+    pub execution_mode: String,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -87,6 +90,9 @@ pub struct JobRowDetail {
     pub payload_json: Option<serde_json::Value>,
     pub response_json: Option<serde_json::Value>,
     pub updated_at: DateTime<Utc>,
+    /// Input revision `row_json` and the outcome came from; `None` is the
+    /// record as read (revision 0).
+    pub input_revision: Option<i32>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]

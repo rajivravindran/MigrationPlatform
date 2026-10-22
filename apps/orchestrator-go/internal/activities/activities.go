@@ -339,6 +339,12 @@ type PersistOutcomeInput struct {
 	Row      map[string]any  `json:"row,omitempty"`
 	Payload  map[string]any  `json:"payload,omitempty"`
 	Response json.RawMessage `json:"response,omitempty"`
+	// InputRevision is the input revision Row came from (UX-04); nil is the
+	// record as read.
+	InputRevision *int `json:"inputRevision,omitempty"`
+	// RowRetryID, when set, is the job_row_retries request this processing
+	// answers; its status and evidence are settled with the row.
+	RowRetryID int64 `json:"rowRetryId,omitempty"`
 }
 
 // PersistOutcome upserts the row's final state for this processing attempt.
@@ -355,8 +361,8 @@ func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput)
         WITH prev AS (
             SELECT last_attempt_id FROM job_rows WHERE job_id = $1 AND row_index = $2
         )
-        INSERT INTO job_rows (job_id, row_index, status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, last_attempt_id)
-        VALUES ($1, $2, $3::row_status, 1, $4, $5, $6, $7, $8, $9)
+        INSERT INTO job_rows (job_id, row_index, status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, last_attempt_id, input_revision)
+        VALUES ($1, $2, $3::row_status, 1, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (job_id, row_index) DO UPDATE SET
             status = EXCLUDED.status,
             attempts = job_rows.attempts + CASE
@@ -365,18 +371,30 @@ func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput)
             last_attempt_id = EXCLUDED.last_attempt_id,
             last_error = EXCLUDED.last_error,
             row_json = COALESCE(EXCLUDED.row_json, job_rows.row_json),
+            input_revision = CASE WHEN EXCLUDED.row_json IS NULL THEN job_rows.input_revision ELSE EXCLUDED.input_revision END,
             payload_json = EXCLUDED.payload_json,
             response_json = EXCLUDED.response_json,
             updated_at = now()
         RETURNING NOT EXISTS (SELECT 1 FROM prev WHERE prev.last_attempt_id IS NOT DISTINCT FROM $9::text)`,
 		in.JobID, in.RowIndex, in.Status,
-		nullIf(in.LastError), nullIf(in.IdempotencyKey), nullIfJSON(rowJSON), payload, safeJSON(in.Response), nullIf(in.AttemptID)).
+		nullIf(in.LastError), nullIf(in.IdempotencyKey), nullIfJSON(rowJSON), payload, safeJSON(in.Response), nullIf(in.AttemptID),
+		in.InputRevision).
 		Scan(&newAttempt)
 	if err != nil {
 		return err
 	}
 	if newAttempt {
 		metrics.RowsCommitted.WithLabelValues(in.Status).Inc()
+	}
+	if in.RowRetryID != 0 {
+		// Only the first outcome settles a request; a redelivery or a later
+		// retry of the same row leaves it as recorded.
+		if _, err := a.d.DB.Exec(ctx, `
+            UPDATE job_row_retries SET status = $4, last_error = $5, payload_json = $6, response_json = $7, finished_at = now()
+            WHERE id = $1 AND job_id = $2 AND row_index = $3 AND status = 'queued'`,
+			in.RowRetryID, in.JobID, in.RowIndex, RetryRequestStatus(in.Status), nullIf(in.LastError), payload, safeJSON(in.Response)); err != nil {
+			return err
+		}
 	}
 	switch in.Status {
 	case "succeeded":
@@ -385,6 +403,17 @@ func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput)
 		metrics.RowsFailed.WithLabelValues(fmt.Sprintf("%d", in.JobID)).Inc()
 	}
 	return nil
+}
+
+// RetryRequestStatus maps a row status onto the statuses a row retry request
+// (job_row_retries) records.
+func RetryRequestStatus(rowStatus string) string {
+	switch rowStatus {
+	case "succeeded", "unresolved":
+		return rowStatus
+	default:
+		return "failed"
+	}
 }
 
 // ---------------- PersistStepOutcome ----------------
@@ -401,6 +430,8 @@ type PersistStepOutcomeInput struct {
 	Response       json.RawMessage `json:"response,omitempty"`
 	LastError      string          `json:"lastError,omitempty"`
 	AttemptID      string          `json:"attemptId,omitempty"`
+	// InputRevision is the row input revision the step was rendered from.
+	InputRevision *int `json:"inputRevision,omitempty"`
 }
 
 // PersistStepOutcome records one step of a multi-step chain. Only invoked for
@@ -409,8 +440,8 @@ type PersistStepOutcomeInput struct {
 func (a *Activities) PersistStepOutcome(ctx context.Context, in PersistStepOutcomeInput) error {
 	reqJSON, _ := json.Marshal(in.Request)
 	_, err := a.d.DB.Exec(ctx, `
-        INSERT INTO job_row_steps (job_id, row_index, step_index, step_name, status, attempts, request_url, request_json, response_status, response_json, last_error, last_attempt_id)
-        VALUES ($1, $2, $3, $4, $5::row_status, 1, $6, $7, $8, $9, $10, $11)
+        INSERT INTO job_row_steps (job_id, row_index, step_index, step_name, status, attempts, request_url, request_json, response_status, response_json, last_error, last_attempt_id, input_revision)
+        VALUES ($1, $2, $3, $4, $5::row_status, 1, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT (job_id, row_index, step_index) DO UPDATE SET
             step_name = EXCLUDED.step_name,
             status = EXCLUDED.status,
@@ -423,9 +454,11 @@ func (a *Activities) PersistStepOutcome(ctx context.Context, in PersistStepOutco
             response_status = EXCLUDED.response_status,
             response_json = EXCLUDED.response_json,
             last_error = EXCLUDED.last_error,
+            input_revision = EXCLUDED.input_revision,
             updated_at = now()`,
 		in.JobID, in.RowIndex, in.StepIndex, in.StepName, in.Status,
-		nullIf(in.RequestURL), reqJSON, zeroToNil(in.ResponseStatus), safeJSON(in.Response), nullIf(in.LastError), nullIf(in.AttemptID))
+		nullIf(in.RequestURL), reqJSON, zeroToNil(in.ResponseStatus), safeJSON(in.Response), nullIf(in.LastError), nullIf(in.AttemptID),
+		in.InputRevision)
 	return err
 }
 
@@ -434,6 +467,9 @@ func (a *Activities) PersistStepOutcome(ctx context.Context, in PersistStepOutco
 type LoadRowStateInput struct {
 	JobID    int64 `json:"jobId"`
 	RowIndex int64 `json:"rowIndex"`
+	// InputRevision selects a stored input revision (a test-execution
+	// correction, UX-04) instead of the row's current input.
+	InputRevision *int `json:"inputRevision,omitempty"`
 }
 
 type PersistedStep struct {
@@ -447,21 +483,33 @@ type LoadRowStateOutput struct {
 	Found bool            `json:"found"`
 	Row   map[string]any  `json:"row,omitempty"`
 	Steps []PersistedStep `json:"steps,omitempty"`
+	// InputRevision is the input revision Row is; nil is the record as read.
+	InputRevision *int `json:"inputRevision,omitempty"`
 }
 
 // LoadRowState fetches the persisted raw row plus any per-step outcomes so a
 // single-row retry can (a) re-run without re-ingesting the source and (b)
-// resume at the first non-succeeded step, reusing earlier responses.
+// resume at the first non-succeeded step, reusing earlier responses. With
+// InputRevision set, the row is that stored revision instead.
 func (a *Activities) LoadRowState(ctx context.Context, in LoadRowStateInput) (LoadRowStateOutput, error) {
 	out := LoadRowStateOutput{}
 	var rowJSON []byte
-	err := a.d.DB.QueryRow(ctx,
-		`SELECT row_json FROM job_rows WHERE job_id = $1 AND row_index = $2`,
-		in.JobID, in.RowIndex,
-	).Scan(&rowJSON)
+	var err error
+	if in.InputRevision != nil {
+		err = a.d.DB.QueryRow(ctx,
+			`SELECT row_json FROM job_row_input_revisions WHERE job_id = $1 AND row_index = $2 AND revision = $3`,
+			in.JobID, in.RowIndex, *in.InputRevision,
+		).Scan(&rowJSON)
+		out.InputRevision = in.InputRevision
+	} else {
+		err = a.d.DB.QueryRow(ctx,
+			`SELECT row_json, input_revision FROM job_rows WHERE job_id = $1 AND row_index = $2`,
+			in.JobID, in.RowIndex,
+		).Scan(&rowJSON, &out.InputRevision)
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "no rows") {
-			return out, nil
+			return LoadRowStateOutput{}, nil
 		}
 		return out, err
 	}

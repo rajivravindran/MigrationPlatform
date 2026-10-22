@@ -151,10 +151,34 @@ SQL.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-10-22, test executions only; see UX-04) |
 | **Priority** | P1 (ops recovery) |
 | **Added** | 2026-08-07 |
-| **Related** | `POST /jobs/{id}/rows/{row}/retry`; BL-001 export |
+| **Related** | `POST /jobs/{id}/rows/{row}/retry`; BL-001 export; UX-04; migration `0014` |
+
+**Implementation (2026-10-22, UX-04)**
+
+- Scope: failed or unresolved rows of a **test execution** (`POST /jobs`
+  with `execution_mode: "test"`, fixed at submission). The API refuses
+  corrections for any other execution with `403`.
+- A correction is a new **input revision** (`job_row_input_revisions`):
+  revision 0 is the record as read, captured before anything is replaced;
+  every revision records who saved it, when, which columns changed and an
+  optional note, and the audit log records old and new values
+  (`correct_input`). Edits replace values of existing columns only; a value
+  keeps its JSON kind and the template's declared source types are checked.
+- `POST /jobs/{id}/rows/{row}/preview` renders the payload each step would
+  send from the edited input with the job's bound template version.
+- `POST /jobs/{id}/rows/{row}/inputs/{revision}/retry` re-runs only that
+  row (`RetryRowWorkflow` with `inputRevision`), idempotent per client
+  `request_id`; the request (`job_row_retries`) keeps the row and step
+  evidence it replaces and is settled by the worker with the new outcome.
+- Idempotency keys: an edited payload is a new intent, so its key changes
+  (the key hashes the payload); steps whose payload did not change keep
+  their key. Retry policy (resume vs restart, unknown outcomes): ADR 0003
+  amendment 2026-10-22.
+- Not done: editing the last request payload directly, succeeded rows,
+  and live-stack evidence.
 
 **Problem**
 
@@ -380,7 +404,7 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 | BL-001 | Results export for BA analysis (CSV / Excel) | P0 | done |
 | BL-002 | Jobs UI: show source file / batch context | P0 | done |
 | BL-003 | Jobs UI: errors and response bodies for single-call templates | P0 | done |
-| BL-004 | Edit payload (or source row) then retry | P1 | proposed |
+| BL-004 | Edit payload (or source row) then retry | P1 | implemented-unverified (test executions) |
 | BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | proposed |
 | BL-006 | Notify a person when a job (or batch) fails | P0 | proposed |
 | BL-007 | Intake priority queues for watched buckets / SFTP | P1 | proposed |

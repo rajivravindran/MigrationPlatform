@@ -191,3 +191,59 @@ records the generation that last spent a decision on an operation
 Persistence failures after the request reached the destination (receipt
 write, unknown-outcome write) are typed `OutcomeUnknown`, so an exhausted
 retry budget leaves the row `unresolved`, never `failed`.
+
+
+## Amendment 2026-10-22 — retrying a corrected row (UX-04, BL-004)
+
+In a test execution an operator may correct a failed row's source values
+(a new input revision, migration `0014`) and retry only that row. A
+correction changes payloads, so the retry must decide which earlier results
+still hold.
+
+**Resume (default).** An earlier *succeeded* step is reused (skipped, its
+stored response feeding later `$fromResponse` bindings) only if the
+correction cannot have changed what it sent:
+
+- none of the source fields it reads — payload, path/query parameters,
+  headers, idempotency key, lookup — differ between the corrected record
+  and the input revision that step actually ran with
+  (`job_row_steps.input_revision`; unknown revision ⇒ every field counts as
+  changed);
+- it evaluates no `$py` expression (Python may read any field);
+- every `$fromResponse` it reads comes from another reused step.
+
+If any succeeded step fails these checks the API refuses the resume (`409`,
+naming the steps and fields) rather than silently keeping an incompatible
+result or silently re-applying it. The API passes the validated list as
+`RetryRowRef.reuseSteps`; the workflow skips only those. A succeeded step
+not on the list (for example one that succeeded between the API's check and
+the run) is sent through the ledger without `Resend`: an unchanged payload
+replays its receipt, a changed one becomes `unresolved` (§1, "different
+payload").
+
+**Restart.** An explicit choice to send every step again from the first,
+with the corrected input (`fromStart`, i.e. `Resend`). Earlier effects are
+applied again; the destination keeps whatever the earlier attempts created.
+
+**Unknown outcomes.** A row that is `unresolved`, or has an operation in
+`unknown`/`unresolved` (or `sending` past its lease), needs
+`recovery_decision: "not_applied"` (`ConfirmNotApplied`); without it the API
+refuses, and with a live lease it refuses outright. A decision is refused on
+rows whose outcome is known.
+
+**Idempotency.** Each retry request has a client `request_id`; a repeated
+submission returns the recorded request. The request's decision generation
+is `row-retry-{id}` (not the run id), so a request whose start was
+ambiguous and is started again cannot spend its `Resend` or
+`ConfirmNotApplied` twice. Idempotency keys hash the payload: a corrected
+payload gets a new key (it is a new intent), an unchanged step keeps its key.
+
+**Replay safety.** The workflow change adds only optional input and
+activity fields (`inputRevision`, `reuseSteps`, `retryId`, `generation`,
+`PersistOutcome.rowRetryId`, `input_revision` on persisted outcomes) and no
+commands. It is still gated by `GetVersion("row-input-revisions")` in the
+retry path (`retryPersistedRow`): a history recorded before the change takes
+the `DefaultVersion` branch and issues exactly its old activity inputs
+(`TestRetryHistoriesBeforeInputRevisionsKeepTheirInputs`). A first run of
+`MigrationWorkflow` is unaffected (its inputs carry no revision), and the
+existing recorded histories still replay.

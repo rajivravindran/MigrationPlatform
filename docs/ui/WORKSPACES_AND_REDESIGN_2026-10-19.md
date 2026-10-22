@@ -19,7 +19,9 @@ Status: implemented-unverified (built, linted, type-checked; Playwright run agai
 - `components/ops.tsx`: Chip (text + icon, never colour alone), Stat, Panel, JsonView (highlighted, wrapping, copy, expand), Tabs (keyboard-operable).
 - Visual system: dark navy surfaces, one serif family for text and numerals, monospace for payloads and ids; `tailwind.config.ts` remaps the neutral and tinted scales so the existing pages render on the dark surfaces without per-file edits.
 
-Not done (needs API work): UX-04 edit-and-retry of a failed test row (no source-override endpoint or test-mode flag yet); per-attempt history (only the latest attempt per step is stored); configured business keys.
+Not done (needs API work): per-attempt history for ordinary retries (only the latest attempt per step is stored); configured business keys; campaign/environment chips.
+
+Update 22 October 2026 — UX-04 (implemented-unverified): test executions (a "Test execution" choice on Start a job) show a "Test mode" tag on the job and in the inspector. Failed and unresolved rows get "Edit and retry", opening the inspector's "Edit & retry" tab (`components/row-correction.tsx`): a column / as-read / value-to-send grid with per-field errors, retry mode (resume or restart), a per-step payload preview from the bound template version, an explicit "not applied" confirmation for unresolved rows, and "Retry this row". The new attempt appears in the Attempts tab immediately (polled while queued) with the evidence it replaced, followed by the operation-ledger sends for the row.
 
 ### Mapping canvas: one source to many destinations
 

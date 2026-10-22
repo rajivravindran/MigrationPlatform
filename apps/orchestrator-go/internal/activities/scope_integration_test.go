@@ -53,7 +53,7 @@ func newPlan(t *testing.T, pool *pgxpool.Pool, org int64, key string, version in
 	return id
 }
 
-func newRun(t *testing.T, pool *pgxpool.Pool, org, plan int64, step, status string) int64 {
+func newPlanRun(t *testing.T, pool *pgxpool.Pool, org, plan int64, step, status string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(context.Background(), `
@@ -84,11 +84,11 @@ func TestPGPlanGateScopesCompletion(t *testing.T) {
 
 	// Same campaign, environment and version: the completion counts.
 	v1 := newPlan(t, pool, org, "billing", 1, nil, "1")
-	waiting := newRun(t, pool, org, v1, "contacts", "waiting")
+	waiting := newPlanRun(t, pool, org, v1, "contacts", "waiting")
 	if g := gate(waiting); g.Ready || g.Reason != "waiting for accounts to complete" {
 		t.Fatalf("before any completion: %+v", g)
 	}
-	newRun(t, pool, org, v1, "accounts", "completed")
+	newPlanRun(t, pool, org, v1, "accounts", "completed")
 	if g := gate(waiting); !g.Ready {
 		t.Fatalf("completion in scope must satisfy: %+v", g)
 	}
@@ -96,11 +96,11 @@ func TestPGPlanGateScopesCompletion(t *testing.T) {
 	// Plan version 2 requires accounts at dependency version 2: the version 1
 	// completion does not count, and the reason says so.
 	v2 := newPlan(t, pool, org, "billing", 2, nil, "2")
-	waiting2 := newRun(t, pool, org, v2, "contacts", "waiting")
+	waiting2 := newPlanRun(t, pool, org, v2, "contacts", "waiting")
 	if g := gate(waiting2); g.Ready || !strings.Contains(g.Reason, "accounts version 2 (completed only at version 1)") {
 		t.Fatalf("an older dependency version must not satisfy: %+v", g)
 	}
-	newRun(t, pool, org, v2, "accounts", "completed")
+	newPlanRun(t, pool, org, v2, "accounts", "completed")
 	if g := gate(waiting2); !g.Ready {
 		t.Fatalf("completion at the required version must satisfy: %+v", g)
 	}
@@ -111,7 +111,7 @@ func TestPGPlanGateScopesCompletion(t *testing.T) {
 	// with triggers disabled to prove the gate scopes on its own.
 	other := newCampaign(t, pool, org, "other-wave")
 	scoped := newPlan(t, pool, org, "scoped", 1, nil, "1")
-	waiting3 := newRun(t, pool, org, scoped, "contacts", "waiting")
+	waiting3 := newPlanRun(t, pool, org, scoped, "contacts", "waiting")
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestPGPlanGateScopesCompletion(t *testing.T) {
 	if g := gate(waiting3); g.Ready {
 		t.Fatalf("a completion in another campaign or environment satisfied the gate: %+v", g)
 	}
-	newRun(t, pool, org, scoped, "accounts", "completed")
+	newPlanRun(t, pool, org, scoped, "accounts", "completed")
 	if g := gate(waiting3); !g.Ready {
 		t.Fatalf("an in-scope completion must satisfy: %+v", g)
 	}

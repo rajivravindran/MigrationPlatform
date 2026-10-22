@@ -45,6 +45,15 @@ const (
 	rowLevelPauseVersion = 1
 )
 
+// rowInputRevisionsVersion gates, via workflow.GetVersion, retrying a row
+// from a stored input revision (UX-04): selecting the revision, labelling
+// outcomes with it, settling the retry request and using the request's
+// decision generation. The change adds no commands besides the marker.
+const (
+	rowInputRevisionsChange  = "row-input-revisions"
+	rowInputRevisionsVersion = 1
+)
+
 // MigrationWorkflowInput is the single input shape for the top-level workflow.
 // `RetryRow` is set when the workflow is just a single-row retry harness.
 type MigrationWorkflowInput struct {
@@ -71,6 +80,23 @@ type RetryRowRef struct {
 	// ConfirmNotApplied records that an operator checked the destination and
 	// found no effect from an unresolved operation, so it may be sent again.
 	ConfirmNotApplied bool `json:"confirmNotApplied,omitempty"`
+
+	// The fields below are set only by a test-execution correction (UX-04).
+	// Older inputs leave them empty and retry exactly as before.
+
+	// InputRevision re-runs the row from this stored input revision.
+	InputRevision *int `json:"inputRevision,omitempty"`
+	// ReuseSteps names the previously succeeded steps the API found
+	// compatible with the edited input. On a resume only these are skipped;
+	// any other step is rendered and sent again, where the operation ledger
+	// replays an unchanged payload and refuses a changed one.
+	ReuseSteps []string `json:"reuseSteps,omitempty"`
+	// RetryID is the job_row_retries request this run answers.
+	RetryID int64 `json:"retryId,omitempty"`
+	// Generation names the operator decision. A repeated submission of the
+	// same request starts a run with the same generation, so the ledger
+	// spends its resend/confirm permission once (ADR 0003 amendment).
+	Generation string `json:"generation,omitempty"`
 }
 
 // Result summarises the workflow outcome.
@@ -403,6 +429,10 @@ type rowRun struct {
 	// confirmNotApplied: the retry workflow's first run id, stable across
 	// continue-as-new and activity redelivery (principal review F1).
 	generation string
+	// inputRevision is the input revision row data came from (nil: as read).
+	inputRevision *int
+	// rowRetryID is the row retry request this processing settles, if any.
+	rowRetryID int64
 }
 
 // processOneRow executes the template's step chain for one row.
@@ -465,6 +495,8 @@ func processOneRow(
 		Payload:        last.payload,
 		Response:       last.response,
 		LastError:      last.err,
+		InputRevision:  run.inputRevision,
+		RowRetryID:     run.rowRetryID,
 	}
 	if err := workflow.ExecuteActivity(ctx, "PersistOutcome", persistIn).Get(ctx, nil); err != nil {
 		return fmt.Errorf("persist row %d outcome: %w", row.Index, err)
@@ -495,7 +527,8 @@ func executeStep(
 			JobID: jobID, RowIndex: row.Index, StepIndex: stepIndex, StepName: step.Name,
 			Status: status, RequestURL: requestURL, Request: payload,
 			ResponseStatus: respStatus, Response: respBody, LastError: msg,
-			AttemptID: fmt.Sprintf("%s:%d", rowAttemptID, stepIndex),
+			AttemptID:     fmt.Sprintf("%s:%d", rowAttemptID, stepIndex),
+			InputRevision: run.inputRevision,
 		}).Get(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("persist step %q outcome for row %d: %w", step.Name, row.Index, err)
@@ -677,8 +710,11 @@ func runSingleRowRetry(ctx workflow.Context, in MigrationWorkflowInput) (*Migrat
 	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions(tplOut.Template.Retry))
 
 	result := &MigrationWorkflowResult{}
-	if err := retryPersistedRow(ctx, in.RetryRow.JobID, tplOut.Template, in.RetryRow.RowIndex,
-		in.RetryRow.FromStart, in.RetryRow.ConfirmNotApplied, result); err != nil {
+	r := in.RetryRow
+	if err := retryPersistedRow(ctx, r.JobID, tplOut.Template, rowRetry{
+		rowIndex: r.RowIndex, fromStart: r.FromStart, confirmNotApplied: r.ConfirmNotApplied,
+		inputRevision: r.InputRevision, reuseSteps: r.ReuseSteps, retryID: r.RetryID, generation: r.Generation,
+	}, result); err != nil {
 		return result, err
 	}
 	_ = workflow.ExecuteActivity(ctx, "PublishProgress", activities.PublishProgressInput{
@@ -745,7 +781,7 @@ func RetryFailedRowsWorkflow(ctx workflow.Context, in RetryFailedRowsInput) (*Mi
 		}
 		for _, rowIndex := range page.RowIndexes {
 			cursor = &rowIndex
-			if err := retryPersistedRow(ctx, in.JobID, tplOut.Template, rowIndex, in.FromStart, false, result); err != nil {
+			if err := retryPersistedRow(ctx, in.JobID, tplOut.Template, rowRetry{rowIndex: rowIndex, fromStart: in.FromStart}, result); err != nil {
 				return result, err
 			}
 			processedThisRun++
@@ -768,43 +804,85 @@ func RetryFailedRowsWorkflow(ctx workflow.Context, in RetryFailedRowsInput) (*Mi
 	return result, err
 }
 
+// rowRetry says how one row is retried.
+type rowRetry struct {
+	rowIndex          int64
+	fromStart         bool
+	confirmNotApplied bool
+	// inputRevision, reuseSteps, retryID and generation come from a
+	// test-execution correction (RetryRowRef); zero values keep the
+	// pre-UX-04 behaviour.
+	inputRevision *int
+	reuseSteps    []string
+	retryID       int64
+	generation    string
+}
+
 // retryPersistedRow re-runs one row from its persisted state (shared by the
 // single-row retry and the retry-all-failed fan-out).
 func retryPersistedRow(
 	ctx workflow.Context,
 	jobID int64,
 	tpl template.RuleTemplate,
-	rowIndex int64,
-	fromStart, confirmNotApplied bool,
+	req rowRetry,
 	result *MigrationWorkflowResult,
 ) error {
+	// Histories recorded before input revisions replay the original retry:
+	// no revision selection, labelling, request settlement or request
+	// generation (the inputs that carry them cannot exist there either).
+	revisions := workflow.GetVersion(ctx, rowInputRevisionsChange, workflow.DefaultVersion, rowInputRevisionsVersion)
+	if revisions == workflow.DefaultVersion {
+		req = rowRetry{rowIndex: req.rowIndex, fromStart: req.fromStart, confirmNotApplied: req.confirmNotApplied}
+	}
 	var state activities.LoadRowStateOutput
 	if err := workflow.ExecuteActivity(ctx, "LoadRowState", activities.LoadRowStateInput{
-		JobID: jobID, RowIndex: rowIndex,
+		JobID: jobID, RowIndex: req.rowIndex, InputRevision: req.inputRevision,
 	}).Get(ctx, &state); err != nil {
 		return err
 	}
 	if !state.Found || state.Row == nil {
-		msg := fmt.Sprintf("cannot retry row %d: no persisted row data found", rowIndex)
+		msg := fmt.Sprintf("cannot retry row %d: no persisted row data found", req.rowIndex)
+		if req.inputRevision != nil {
+			msg = fmt.Sprintf("cannot retry row %d: input revision %d not found", req.rowIndex, *req.inputRevision)
+		}
 		if err := workflow.ExecuteActivity(ctx, "PersistOutcome", activities.PersistOutcomeInput{
-			JobID: jobID, RowIndex: rowIndex, Status: "failed", LastError: msg,
+			JobID: jobID, RowIndex: req.rowIndex, Status: "failed", LastError: msg, RowRetryID: req.retryID,
 		}).Get(ctx, nil); err != nil {
 			return err
 		}
 		result.Failed++
 		return nil
 	}
-	run := rowRun{resend: fromStart, confirmNotApplied: confirmNotApplied, generation: decisionGeneration(ctx)}
-	if !fromStart {
+	generation := req.generation
+	if generation == "" {
+		generation = decisionGeneration(ctx)
+	}
+	run := rowRun{
+		resend: req.fromStart, confirmNotApplied: req.confirmNotApplied, generation: generation,
+		rowRetryID: req.retryID,
+	}
+	if revisions != workflow.DefaultVersion {
+		run.inputRevision = state.InputRevision
+	}
+	if !req.fromStart {
 		run.resume = map[string]json.RawMessage{}
 		for _, s := range state.Steps {
-			if s.Status == "succeeded" {
+			if s.Status == "succeeded" && (req.inputRevision == nil || containsString(req.reuseSteps, s.StepName)) {
 				run.resume[s.StepName] = s.Response
 			}
 		}
 	}
-	row := connectors.Row{Index: rowIndex, Data: state.Row}
+	row := connectors.Row{Index: req.rowIndex, Data: state.Row}
 	return processOneRow(ctx, jobID, tpl, row, run, result)
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // decisionGeneration names the operator decision a retry workflow carries:
