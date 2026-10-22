@@ -28,9 +28,70 @@ def test_activity_names_match_orchestrator_contract(executor):
     acts = TransformActivities(executor)
     names = {
         activity._Definition.must_from_callable(fn).name  # noqa: SLF001
-        for fn in (acts.preprocess_batch, acts.build_payload_batch, acts.render_payload_batch)
+        for fn in (
+            acts.preprocess_batch,
+            acts.build_payload_batch,
+            acts.render_payload_batch,
+            acts.preview_preprocess_batch,
+            acts.preview_render_batch,
+        )
     }
-    assert names == {"preprocess_batch", "build_payload_batch", "render_payload_batch"}
+    assert names == {
+        "preprocess_batch",
+        "build_payload_batch",
+        "render_payload_batch",
+        "preview_preprocess_batch",
+        "preview_render_batch",
+    }
+
+
+async def test_preview_preprocess_reports_failing_rows_without_stopping(
+    executor, no_leaked_children
+):
+    acts = TransformActivities(executor)
+    out = await ActivityEnvironment().run(
+        acts.preview_preprocess_batch,
+        {
+            "rows": [{"n": "4"}, {"n": "x"}, {"n": "6"}],
+            "steps": [
+                {"id": "p1", "field": "n", "fn": "python", "code": "result = int(value) * 2"}
+            ],
+        },
+    )
+    assert out[0] == {"row": {"n": 8}}
+    assert out[2] == {"row": {"n": 12}}
+    assert out[1]["step"] == "p1" and out[1]["field"] == "n"
+    assert "preprocess step 'p1'" in out[1]["error"]
+    assert "invalid literal" in out[1]["error"]
+
+
+async def test_preview_render_collects_every_python_error(executor, no_leaked_children):
+    acts = TransformActivities(executor)
+    out = await ActivityEnvironment().run(
+        acts.preview_render_batch,
+        {
+            "items": [
+                {
+                    "row": {"a": 2},
+                    "payload": {
+                        "ok": {"$py": "row['a'] * 10"},
+                        "nested": {"bad": {"$py": "row['missing']"}},
+                        "list": [1, {"$py": "1/0"}],
+                        "kept": "literal",
+                    },
+                }
+            ]
+        },
+    )
+    assert out[0]["payload"] == {
+        "ok": 20,
+        "nested": {"bad": None},
+        "list": [1, None],
+        "kept": "literal",
+    }
+    locations = [e["location"] for e in out[0]["errors"]]
+    assert locations == ["nested.bad", "list[1]"]
+    assert "missing" in out[0]["errors"][0]["error"]
 
 
 async def test_preprocess_batch_runs_python_steps(executor, no_leaked_children):

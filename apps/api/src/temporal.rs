@@ -31,6 +31,12 @@ pub struct PauseState {
     pub acknowledged: bool,
 }
 
+/// A synchronously executed workflow failed or timed out; the message says
+/// why (for example a missing transform worker).
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct WorkflowFailed(pub String);
+
 #[derive(Clone)]
 pub struct TemporalClient {
     bridge_url: Option<String>,
@@ -141,6 +147,51 @@ impl TemporalClient {
     ) -> Result<String> {
         self.start_workflow(workflow_id, "MigrationWorkflow", input)
             .await
+    }
+
+    /// Run a short read-only workflow (a preview) and return its result.
+    /// Errors: [`WorkflowFailed`] when the workflow itself failed (its
+    /// message is meant for the user), anything else for bridge problems.
+    /// In stub mode this returns `Ok(None)` so callers can fall back.
+    pub async fn execute_workflow(
+        &self,
+        workflow_id: &str,
+        workflow_type: &str,
+        input: &Value,
+        timeout_secs: u64,
+    ) -> Result<Option<Value>> {
+        let Some(base) = &self.bridge_url else {
+            return Ok(None);
+        };
+        let resp = self
+            .http
+            .post(format!("{base}/v1/workflows/execute"))
+            .bearer_auth(&self.bridge_token)
+            // The bridge waits for the workflow; allow its full timeout.
+            .timeout(std::time::Duration::from_secs(timeout_secs + 15))
+            .json(&json!({
+                "workflowId": workflow_id,
+                "workflowType": workflow_type,
+                "taskQueue": "migration",
+                "input": input,
+                "timeoutSeconds": timeout_secs,
+            }))
+            .send()
+            .await
+            .context("bridge request /v1/workflows/execute")?;
+        let status = resp.status();
+        let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        let message = payload
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("unknown error")
+            .to_string();
+        match status {
+            s if s.is_success() => Ok(Some(payload.get("result").cloned().unwrap_or(Value::Null))),
+            reqwest::StatusCode::UNPROCESSABLE_ENTITY => Err(WorkflowFailed(message).into()),
+            reqwest::StatusCode::GATEWAY_TIMEOUT => Err(WorkflowFailed(message).into()),
+            _ => bail!("bridge /v1/workflows/execute returned {status}: {message}"),
+        }
     }
 
     pub async fn signal_workflow(

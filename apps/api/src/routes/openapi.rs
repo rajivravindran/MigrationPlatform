@@ -35,7 +35,13 @@ async fn spec() -> impl IntoResponse {
             "/jobs/{id}/export": {"post": {"summary": "re-run only the results export of a finished job (no destination calls); 202, or 409 while the job or another export runs"}},
             "/secrets": {"get": {"summary": "list destination secret names (never values)"}},
             "/secrets/{name}": {"get": {"summary": "secret metadata"}, "put": {"summary": "create or rotate (admin); body {value}"}, "delete": {"summary": "revoke (admin)"}},
-            "/schedules": {"get": {"summary": "list"}, "post": {"summary": "create"}}
+            "/schedules": {"get": {"summary": "list"}, "post": {"summary": "create"}},
+            "/dry-run": {"post": {"summary": "preview up to 20 rows through the real transform path with fixture responses; never calls a destination (admin/editor)"}},
+            "/rule-templates/{id}/fixtures": {"get": {"summary": "list saved fixtures for the template key"}, "post": {"summary": "create or replace a named fixture (admin/editor)"}},
+            "/rule-templates/{id}/fixtures/{fixture_id}": {"delete": {"summary": "delete a fixture (admin/editor)"}},
+            "/rule-templates/{id}/fixtures/{fixture_id}/run": {"post": {"summary": "preview this template version against a fixture and compare expected payloads"}},
+            "/preflight": {"get": {"summary": "list preflights (summaries without issues)"}, "post": {"summary": "start a full-source preflight of a file against a template version; never calls a destination"}},
+            "/preflight/{id}": {"get": {"summary": "preflight status and summary with actionable issues"}}
         }
     }))
 }

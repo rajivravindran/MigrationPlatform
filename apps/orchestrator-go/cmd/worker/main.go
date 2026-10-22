@@ -114,6 +114,8 @@ func main() {
 	w.RegisterWorkflow(workflows.ExportResultsWorkflow)
 	w.RegisterWorkflow(workflows.PlanRunWorkflow)
 	w.RegisterWorkflow(workflows.PlanArchiveWorkflow)
+	w.RegisterWorkflow(workflows.PreviewWorkflow)
+	w.RegisterWorkflow(workflows.PreflightWorkflow)
 
 	w.RegisterActivityWithOptions(acts.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
 	w.RegisterActivityWithOptions(acts.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -157,6 +159,8 @@ func main() {
 	} {
 		w.RegisterActivityWithOptions(fn, activities.RegisterOptions(name))
 	}
+	w.RegisterActivityWithOptions(acts.PreflightScan, activities.RegisterOptions("PreflightScan"))
+	w.RegisterActivityWithOptions(acts.RecordPreflight, activities.RegisterOptions("RecordPreflight"))
 
 	// Internal Temporal bridge for the Rust API (start/signal/cancel/schedules).
 	bridgeSrv := &http.Server{

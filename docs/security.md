@@ -79,6 +79,11 @@ is a guard, not the isolation boundary; the child process and container are.
   There is no `RLIMIT_NPROC=0` and no seccomp in the Dockerfile.
 - Wall clock `SANDBOX_TIMEOUT_S` (default 2s) and output cap
   `SANDBOX_MAX_OUTPUT_BYTES` (default 1 MiB).
+- Previews and preflights (`POST /dry-run`, `POST /preflight`) run the same
+  sandbox with the same limits through the `preview_preprocess_batch` /
+  `preview_render_batch` activities, so `POST /dry-run` (inline, possibly
+  unsaved Python) is limited to admin/editor. Errors are returned to the
+  caller as data, truncated to 500 characters.
 - Tests in `apps/transform-worker/tests/test_sandbox*.py` cover indexing,
   known escapes and process cleanup. Do not claim "40+ patterns" or
   network-blocking seccomp.

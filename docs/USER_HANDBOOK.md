@@ -140,9 +140,13 @@ This is the path you will use 90% of the time.
    `POST /api/files`, which forwards to `POST /files` on the API.
 4. API writes the object to MinIO and returns a `source_ref`
    (`type=minio`, bucket, key, sha256, filename).
-5. UI `POST /jobs` with `{ rule_template_id, source_ref }`.
-6. API inserts a `jobs` row and starts Temporal `MigrationWorkflow`.
-7. UI opens `/jobs/{id}`.
+5. Optional: **Run preflight** checks the whole file against the template
+   without calling the destination (`POST /preflight`, see
+   [§7](#preview-fixtures-and-preflight)). The same uploaded source is reused
+   for the job.
+6. UI `POST /jobs` with `{ rule_template_id, source_ref }`.
+7. API inserts a `jobs` row and starts Temporal `MigrationWorkflow`.
+8. UI opens `/jobs/{id}`.
 
 ### While the job runs
 
@@ -352,6 +356,10 @@ with).
 
 `type` is one of: `csv`, `json`, `xml`, `salesforce`, `watchedPrefix`.
 
+`options.required` (optional) lists fields that must be present and
+non-empty in every record, for example `"required": ["email"]`. Only
+preflight checks it; a job does not reject rows for it.
+
 ### Mapping expressions
 
 | Expression | Meaning |
@@ -370,10 +378,40 @@ Nested objects are allowed:
 }
 ```
 
+### Preview, fixtures and preflight
+
+None of these send anything to the destination.
+
+- **Preview** (designer, right column): renders up to 20 sample rows exactly
+  as a job would. Preprocessing and `$py` run in the isolated Python worker
+  with the same limits as a job, so you see real results and real Python
+  errors. For multi-step chains, paste a representative **step response
+  fixture** for earlier steps; later `$fromResponse` values read from it. A
+  value whose step has no fixture shows as
+  `<placeholder: response of STEP at PATH>` with a **placeholder** badge. A
+  JSONPath that matches nothing in a fixture is an error, as it would be in a
+  job. Steps a job would never reach (an earlier step failed) are marked.
+- **Fixtures**: save the current rows and step responses under a name. Tick
+  *Use the last preview’s payloads as the expected output* to turn it into a
+  test; **Run saved test** renders the saved template version and lists every
+  payload path that differs. Fixtures belong to the template, so they can be
+  re-run on later versions.
+- **Preflight** (Start a job page): scans every record of the uploaded file
+  and reports parse errors (record and line), missing or unmapped columns,
+  ragged rows, required values that are empty, values that do not match the
+  declared field types, preprocessing/Python errors, mapping errors and the
+  record count. The summary says what was **not** validated (destination
+  acceptance, rows beyond an evaluation limit, response placeholders). A job
+  stops reading a file at its first parse error, so preflight says where.
+  It runs as an orchestrator workflow; large files take a while and the page
+  polls until it finishes.
+
 ### Publish checklist
 
 - Source fields match the file header / JSON keys.
 - Every `$from` names a real field.
+- A preview shows the payloads you expect, with no errors or unexpected
+  placeholders, and saved fixtures pass.
 - Destination URL is reachable **from the orchestrator container**
   (not “from your laptop”). `localhost` inside Docker is the container
   itself. Use `host.docker.internal` (Desktop) or a public URL.

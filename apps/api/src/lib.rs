@@ -33,6 +33,8 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::schedules::router())
         .merge(routes::plans::router())
         .merge(routes::dry_run::router())
+        .merge(routes::fixtures::router())
+        .merge(routes::preflight::router())
         .merge(routes::openapi::router())
         .merge(routes::specs::router())
         .merge(routes::llm::router())

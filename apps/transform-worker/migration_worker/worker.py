@@ -92,6 +92,41 @@ class TransformActivities:
         finally:
             PAYLOAD_LAT.observe(time.perf_counter() - start)
 
+    @activity.defn(name="preview_preprocess_batch")
+    async def preview_preprocess_batch(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        """Preprocess rows for a preview or preflight without stopping at the
+        first failing row: each result is ``{"row": ...}`` or ``{"error": ...}``.
+        Uses the same sandbox and limits as ``preprocess_batch``.
+        """
+        steps = [PreprocessStep(**s) for s in payload["steps"]]
+        start = time.perf_counter()
+        try:
+            return await self._run_rows(
+                payload["rows"],
+                lambda row, cancel: transforms.preview_preprocess_row(row, steps, cancel=cancel),
+            )
+        finally:
+            PREPROCESS_LAT.observe(time.perf_counter() - start)
+
+    @activity.defn(name="preview_render_batch")
+    async def preview_render_batch(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        """Evaluate the ``$py`` sigils of partially-rendered payloads for a
+        preview or preflight, collecting per-expression errors.
+
+        Input: ``{"items": [{"row": row, "payload": partial}, ...]}``.
+        Output: one ``{"payload": ..., "errors": [...]}`` per item.
+        """
+        start = time.perf_counter()
+        try:
+            return await self._run_rows(
+                payload["items"],
+                lambda item, cancel: transforms.preview_py_expressions(
+                    item["payload"], item["row"], cancel=cancel
+                ),
+            )
+        finally:
+            PAYLOAD_LAT.observe(time.perf_counter() - start)
+
     async def _run_rows(
         self,
         rows: list[dict[str, Any]],
@@ -169,6 +204,8 @@ async def main() -> None:
             activities.preprocess_batch,
             activities.build_payload_batch,
             activities.render_payload_batch,
+            activities.preview_preprocess_batch,
+            activities.preview_render_batch,
         ],
         max_concurrent_activities=env_int("ACTIVITY_CONCURRENCY", 64),
     )
