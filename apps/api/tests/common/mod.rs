@@ -37,6 +37,8 @@ pub struct Harness {
     pub mocks: MockServer,
     pub a: Org,
     pub b: Org,
+    /// Signs extra tokens (other users and roles) for authorization tests.
+    pub jwt: JwtKeys,
 }
 
 fn config(mock_uri: &str) -> Config {
@@ -186,7 +188,7 @@ pub async fn setup() -> Harness {
             .handle(),
         db: db.clone(),
         s3,
-        jwt,
+        jwt: jwt.clone(),
         cfg,
     });
     Harness {
@@ -196,6 +198,7 @@ pub async fn setup() -> Harness {
         mocks,
         a,
         b,
+        jwt,
     }
 }
 

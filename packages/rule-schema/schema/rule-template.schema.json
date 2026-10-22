@@ -106,7 +106,8 @@
           "items": { "$ref": "#/$defs/exportColumn" }
         }
       }
-    }
+    },
+    "reconciliation": { "$ref": "#/$defs/reconciliation" }
   },
   "$defs": {
     "mapping": {
@@ -198,6 +199,52 @@
               "additionalProperties": { "$ref": "#/$defs/valueExpr" }
             },
             "foundPath": { "type": "string", "pattern": "^\\$" }
+          }
+        }
+      }
+    },
+    "reconciliation": {
+      "description": "How a run's destination records are identified and, optionally, verified (ADR 0006). step names the step whose receipt identifies the record (default: the last step); idPath extracts the destination id from that receipt. verify is a read-only call run in a separate, rate-limited reconciliation pass.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "step": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "idPath": { "type": "string", "minLength": 1, "pattern": "^\\$" },
+        "verify": {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "method": { "enum": ["GET", "HEAD"] },
+            "url": { "type": "string", "format": "uri-reference" },
+            "pathParams": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/valueExpr" }
+            },
+            "queryParams": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/valueExpr" }
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/valueExpr" }
+            },
+            "foundPath": { "type": "string", "minLength": 1, "pattern": "^\\$" },
+            "compare": {
+              "description": "Fields the read-back must carry: path is a JSONPath into the read-back body, expect a value expression over the source record or step responses.",
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "required": ["path", "expect"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string", "minLength": 1, "pattern": "^\\$" },
+                  "expect": { "$ref": "#/$defs/valueExpr" }
+                }
+              }
+            },
+            "ratePerSecond": { "type": "number", "exclusiveMinimum": 0, "maximum": 50 }
           }
         }
       }

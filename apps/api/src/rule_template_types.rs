@@ -317,6 +317,74 @@ pub struct RuleTemplate {
     pub execution: Option<Execution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export: Option<ExportSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation: Option<Reconciliation>,
+}
+
+/// How a run's destination records are identified and, optionally, verified
+/// by a read-only call in a separate reconciliation pass (ADR 0006).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Reconciliation {
+    /// Step whose receipt identifies the record; defaults to the last step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// JSONPath of the destination id in that step's receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "idPath")]
+    pub id_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<ReconcileVerify>,
+}
+
+/// A read-only verification request, rendered like a destination.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileVerify {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    pub url: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "pathParams"
+    )]
+    pub path_params: Option<std::collections::BTreeMap<String, Value>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "queryParams"
+    )]
+    pub query_params: Option<std::collections::BTreeMap<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<std::collections::BTreeMap<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "foundPath")]
+    pub found_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compare: Option<Vec<ReconcileCompare>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "ratePerSecond"
+    )]
+    pub rate_per_second: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileCompare {
+    pub path: String,
+    pub expect: Value,
+}
+
+impl RuleTemplate {
+    /// Name of the step whose receipt identifies the destination record:
+    /// the declared `reconciliation.step`, otherwise the last step.
+    pub fn identity_step(&self) -> Option<String> {
+        if let Some(step) = self.reconciliation.as_ref().and_then(|r| r.step.clone()) {
+            return Some(step);
+        }
+        self.execution_steps().last().map(|s| s.name.clone())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -397,6 +465,18 @@ mod tests {
             .contains_key("contactId"));
         let back: Value = serde_json::to_value(&typed).expect("serialize");
         assert_eq!(original, back);
+        let rec = typed.reconciliation.as_ref().expect("reconciliation block");
+        assert_eq!(rec.id_path.as_deref(), Some("$.data.id"));
+        assert_eq!(typed.identity_step().as_deref(), Some("createContact"));
+    }
+
+    #[test]
+    fn identity_step_defaults_to_last_step() {
+        let mut typed: RuleTemplate = serde_json::from_str(GOLDEN_STEPS).expect("parse");
+        typed.reconciliation = None;
+        assert_eq!(typed.identity_step().as_deref(), Some("attachAddress"));
+        let single: RuleTemplate = serde_json::from_str(GOLDEN).expect("parse");
+        assert_eq!(single.identity_step().as_deref(), Some("main"));
     }
 
     #[test]

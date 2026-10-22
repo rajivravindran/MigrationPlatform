@@ -75,8 +75,8 @@ M0 statuses below are from the local integrated commit `965c01d`. Later tasks st
 | R08 | Immutable migration plan and run manifest | R07 | ready |
 | R09 | Preflight and rehearsal | R08 | blocked |
 | R10 | Persistent business-key relationships | R08, R04 | blocked |
-| R11 | Business reconciliation and evidence bundle | R09, R10 | blocked |
-| R12 | Exception queue and audited correction | R11 | blocked |
+| R11 | Business reconciliation and evidence bundle | R09, R10 | implemented-unverified (first P6 slice; ADR 0006). R09/R10 not done: no relationship checks or field-level masking yet |
+| R12 | Exception queue and audited correction | R11 | implemented-unverified (queue, assign, audited resolve/reopen; ADR 0006). Source override and correction are UX-04, not in this slice |
 | R13 | Cutover approval and execution controls | R11, R12 | blocked |
 | R14 | Failure and unresolved-outcome notifications | R05, R12 | blocked |
 | R15 | Bounded throughput and measured recovery | R07; final regression after R13 | blocked |
@@ -174,6 +174,7 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Inspect:** `apps/orchestrator-go/internal/export/project.go`, `internal/activities/export.go`, Rust job routes, job/batch UI, existing BL-001 projection.
 **Deliver:** Extend current export into a versioned evidence bundle: run manifest, source inventory, record dispositions, destination receipts, relationship checks, errors, unresolved operations and field-level reconciliation results. Support a destination read-back adapter for the reference fixture; label receipt-only checks as such. Include checksums and generation time without claiming a cryptographic signature unless implemented.
 **Acceptance:** Equal counts with missing/duplicated IDs fail reconciliation. Expected-versus-actual IDs, parent links and selected values are compared. Evidence generation is repeatable and never mutates the destination. Unauthorized download is rejected; sensitive fields follow configured masking/retention. Every source record has one current disposition and an append-only attempt history. Unresolved records prevent a clean sign-off.
+**Status (22 Oct 2026): implemented-unverified, first slice.** [ADR 0006](adr/0006-reconciliation-and-exceptions.md), migration `0016`. Done: per-job reconciliation runs with a revision, fenced by the job's outcome revision; one verdict per admitted row (matched/missing/mismatched/unverifiable) with its basis (receipt/readback/outcome); duplicate destination ids fail; optional template-declared read-only verification pass (GET/HEAD, rate limited); sealed, repeatable CSV/JSON evidence with SHA-256 checksums; unauthorized download rejected; unresolved rows block a clean verdict. Tested: Go unit/workflow tests, Go Postgres integration (counting, duplicates, fence), API route tests on Postgres. Open: relationship (parent link) checks wait on R10; no masking/retention of evidence fields; attempt history is counted, not stored per attempt; bundles are built in memory (not yet streamed or stored in object storage); no live-stack or real-destination run.
 
 ### R12 — Exception queue and safe correction
 
@@ -181,6 +182,7 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Inspect:** Existing row retry API/workflow, `apps/web/app/jobs/[id]/page.tsx`, audit code, BL-004.
 **Deliver:** Filter failed, blocked and unresolved records. Permit validated source overrides for definitively rejected operations, with actor, reason, before/after redacted diff and new attempt identity. Preserve original input and history. Route ambiguous external effects through reconciliation before permitting replay.
 **Acceptance:** Correction affects only selected intent. Successful parent effects are not repeated unintentionally; dependent payloads are reevaluated under explicit rules. Two operators cannot overwrite each other's resolution. Viewers cannot mutate. No editing saved response history or automatic reissue of an unresolved create. Test stale UI actions and overlapping retry-all.
+**Status (22 Oct 2026): implemented-unverified, queue slice.** [ADR 0006](adr/0006-reconciliation-and-exceptions.md). Done: `/exceptions` across jobs (failed, unresolved, and current-reconciliation missing/mismatched/unverifiable) with filters; assign; resolve and reopen with a required reason, audited in the same transaction; optimistic versions so two operators cannot overwrite each other (`409`); viewers cannot mutate; a resolution reopens on a new attempt; resolving never retries or confirms an unknown outcome; Exceptions page linking to the row inspector. Open: validated source overrides and correction with new attempt identity (UX-04, separate work); "blocked" records (needs R10 parent dependencies); stale-UI and overlapping retry-all tests in the browser.
 
 ### R13 — Cutover approval and controls
 

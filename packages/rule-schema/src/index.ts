@@ -120,6 +120,44 @@ export const ExportSchema = z.object({
   columns: z.array(ExportColumnSchema).max(64).optional()
 });
 
+/** One field the verification read-back must carry (ADR 0006). */
+export const ReconcileCompareSchema = z
+  .object({
+    path: z.string().min(1).regex(/^\$/, "JSONPath must start with $"),
+    expect: ValueExprSchema
+  })
+  .strict();
+
+/**
+ * Read-only verification call run in a separate, rate-limited reconciliation
+ * pass. It renders like a destination: `{"$from": "field"}` reads the source
+ * record, `{"$fromResponse": "step", "path": "$.id"}` reads a step's receipt.
+ */
+export const ReconcileVerifySchema = z
+  .object({
+    method: z.enum(["GET", "HEAD"]).optional(),
+    url: z.string().min(1),
+    pathParams: z.record(ValueExprSchema).optional(),
+    queryParams: z.record(ValueExprSchema).optional(),
+    headers: z.record(ValueExprSchema).optional(),
+    foundPath: z.string().min(1).startsWith("$").optional(),
+    compare: z.array(ReconcileCompareSchema).max(32).optional(),
+    ratePerSecond: z.number().positive().max(50).optional()
+  })
+  .strict();
+
+export const ReconciliationSchema = z
+  .object({
+    step: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+      .optional(),
+    idPath: z.string().min(1).startsWith("$").optional(),
+    verify: ReconcileVerifySchema.optional()
+  })
+  .strict();
+export type Reconciliation = z.infer<typeof ReconciliationSchema>;
+
 const RuleTemplateBase = z.object({
   id: z.string().min(1),
   version: z.number().int().min(1),
@@ -137,7 +175,8 @@ const RuleTemplateBase = z.object({
     })
     .strict()
     .optional(),
-  export: ExportSchema.optional()
+  export: ExportSchema.optional(),
+  reconciliation: ReconciliationSchema.optional()
 });
 
 /** Single-destination (legacy / one-step) shape. */

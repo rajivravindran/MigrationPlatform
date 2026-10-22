@@ -225,7 +225,7 @@ async fn start_job(
 }
 
 /// True when the bridge refused the connection, so no workflow can exist.
-fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
+pub(crate) fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>()
         .is_some_and(reqwest::Error::is_connect)
 }

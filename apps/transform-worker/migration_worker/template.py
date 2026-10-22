@@ -103,6 +103,37 @@ class ExportSpec(BaseModel):
     columns: list[ExportColumn] | None = None
 
 
+class ReconcileCompare(BaseModel):
+    """One field the read-back must carry."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, pattern=r"^\$")
+    expect: Any
+
+
+class ReconcileVerify(BaseModel):
+    """Read-only request rendered like a destination (ADR 0006)."""
+
+    model_config = ConfigDict(extra="forbid")
+    method: Literal["GET", "HEAD"] | None = None
+    url: str
+    pathParams: dict[str, Any] | None = None
+    queryParams: dict[str, Any] | None = None
+    headers: dict[str, Any] | None = None
+    foundPath: str | None = Field(default=None, min_length=1, pattern=r"^\$")
+    compare: list[ReconcileCompare] | None = Field(default=None, max_length=32)
+    ratePerSecond: float | None = Field(default=None, gt=0, le=50)
+
+
+class Reconciliation(BaseModel):
+    """Identifies destination records and optionally verifies them."""
+
+    model_config = ConfigDict(extra="forbid")
+    step: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    idPath: str | None = Field(default=None, min_length=1, pattern=r"^\$")
+    verify: ReconcileVerify | None = None
+
+
 class RuleTemplate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
@@ -118,6 +149,7 @@ class RuleTemplate(BaseModel):
     concurrency: int | None = Field(default=None, ge=1, le=512)
     execution: Execution | None = None
     export: ExportSpec | None = None
+    reconciliation: Reconciliation | None = None
 
     @model_validator(mode="after")
     def _one_shape(self) -> RuleTemplate:
