@@ -1,0 +1,423 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job failed with the two rejected rows",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "A-CUS-0003: export and row retry accepted",
+      "passed": true,
+      "detail": {
+        "got": [
+          202,
+          200
+        ],
+        "want": [
+          202,
+          200
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0003: the racing export was fenced (ExportStale)",
+      "passed": true,
+      "detail": {
+        "got": true,
+        "want": true
+      }
+    },
+    {
+      "check": "A-CUS-0003: stale files exist under the old revision but say A-CUS-0003 failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "A-CUS-0003: both files under the old revision describe that revision (A-CUS-0003 failed in each)",
+      "passed": true,
+      "detail": {
+        "got": [
+          "failed",
+          "failed"
+        ],
+        "want": [
+          "failed",
+          "failed"
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0003: published results_ref is the current revision",
+      "passed": true,
+      "detail": {
+        "got": 41,
+        "want": 41
+      }
+    },
+    {
+      "check": "A-CUS-0003: published key is revision-scoped",
+      "passed": true,
+      "detail": {
+        "got": "jobs/164/exports/41/results.csv",
+        "want": "jobs/164/exports/41/results.csv"
+      }
+    },
+    {
+      "check": "A-CUS-0003: published file says A-CUS-0003 succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "A-CUS-0003: export status reports the published export as succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "A-CUS-0003: API download agrees with the published file",
+      "passed": true,
+      "detail": {
+        "got": {
+          "0": "succeeded",
+          "1": "succeeded",
+          "2": "succeeded",
+          "3": "succeeded",
+          "4": "succeeded",
+          "5": "succeeded",
+          "6": "succeeded",
+          "7": "failed",
+          "8": "succeeded",
+          "9": "succeeded",
+          "10": "succeeded",
+          "11": "succeeded",
+          "12": "succeeded",
+          "13": "succeeded",
+          "14": "succeeded",
+          "15": "succeeded",
+          "16": "succeeded",
+          "17": "succeeded",
+          "18": "succeeded",
+          "19": "succeeded",
+          "20": "succeeded",
+          "21": "succeeded",
+          "22": "succeeded",
+          "23": "succeeded",
+          "24": "succeeded",
+          "25": "succeeded",
+          "26": "succeeded",
+          "27": "succeeded",
+          "28": "succeeded",
+          "29": "succeeded",
+          "30": "succeeded",
+          "31": "succeeded",
+          "32": "succeeded",
+          "33": "succeeded",
+          "34": "succeeded",
+          "35": "succeeded",
+          "36": "succeeded",
+          "37": "succeeded",
+          "38": "succeeded",
+          "39": "succeeded"
+        },
+        "want": {
+          "0": "succeeded",
+          "1": "succeeded",
+          "2": "succeeded",
+          "3": "succeeded",
+          "4": "succeeded",
+          "5": "succeeded",
+          "6": "succeeded",
+          "7": "failed",
+          "8": "succeeded",
+          "9": "succeeded",
+          "10": "succeeded",
+          "11": "succeeded",
+          "12": "succeeded",
+          "13": "succeeded",
+          "14": "succeeded",
+          "15": "succeeded",
+          "16": "succeeded",
+          "17": "succeeded",
+          "18": "succeeded",
+          "19": "succeeded",
+          "20": "succeeded",
+          "21": "succeeded",
+          "22": "succeeded",
+          "23": "succeeded",
+          "24": "succeeded",
+          "25": "succeeded",
+          "26": "succeeded",
+          "27": "succeeded",
+          "28": "succeeded",
+          "29": "succeeded",
+          "30": "succeeded",
+          "31": "succeeded",
+          "32": "succeeded",
+          "33": "succeeded",
+          "34": "succeeded",
+          "35": "succeeded",
+          "36": "succeeded",
+          "37": "succeeded",
+          "38": "succeeded",
+          "39": "succeeded"
+        }
+      }
+    },
+    {
+      "check": "A-CUS-0003: exactly one destination effect",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "A-CUS-0007: export and row retry accepted",
+      "passed": true,
+      "detail": {
+        "got": [
+          202,
+          200
+        ],
+        "want": [
+          202,
+          200
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0007: the racing export was fenced (ExportStale)",
+      "passed": true,
+      "detail": {
+        "got": true,
+        "want": true
+      }
+    },
+    {
+      "check": "A-CUS-0007: stale files exist under the old revision but say A-CUS-0007 failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "A-CUS-0007: both files under the old revision describe that revision (A-CUS-0007 failed in each)",
+      "passed": true,
+      "detail": {
+        "got": [
+          "failed",
+          "failed"
+        ],
+        "want": [
+          "failed",
+          "failed"
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0007: published results_ref is the current revision",
+      "passed": true,
+      "detail": {
+        "got": 42,
+        "want": 42
+      }
+    },
+    {
+      "check": "A-CUS-0007: published key is revision-scoped",
+      "passed": true,
+      "detail": {
+        "got": "jobs/164/exports/42/results.csv",
+        "want": "jobs/164/exports/42/results.csv"
+      }
+    },
+    {
+      "check": "A-CUS-0007: published file says A-CUS-0007 succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "A-CUS-0007: export status reports the published export as succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "A-CUS-0007: API download agrees with the published file",
+      "passed": true,
+      "detail": {
+        "got": {
+          "0": "succeeded",
+          "1": "succeeded",
+          "2": "succeeded",
+          "3": "succeeded",
+          "4": "succeeded",
+          "5": "succeeded",
+          "6": "succeeded",
+          "7": "succeeded",
+          "8": "succeeded",
+          "9": "succeeded",
+          "10": "succeeded",
+          "11": "succeeded",
+          "12": "succeeded",
+          "13": "succeeded",
+          "14": "succeeded",
+          "15": "succeeded",
+          "16": "succeeded",
+          "17": "succeeded",
+          "18": "succeeded",
+          "19": "succeeded",
+          "20": "succeeded",
+          "21": "succeeded",
+          "22": "succeeded",
+          "23": "succeeded",
+          "24": "succeeded",
+          "25": "succeeded",
+          "26": "succeeded",
+          "27": "succeeded",
+          "28": "succeeded",
+          "29": "succeeded",
+          "30": "succeeded",
+          "31": "succeeded",
+          "32": "succeeded",
+          "33": "succeeded",
+          "34": "succeeded",
+          "35": "succeeded",
+          "36": "succeeded",
+          "37": "succeeded",
+          "38": "succeeded",
+          "39": "succeeded"
+        },
+        "want": {
+          "0": "succeeded",
+          "1": "succeeded",
+          "2": "succeeded",
+          "3": "succeeded",
+          "4": "succeeded",
+          "5": "succeeded",
+          "6": "succeeded",
+          "7": "succeeded",
+          "8": "succeeded",
+          "9": "succeeded",
+          "10": "succeeded",
+          "11": "succeeded",
+          "12": "succeeded",
+          "13": "succeeded",
+          "14": "succeeded",
+          "15": "succeeded",
+          "16": "succeeded",
+          "17": "succeeded",
+          "18": "succeeded",
+          "19": "succeeded",
+          "20": "succeeded",
+          "21": "succeeded",
+          "22": "succeeded",
+          "23": "succeeded",
+          "24": "succeeded",
+          "25": "succeeded",
+          "26": "succeeded",
+          "27": "succeeded",
+          "28": "succeeded",
+          "29": "succeeded",
+          "30": "succeeded",
+          "31": "succeeded",
+          "32": "succeeded",
+          "33": "succeeded",
+          "34": "succeeded",
+          "35": "succeeded",
+          "36": "succeeded",
+          "37": "succeeded",
+          "38": "succeeded",
+          "39": "succeeded"
+        }
+      }
+    },
+    {
+      "check": "A-CUS-0007: exactly one destination effect",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    }
+  ],
+  "job": {
+    "id": 164,
+    "temporal_workflow_id": "mig-1-0f1d8500-b142-414f-a242-cf75b52a1c0a"
+  },
+  "rounds": [
+    {
+      "key": "A-CUS-0003",
+      "revision_before": 40,
+      "revision_after": 41,
+      "export_run": "ad0b2503-f774-42f2-9c00-e9410166989d",
+      "retry_run": "9a8d6b0a-a8e8-4957-b0f8-7921e9fb79e3",
+      "export_status": "succeeded",
+      "export_error": null,
+      "results_ref": {
+        "bucket": "migration",
+        "failed_key": "jobs/164/exports/41/results-failed.csv",
+        "failed_rows": 1,
+        "key": "jobs/164/exports/41/results.csv",
+        "revision": 41,
+        "rows": 40,
+        "type": "minio"
+      },
+      "stale_export_fenced": true,
+      "objects": [
+        "[2026-10-22 13:57:40 UTC]   183B STANDARD 40/results-failed.csv",
+        "[2026-10-22 13:57:40 UTC]   707B STANDARD 40/results.csv",
+        "[2026-10-22 13:57:40 UTC]   103B STANDARD 41/results-failed.csv",
+        "[2026-10-22 13:57:40 UTC]   640B STANDARD 41/results.csv"
+      ]
+    },
+    {
+      "key": "A-CUS-0007",
+      "revision_before": 41,
+      "revision_after": 42,
+      "export_run": "5d7e758b-f386-4cd9-bf18-adb30d380b83",
+      "retry_run": "ecaa4a58-353d-41c9-b4a3-dd982fa65262",
+      "export_status": "succeeded",
+      "export_error": null,
+      "results_ref": {
+        "bucket": "migration",
+        "failed_key": "jobs/164/exports/42/results-failed.csv",
+        "failed_rows": 0,
+        "key": "jobs/164/exports/42/results.csv",
+        "revision": 42,
+        "rows": 40,
+        "type": "minio"
+      },
+      "stale_export_fenced": true,
+      "objects": [
+        "[2026-10-22 13:57:40 UTC]   183B STANDARD 40/results-failed.csv",
+        "[2026-10-22 13:57:40 UTC]   707B STANDARD 40/results.csv",
+        "[2026-10-22 13:57:48 UTC]   103B STANDARD 41/results-failed.csv",
+        "[2026-10-22 13:57:48 UTC]   640B STANDARD 41/results.csv",
+        "[2026-10-22 13:57:48 UTC]    23B STANDARD 42/results-failed.csv",
+        "[2026-10-22 13:57:48 UTC]   573B STANDARD 42/results.csv"
+      ]
+    }
+  ],
+  "scenario": "export-race",
+  "duration_s": 24.7,
+  "api": "http://localhost:8080",
+  "git_sha": "f46cddee2553925e861df70af1aa1e3db3ed379d"
+}

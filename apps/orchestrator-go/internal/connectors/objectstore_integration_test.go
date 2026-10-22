@@ -23,8 +23,13 @@ func TestObjectReadsAreBoundToTheRegisteredVersion(t *testing.T) {
 		t.Skip("MP_TEST_S3_ENDPOINT not set")
 	}
 	t.Setenv("MINIO_ENDPOINT", endpoint)
-	t.Setenv("MINIO_ACCESS_KEY", "test")
-	t.Setenv("MINIO_SECRET_KEY", "test")
+	// moto accepts any key; a MinIO server needs its own (MP_TEST_S3_ACCESS_KEY/SECRET_KEY).
+	access, secret := os.Getenv("MP_TEST_S3_ACCESS_KEY"), os.Getenv("MP_TEST_S3_SECRET_KEY")
+	if access == "" {
+		access, secret = "test", "test"
+	}
+	t.Setenv("MINIO_ACCESS_KEY", access)
+	t.Setenv("MINIO_SECRET_KEY", secret)
 	if err := InitObjectStore(); err != nil {
 		t.Fatal(err)
 	}

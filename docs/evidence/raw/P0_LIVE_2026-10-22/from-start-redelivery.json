@@ -1,0 +1,203 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job failed on the rejected link step",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "A-CUS-0004: create sent once before the retry",
+      "passed": true,
+      "detail": {
+        "got": [
+          201
+        ],
+        "want": [
+          201
+        ]
+      }
+    },
+    {
+      "check": "from-start retry accepted",
+      "passed": true,
+      "detail": {
+        "got": 200,
+        "want": 200
+      }
+    },
+    {
+      "check": "receipt recorded under the retry generation before the kill",
+      "passed": true,
+      "detail": {
+        "got": [
+          "succeeded",
+          "e08427c4-6868-4832-856f-c2510c737996"
+        ],
+        "want": [
+          "succeeded",
+          "e08427c4-6868-4832-856f-c2510c737996"
+        ]
+      }
+    },
+    {
+      "check": "retry workflow completed",
+      "passed": true,
+      "detail": {
+        "got": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "want": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+      }
+    },
+    {
+      "check": "Temporal redelivered the resend (attempt >= 2)",
+      "passed": true,
+      "detail": {
+        "activity_id": "29",
+        "attempt": 2,
+        "outcome": "completed",
+        "failure": null,
+        "result": {
+          "status": 201,
+          "body": {
+            "id": "f18e_000080",
+            "entity": "f18e158399_create",
+            "external_id": "A-CUS-0004",
+            "receipt_seq": 80
+          },
+          "succeeded": true,
+          "latencyMs": 0,
+          "outcome": "succeeded",
+          "replayed": true
+        }
+      }
+    },
+    {
+      "check": "the redelivered attempt replayed the recorded receipt",
+      "passed": true,
+      "detail": {
+        "got": [
+          true,
+          true
+        ],
+        "want": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0004: create sent exactly twice (original + one from-start resend)",
+      "passed": true,
+      "detail": {
+        "got": [
+          201,
+          201
+        ],
+        "want": [
+          201,
+          201
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0004: link rejected once, then sent once",
+      "passed": true,
+      "detail": {
+        "got": [
+          400,
+          201
+        ],
+        "want": [
+          400,
+          201
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0004: row succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "job succeeded after the retry",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "ledger shows the replayed redelivery",
+      "passed": true,
+      "detail": [
+        "1\tresponded\t201",
+        "2\tresponded\t201",
+        "2\treplayed\t201"
+      ]
+    }
+  ],
+  "job": {
+    "id": 165,
+    "temporal_workflow_id": "mig-1-ce1b44ed-4085-4a91-b528-eea7e457f799",
+    "status": "succeeded"
+  },
+  "retry": {
+    "workflow_id": "mig-1-ce1b44ed-4085-4a91-b528-eea7e457f799-retry",
+    "run_id": "e08427c4-6868-4832-856f-c2510c737996",
+    "generation": "e08427c4-6868-4832-856f-c2510c737996",
+    "call_endpoint": [
+      {
+        "activity_id": "29",
+        "attempt": 2,
+        "outcome": "completed",
+        "failure": null,
+        "result": {
+          "status": 201,
+          "body": {
+            "id": "f18e_000080",
+            "entity": "f18e158399_create",
+            "external_id": "A-CUS-0004",
+            "receipt_seq": 80
+          },
+          "succeeded": true,
+          "latencyMs": 0,
+          "outcome": "succeeded",
+          "replayed": true
+        }
+      },
+      {
+        "activity_id": "41",
+        "attempt": 1,
+        "outcome": "completed",
+        "failure": null,
+        "result": {
+          "status": 201,
+          "body": {
+            "entity": "f18e158399_link",
+            "external_id": "A-CUS-0004",
+            "id": "f18e_000081",
+            "receipt_seq": 81
+          },
+          "succeeded": true,
+          "latencyMs": 6,
+          "outcome": "succeeded"
+        }
+      }
+    ]
+  },
+  "operation_attempts": [
+    "1\tresponded\t201",
+    "2\tresponded\t201",
+    "2\treplayed\t201"
+  ],
+  "scenario": "from-start-redelivery",
+  "duration_s": 52.2,
+  "api": "http://localhost:8080",
+  "git_sha": "f46cddee2553925e861df70af1aa1e3db3ed379d"
+}

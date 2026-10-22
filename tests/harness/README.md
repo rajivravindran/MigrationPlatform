@@ -88,6 +88,24 @@ that ignores the header behaves.
 | `forced-failure` | rejected records (including row 0) are failed with zero receipts; job is `failed` |
 | `throttle-recovers` | two 429s then success → exactly one receipt |
 
+`python3 tests/harness/harness.py list` prints the full catalogue. The P0
+live-stack scenarios (evidence: `docs/evidence/P0_LIVE_2026-10-22.md`) inject
+faults with `docker compose pause/kill/stop`, `mc`, the Temporal CLI and a
+test-only Postgres trigger that is dropped before the scenario returns. They
+assume the overlay's short reconciler timings and must not share the stack
+with other runs:
+
+| Name | Proves |
+|---|---|
+| `batch-stage-verdicts` | A1: empty, errored and cancelled stage children fail their stage with the persisted verdict; dependents of a failed stage never run |
+| `batch-lifecycle-live` | A2: an ambiguous batch start stays pending and converges (never-started and started-unacknowledged branches); a terminated parent is finalized by the reconciler |
+| `pause-live` | A3: pause acknowledged at a row boundary (no destination calls after); a failed API status write is converged by the reconciler |
+| `two-schedules-redelivery` | A4: two schedules over one watched connector execute once each; repeat triggers and a lost cursor start nothing |
+| `archive-overwrite` | F3: archive overwritten before unpack is quarantined; staged file overwritten before its stage fails that stage only |
+| `long-chain` | F4: 10-step chain through two continue-as-new, then input ending exactly at the continuation boundary (slow: ~1h) |
+| `export-race` | F5: export racing a row retry is fenced; published `exports/<rev>/` files and export status stay current |
+| `from-start-redelivery` | F1: from-start resend whose activity completion is lost (Temporal frozen, worker killed) is replayed, not re-sent |
+
 Later roadmap tasks (R01, R03–R05, R07) add scenarios here rather than
 building separate harnesses.
 

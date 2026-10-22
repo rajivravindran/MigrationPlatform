@@ -4,6 +4,8 @@ package activities
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,5 +177,95 @@ func TestPGWatchedObjectIdentityIsPerSchedule(t *testing.T) {
 	}
 	if out.Created || out.JobID != legacyJob || out.WorkflowID != legacyID {
 		t.Fatalf("legacy job must be reused: %+v", out)
+	}
+}
+
+// F5 (live export-race harness): a fenced export that finishes after the
+// current export has published must not mark the job's export as failed.
+func TestPGStaleExportFailureKeepsCurrentExport(t *testing.T) {
+	pool := testdb.New(t)
+	org, tpl := testdb.Seed(t, pool)
+	ctx := context.Background()
+	job := testdb.Job(t, pool, org, tpl, "failed", "wf-export-status")
+	a := pgActivities(pool)
+	exportState := func() (status string, errMsg *string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT export_status, export_error FROM jobs WHERE id = $1`, job).Scan(&status, &errMsg); err != nil {
+			t.Fatal(err)
+		}
+		return status, errMsg
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO job_rows (job_id, row_index, status, attempts) VALUES ($1, 0, 'succeeded', 1)`, job); err != nil {
+		t.Fatal(err)
+	}
+	// The current export (revision 1) published first.
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET results_ref = '{"revision":1}', export_status = 'succeeded' WHERE id = $1`, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RecordExportFailure(ctx, RecordExportFailureInput{JobID: job, Error: "row outcomes changed while exporting"}); err != nil {
+		t.Fatal(err)
+	}
+	if s, e := exportState(); s != "succeeded" || e != nil {
+		t.Fatalf("stale failure after a current publish: status=%s error=%v, want succeeded/nil", s, e)
+	}
+	// Rows moved on: the published export is stale, so a failure is real.
+	if _, err := pool.Exec(ctx, `UPDATE job_rows SET attempts = 2 WHERE job_id = $1`, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RecordExportFailure(ctx, RecordExportFailureInput{JobID: job, Error: "upload failed"}); err != nil {
+		t.Fatal(err)
+	}
+	if s, e := exportState(); s != "failed" || e == nil || *e != "upload failed" {
+		t.Fatalf("failure with stale published results: status=%s error=%v, want failed/upload failed", s, e)
+	}
+}
+
+// F5 (live export-race harness): the files an export writes under
+// exports/<revision>/ are read from the same snapshot as the revision, even
+// when a row retry commits while the export is reading.
+func TestPGExportSnapshotIsOneRevision(t *testing.T) {
+	pool := testdb.New(t)
+	org, tpl := testdb.Seed(t, pool)
+	ctx := context.Background()
+	job := testdb.Job(t, pool, org, tpl, "failed", "wf-export-snapshot")
+	a := pgActivities(pool)
+	if _, err := pool.Exec(ctx, `INSERT INTO job_rows (job_id, row_index, status, attempts, last_error)
+		VALUES ($1, 0, 'failed', 1, 'rejected'), ($1, 1, 'succeeded', 1, NULL)`, job); err != nil {
+		t.Fatal(err)
+	}
+	var before int64
+	if err := pool.QueryRow(ctx, `SELECT outcome_revision FROM jobs WHERE id = $1`, job).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	afterExportRevisionRead = func(context.Context) {
+		// A row retry commits after the export read the revision.
+		if _, err := pool.Exec(ctx, `UPDATE job_rows SET status = 'succeeded', attempts = 2, last_error = NULL
+			WHERE job_id = $1 AND row_index = 0`, job); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { afterExportRevisionRead = func(context.Context) {} })
+
+	snap, err := a.snapshotResults(ctx, job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snap.remove()
+	if snap.Revision != before {
+		t.Fatalf("snapshot revision %d, want %d", snap.Revision, before)
+	}
+	all, err := os.ReadFile(snap.AllPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(all), "0,failed,rejected") || snap.FailedRows != 1 {
+		t.Fatalf("files mix revisions: failed rows %d, results:\n%s", snap.FailedRows, all)
+	}
+	var after int64
+	if err := pool.QueryRow(ctx, `SELECT outcome_revision FROM jobs WHERE id = $1`, job).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatalf("the concurrent retry did not move the revision (%d -> %d)", before, after)
 	}
 }

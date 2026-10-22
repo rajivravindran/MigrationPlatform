@@ -196,22 +196,24 @@ Read `PRINCIPAL_REVIEW_1cb02cf_2026-10-10.md`, `ARCHITECTURE_REVIEW_2026-10-17.m
 
 Next implementation work is P0 contract repair and P1 schema/API design, accompanied by a clickable role-workspace prototype for user evaluation before replacing the current UI. This planning update changes no application behavior, executes no promotions and does not complete the active product goal.
 
-### P0 progress — 19 October 2026 (orchestrator, local working tree, uncommitted)
+### P0 progress — 22 October 2026 (orchestrator, local working tree, uncommitted)
 
-Implemented-unverified in `apps/orchestrator-go`; unit, workflow and replay tests pass locally, real-stack interleavings not yet run. Evidence records are in `docs/evidence/`.
+The eight live-stack scenarios from the 19 October closure record ran on the real stack (Temporal + MinIO + workers + reconciler) against one working-tree revision (`f46cdde` + uncommitted diff, hashes in the record); all pass. They revealed one defect (F5), which is fixed with regression tests. Evidence: [P0 live record](evidence/P0_LIVE_2026-10-22.md), raw JSON in `evidence/raw/P0_LIVE_2026-10-22/`.
 
 | Finding | State | Evidence |
 |---|---|---|
-| A1 one persisted terminal verdict; batch consumes it | implemented-unverified | [A1](evidence/A1_VERDICT_AUTHORITY.md) |
-| A2 batch lifecycle convergence (both halves) | verified at API/DB boundary | [A2](evidence/A2_BATCH_LIFECYCLE.md), [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
-| A3 pause/resume command identity and acknowledgement | verified at API/DB/workflow-env boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
-| A4 execution intent for watched sources, per-schedule cursors | verified at DB boundary | [A4](evidence/A4_EXECUTION_INTENT.md), [ADR 0005](adr/0005-watched-execution-intent.md) |
+| A1 one persisted terminal verdict; batch consumes it | verified on the live stack (empty, errored, cancelled children; dependents skipped) | [P0 live](evidence/P0_LIVE_2026-10-22.md), [A1](evidence/A1_VERDICT_AUTHORITY.md) |
+| A2 batch lifecycle convergence (both halves) | verified on the live stack (ambiguous start, started-unacknowledged, terminated parent with reconciler) | [P0 live](evidence/P0_LIVE_2026-10-22.md), [A2](evidence/A2_BATCH_LIFECYCLE.md) |
+| A3 pause/resume command identity and acknowledgement | verified on the live stack (row-level acknowledgement; failed status write converged by reconciler) | [P0 live](evidence/P0_LIVE_2026-10-22.md) |
+| A4 execution intent for watched sources, per-schedule cursors | verified on the live stack (two schedules, repeat triggers, lost cursor) | [P0 live](evidence/P0_LIVE_2026-10-22.md), [ADR 0005](adr/0005-watched-execution-intent.md) |
 | A5 unified admission | implemented-unverified | `apps/api/src/admission.rs` |
 | A6 destination rate scope | interim deployment-wide budget; coordinated quota open | review A6 status |
 | Plan binding: resolve stage template once | verified at DB boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
-| F1 generation-scoped retry decisions · F6 unknown-outcome classification | verified at ledger/activity boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
-| F2 version-bound reads | verified against an S3-compatible server | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
-| F3 archive/stage versions · F4 history-aware batch sizing | implemented-unverified | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
-| F5 export revision fence | verified at DB boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
+| F1 generation-scoped retry decisions | verified under real Temporal redelivery (lost completion after commit → replayed, not re-sent) | [P0 live](evidence/P0_LIVE_2026-10-22.md) |
+| F6 unknown-outcome classification | verified at ledger/activity boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
+| F2 version-bound reads | verified against moto and MinIO | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md), [P0 live](evidence/P0_LIVE_2026-10-22.md) |
+| F3 archive/stage versions | verified against MinIO (archive overwrite before unpack, stage overwrite before execution) | [P0 live](evidence/P0_LIVE_2026-10-22.md) |
+| F4 history-aware batch sizing | verified (10-step chain, two continuations, exact-boundary EOF) | [P0 live](evidence/P0_LIVE_2026-10-22.md) |
+| F5 export revision fence | verified with real S3 keys after a fix (snapshot export; stale failure no longer overrides a current export) | [P0 live](evidence/P0_LIVE_2026-10-22.md) |
 
-Remaining before P0 can be called closed: the eight live-stack scenarios listed in the closure record (Temporal + MinIO + workers), run on one immutable revision with raw evidence retained.
+Remaining before P0 can be called closed: commit the tested diff (or re-run the scenarios on the commit) so the evidence names an immutable revision; a schedule-route negative test for A5; the A6 coordinated quota; and the residual risks listed in the live record (watched archives bound by key rather than by batch, first-batch history margin for long chains).

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/migration-platform/orchestrator/internal/connectors"
@@ -33,18 +34,24 @@ const ErrTypeExportStale = "ExportStale"
 // only if the revision is still current and not older than the one already
 // published. Two exports racing a row retry can therefore never leave stale
 // evidence labelled as current, whichever finishes last.
+//
+// The revision and every row in both files are read from one repeatable-read
+// snapshot, so the files under exports/<revision>/ describe exactly that
+// revision. Without it an export racing a retry wrote rows read after the
+// revision moved under the old revision's key, replacing evidence that had
+// already been published for it (found by the live export-race harness).
 func (a *Activities) ExportJobResults(ctx context.Context, in ExportJobResultsInput) error {
 	bucket := os.Getenv("MINIO_BUCKET")
 	if bucket == "" {
 		bucket = "migration"
 	}
 
-	var orgID, tplID, revision int64
+	var orgID, tplID int64
 	var tplVer int32
 	if err := a.d.DB.QueryRow(ctx,
-		`SELECT org_id, rule_template_id, rule_template_version, outcome_revision FROM jobs WHERE id = $1`,
+		`SELECT org_id, rule_template_id, rule_template_version FROM jobs WHERE id = $1`,
 		in.JobID,
-	).Scan(&orgID, &tplID, &tplVer, &revision); err != nil {
+	).Scan(&orgID, &tplID, &tplVer); err != nil {
 		return fmt.Errorf("load job for export: %w", err)
 	}
 
@@ -55,16 +62,20 @@ func (a *Activities) ExportJobResults(ctx context.Context, in ExportJobResultsIn
 		cols = tplOut.Template.Export.Columns
 	}
 
-	allKey := fmt.Sprintf("jobs/%d/exports/%d/results.csv", in.JobID, revision)
-	failedKey := fmt.Sprintf("jobs/%d/exports/%d/results-failed.csv", in.JobID, revision)
-
-	allCount, err := a.writeResultsCSV(ctx, in.JobID, cols, allKey, bucket, false)
+	snap, err := a.snapshotResults(ctx, in.JobID, cols)
 	if err != nil {
 		return err
 	}
-	failedCount, err := a.writeResultsCSV(ctx, in.JobID, cols, failedKey, bucket, true)
-	if err != nil {
-		return err
+	defer snap.remove()
+	revision := snap.Revision
+
+	allKey := fmt.Sprintf("jobs/%d/exports/%d/results.csv", in.JobID, revision)
+	failedKey := fmt.Sprintf("jobs/%d/exports/%d/results-failed.csv", in.JobID, revision)
+	if _, err := connectors.PutObject(ctx, bucket, allKey, snap.AllPath, "text/csv"); err != nil {
+		return fmt.Errorf("put results %s: %w", allKey, err)
+	}
+	if _, err := connectors.PutObject(ctx, bucket, failedKey, snap.FailedPath, "text/csv"); err != nil {
+		return fmt.Errorf("put results %s: %w", failedKey, err)
 	}
 
 	ref, err := json.Marshal(map[string]any{
@@ -72,8 +83,8 @@ func (a *Activities) ExportJobResults(ctx context.Context, in ExportJobResultsIn
 		"bucket":      bucket,
 		"key":         allKey,
 		"failed_key":  failedKey,
-		"rows":        allCount,
-		"failed_rows": failedCount,
+		"rows":        snap.AllRows,
+		"failed_rows": snap.FailedRows,
 		"revision":    revision,
 	})
 	if err != nil {
@@ -96,6 +107,54 @@ func (a *Activities) ExportJobResults(ctx context.Context, in ExportJobResultsIn
 	return nil
 }
 
+// resultsSnapshot is one revision of a job's results, written to local CSV
+// files from a single database snapshot.
+type resultsSnapshot struct {
+	Revision            int64
+	AllPath, FailedPath string
+	AllRows, FailedRows int64
+}
+
+func (s resultsSnapshot) remove() {
+	for _, p := range []string{s.AllPath, s.FailedPath} {
+		if p != "" {
+			_ = os.Remove(p)
+		}
+	}
+}
+
+// afterExportRevisionRead runs inside the export snapshot right after the
+// revision is read. Tests use it to change rows mid-export.
+var afterExportRevisionRead = func(context.Context) {}
+
+// snapshotResults reads the job's outcome revision and renders both results
+// files inside one read-only repeatable-read transaction, so the files and
+// the revision they are published under always agree.
+func (a *Activities) snapshotResults(ctx context.Context, jobID int64, cols []template.ExportColumn) (resultsSnapshot, error) {
+	var snap resultsSnapshot
+	tx, err := a.d.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return snap, fmt.Errorf("begin export snapshot: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `SELECT outcome_revision FROM jobs WHERE id = $1`, jobID).Scan(&snap.Revision); err != nil {
+		return snap, fmt.Errorf("load export revision: %w", err)
+	}
+	afterExportRevisionRead(ctx)
+	if snap.AllPath, snap.AllRows, err = writeResultsCSV(ctx, tx, jobID, cols, false); err != nil {
+		return snap, err
+	}
+	if snap.FailedPath, snap.FailedRows, err = writeResultsCSV(ctx, tx, jobID, cols, true); err != nil {
+		snap.remove()
+		return resultsSnapshot{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		snap.remove()
+		return resultsSnapshot{}, err
+	}
+	return snap, nil
+}
+
 // RecordExportStarted marks the export in progress. The export workflow owns
 // export_status, so its own ordering keeps pending before the outcome.
 func (a *Activities) RecordExportStarted(ctx context.Context, in ExportJobResultsInput) error {
@@ -113,42 +172,64 @@ type RecordExportFailureInput struct {
 // RecordExportFailure makes a failed export visible without changing the
 // migration outcome. A previous results_ref stays but may be stale until an
 // export succeeds.
+//
+// When the published results_ref already describes the current revision
+// (another export finished first), this export's failure says nothing about
+// the evidence on record: the status stays succeeded. A fenced (stale)
+// export finishing after the current one therefore cannot mark a current
+// export as failed (found by the live export-race harness).
 func (a *Activities) RecordExportFailure(ctx context.Context, in RecordExportFailureInput) error {
 	_, err := a.d.DB.Exec(ctx, `
-		UPDATE jobs SET export_status = 'failed', export_error = $1, updated_at = now() WHERE id = $2`,
+		UPDATE jobs SET
+			export_status = CASE WHEN `+publishedIsCurrent+` THEN 'succeeded' ELSE 'failed' END,
+			export_error = CASE WHEN `+publishedIsCurrent+` THEN NULL ELSE $1 END,
+			updated_at = now()
+		WHERE id = $2`,
 		in.Error, in.JobID)
 	return err
 }
 
-func (a *Activities) writeResultsCSV(ctx context.Context, jobID int64, cols []template.ExportColumn, key, bucket string, failedOnly bool) (int64, error) {
+// publishedIsCurrent is true when the job's published results describe its
+// current outcome revision.
+const publishedIsCurrent = `(results_ref IS NOT NULL AND COALESCE((results_ref->>'revision')::bigint, -1) = outcome_revision)`
+
+// exportQuerier is a transaction or pool the results are read from.
+type exportQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// writeResultsCSV renders the job's rows (or only failed/unresolved ones) to
+// a local temporary CSV and returns its path and row count.
+func writeResultsCSV(ctx context.Context, q exportQuerier, jobID int64, cols []template.ExportColumn, failedOnly bool) (string, int64, error) {
 	tmp, err := os.CreateTemp("", "job-results-*.csv")
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	tmpPath := tmp.Name()
-	defer func() {
+	fail := func(err error) (string, int64, error) {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
-	}()
+		return "", 0, err
+	}
 
 	w := csv.NewWriter(tmp)
 	if err := w.Write(export.Headers(cols)); err != nil {
-		return 0, err
+		return fail(err)
 	}
 
 	var written int64
 	var after int64 = -1
 	for {
-		page, err := a.loadExportPage(ctx, jobID, after, failedOnly)
+		page, err := loadExportPage(ctx, q, jobID, after, failedOnly)
 		if err != nil {
-			return 0, err
+			return fail(err)
 		}
 		if len(page) == 0 {
 			break
 		}
 		for _, row := range page {
 			if err := w.Write(export.Project(row, cols)); err != nil {
-				return 0, err
+				return fail(err)
 			}
 			written++
 			after = row.Index
@@ -159,16 +240,13 @@ func (a *Activities) writeResultsCSV(ctx context.Context, jobID int64, cols []te
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
-		return 0, err
+		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		return 0, err
+		_ = os.Remove(tmpPath)
+		return "", 0, err
 	}
-
-	if _, err := connectors.PutObject(ctx, bucket, key, tmpPath, "text/csv"); err != nil {
-		return 0, fmt.Errorf("put results %s: %w", key, err)
-	}
-	return written, nil
+	return tmpPath, written, nil
 }
 
 type exportRowScan struct {
@@ -179,17 +257,17 @@ type exportRowScan struct {
 	Response []byte
 }
 
-func (a *Activities) loadExportPage(ctx context.Context, jobID, after int64, failedOnly bool) ([]export.Row, error) {
-	q := `
+func loadExportPage(ctx context.Context, q exportQuerier, jobID, after int64, failedOnly bool) ([]export.Row, error) {
+	query := `
 		SELECT row_index, status::text, last_error, row_json, response_json
 		FROM job_rows
 		WHERE job_id = $1 AND row_index > $2`
 	if failedOnly {
-		q += ` AND status IN ('failed'::row_status, 'unresolved'::row_status)`
+		query += ` AND status IN ('failed'::row_status, 'unresolved'::row_status)`
 	}
-	q += ` ORDER BY row_index ASC LIMIT $3`
+	query += ` ORDER BY row_index ASC LIMIT $3`
 
-	rows, err := a.d.DB.Query(ctx, q, jobID, after, exportPageSize)
+	rows, err := q.Query(ctx, query, jobID, after, exportPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +303,7 @@ func (a *Activities) loadExportPage(ctx context.Context, jobID, after int64, fai
 		return page, nil
 	}
 
-	stepRows, err := a.d.DB.Query(ctx, `
+	stepRows, err := q.Query(ctx, `
 		SELECT row_index, step_name, response_json
 		FROM job_row_steps
 		WHERE job_id = $1 AND row_index >= $2 AND row_index <= $3`,
