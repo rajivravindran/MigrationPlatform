@@ -19,6 +19,8 @@ import ReactFlow, {
 import "reactflow/dist/style.css";
 import { toast } from "sonner";
 
+import { useTheme } from "@/lib/theme";
+
 import { FieldNode } from "./FieldNode";
 import {
   bareName,
@@ -94,6 +96,7 @@ export function MappingCanvas({
   onStepNodesChange,
   onEdgesChange
 }: MappingCanvasProps) {
+  const { theme } = useTheme();
   const [pendingSource, setPendingSource] = useState<string | null>(null);
 
   useEffect(() => {
@@ -314,9 +317,9 @@ export function MappingCanvas({
             markerEnd: { type: MarkerType.ArrowClosed, color: "#6d9bf5", width: 18, height: 18 }
           }}
           onPaneClick={() => setPendingSource(null)}
-          className="bg-[radial-gradient(#283449_1px,transparent_1px)] [background-size:16px_16px]"
+          className="bg-[radial-gradient(rgb(var(--c-slate-200))_1px,transparent_1px)] [background-size:16px_16px]"
         >
-          <Background gap={16} size={1} color="#283449" />
+          <Background gap={16} size={1} color={theme === "light" ? "#cbd5e1" : "#283449"} />
           <Controls showInteractive={false} />
           {canvasNodes.length > 12 ? (
             <MiniMap

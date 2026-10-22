@@ -23,6 +23,7 @@ import ReactFlow, {
 import "reactflow/dist/style.css";
 
 import { STAGE_STATES, graphEdges, layoutStages, type StageState } from "@/lib/package-graph";
+import { useTheme } from "@/lib/theme";
 
 export type GraphNode = {
   key: string;
@@ -151,6 +152,7 @@ export function StageGraph({
   showImplicit?: boolean;
   height?: number;
 }) {
+  const { theme } = useTheme();
   const router = useRouter();
   const flow = useRef<ReactFlowInstance | null>(null);
   const byKey = useMemo(() => new Map(graphNodes.map((n) => [n.key, n])), [graphNodes]);
@@ -273,7 +275,7 @@ export function StageGraph({
         maxZoom={1.75}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={20} color="#283449" />
+        <Background gap={20} color={theme === "light" ? "#cbd5e1" : "#283449"} />
         <Controls showInteractive={false} />
         {editable && selectedEdge ? (
           <Panel position="top-left">

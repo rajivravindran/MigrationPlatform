@@ -10,7 +10,10 @@ import {
   GitFork,
   LayoutGrid,
   LogOut,
+  Monitor,
+  Moon,
   Settings,
+  Sun,
   Workflow
 } from "lucide-react";
 import Link from "next/link";
@@ -18,6 +21,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { logout, useMe } from "@/lib/auth";
+import { useTheme, type ThemePreference } from "@/lib/theme";
 import { WORKSPACES, navFor, useWorkspace, type NavItem } from "@/lib/workspace";
 
 const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>> = {
@@ -81,8 +85,40 @@ export function Topbar() {
             Migration details
           </Link>
         </div>
+        <ThemeSwitch />
       </div>
     </header>
+  );
+}
+
+const THEME_OPTIONS: { value: ThemePreference; label: string; Icon: typeof Sun }[] = [
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+  { value: "system", label: "Match system", Icon: Monitor }
+];
+
+function ThemeSwitch() {
+  const { preference, setPreference } = useTheme();
+  return (
+    <div className="flex items-center gap-0.5 rounded-lg bg-slate-50 p-1 ring-1 ring-slate-200" role="radiogroup" aria-label="Colour theme">
+      {THEME_OPTIONS.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={preference === value}
+          aria-label={label}
+          title={label}
+          onClick={() => setPreference(value)}
+          className={clsx(
+            "rounded-md p-1.5",
+            preference === value ? "bg-slate-100 text-slate-950 ring-1 ring-slate-300" : "text-slate-500 hover:text-slate-800"
+          )}
+        >
+          <Icon aria-hidden className="h-4 w-4" />
+        </button>
+      ))}
+    </div>
   );
 }
 
