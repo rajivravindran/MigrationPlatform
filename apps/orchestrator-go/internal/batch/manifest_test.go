@@ -30,6 +30,23 @@ func TestParseManifestValid(t *testing.T) {
 	require.Equal(t, "continue", m.EffectiveOnFailure(m.Stages[0]))
 }
 
+func TestTemplateKeyRequiredForBatchesOptionalForPlans(t *testing.T) {
+	raw := []byte(`{
+		"version": 1,
+		"stages": [
+			{"id": "guests", "file": "guests.csv"},
+			{"id": "stays", "file": "stays.csv", "templateKey": "stay-upsert"}
+		]
+	}`)
+	_, err := batch.ParseManifest(raw)
+	require.ErrorContains(t, err, "stages[0].templateKey is required")
+
+	m, err := batch.ParsePlanManifest(raw)
+	require.NoError(t, err)
+	require.Equal(t, "", m.Stages[0].TemplateKey)
+	require.Equal(t, "stay-upsert", m.Stages[1].TemplateKey)
+}
+
 func TestParseManifestRejectsTraversal(t *testing.T) {
 	_, err := batch.ParseManifest([]byte(`{
 		"version": 1,

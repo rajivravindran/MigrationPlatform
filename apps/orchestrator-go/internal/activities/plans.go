@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/migration-platform/orchestrator/internal/batch"
 	"github.com/migration-platform/orchestrator/internal/plan"
 )
 
@@ -318,7 +319,7 @@ func planIntakePrefix(intakeID int64) string {
 // StagePlanArchive unpacks an archive that arrived for a plan and stages each
 // manifest file under plan-intakes/<intake>/files/<stage id>/.
 func (a *Activities) StagePlanArchive(ctx context.Context, in StagePlanArchiveInput) (StagePlanArchiveOutput, error) {
-	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("plan-intake-%d", in.IntakeID))
+	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("plan-intake-%d", in.IntakeID), batch.ParsePlanManifest)
 	if err != nil {
 		return StagePlanArchiveOutput{}, err
 	}

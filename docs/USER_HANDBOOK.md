@@ -241,6 +241,9 @@ That template’s columns are **email, country, amount**. Either:
    | `checkIn` | `check_in` |
    | `total` | `amount` |
 
+   Dots in a payload key nest it: `guest.email` is sent as
+   `{"guest": {"email": …}}`.
+
 7. Destination: method `POST`, URL `https://httpbin.org/post`
    (needs outbound internet from Docker). Optional:
    Idempotency header `Idempotency-Key`.
@@ -312,7 +315,9 @@ File: [`examples/handbook/guests.json`](../examples/handbook/guests.json)
 
 - Must be a **top-level array** of objects. An object `{ "guests": [...] }`
   is rejected (`connector.json.expected_array`).
-- Create a template with `source.type = json` and the same field names.
+- Create a template with `source.type = json` and the same field names. In the
+  designer, **Source file → File type: JSON**, or use **Sample file** on the
+  `.json` file, which sets the file type and the fields together.
 - **Jobs → Start a job**, upload the `.json` file.
 
 ### XML
@@ -322,7 +327,8 @@ File: [`examples/handbook/guests.xml`](../examples/handbook/guests.xml)
 - Each `<record>...</record>` is one row (default `recordTag` is `record`).
 - Child tags become fields (`email`, `first_name`, …).
 - Attributes appear as `@attr`; element text as `$text` when mixed.
-- Template `source.type = xml`.
+- Template `source.type = xml` (designer: **File type: XML**, or **Sample file**
+  on the `.xml`). Set **Record tag** when rows are not `<record>` elements.
 
 Upload the `.xml` file the same way as CSV.
 
@@ -715,7 +721,8 @@ zip handbook-batch.zip manifest.json properties.csv room-types.csv
 - `templateKey` must match a **published** `template_key`
   (`property-upsert`, `room-type-upsert` in the sample). Create those
   templates via API with `"template_key": "property-upsert"` — the UI
-  otherwise generates `rt_<uuid>`.
+  otherwise generates `rt_<uuid>`. An archive run against a **plan** may
+  leave `templateKey` out; each file then uses its step's default template.
 - `dependsOn` → DAG: `room-types` waits for `properties`.
 - No `dependsOn` anywhere → stages run in array order.
 - `onStageFailure`: `stop` or `continue`.

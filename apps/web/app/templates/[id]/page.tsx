@@ -80,6 +80,59 @@ type Template = {
 
 const STEP_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+const SOURCE_TYPES = [
+  { value: "csv", label: "CSV" },
+  { value: "json", label: "JSON / JSON Lines" },
+  { value: "xml", label: "XML" }
+];
+
+function defaultSourceOptions(type: string): Record<string, unknown> {
+  return type === "csv" ? { header: true, delimiter: "," } : {};
+}
+
+function isValueExpr(v: unknown): boolean {
+  return typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).some((k) => k.startsWith("$"));
+}
+
+// Body fields are flat on the canvas; a dotted key ("data.guest.email") is a
+// nested object in the request body. These convert between the two shapes.
+function flattenPayload(payload: Record<string, unknown>, prefix = ""): Record<string, ValueExpr | ValueExpr[]> {
+  const out: Record<string, ValueExpr | ValueExpr[]> = {};
+  Object.entries(payload).forEach(([key, value]) => {
+    const path = prefix + key;
+    if (typeof value === "object" && value !== null && !Array.isArray(value) && !isValueExpr(value) && Object.keys(value).length > 0) {
+      Object.assign(out, flattenPayload(value as Record<string, unknown>, `${path}.`));
+    } else {
+      out[path] = value as ValueExpr | ValueExpr[];
+    }
+  });
+  return out;
+}
+
+function nestPayload(flat: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  Object.entries(flat).forEach(([path, value]) => {
+    const parts = path.split(".");
+    let node = out;
+    parts.slice(0, -1).forEach((part) => {
+      node = (node[part] ??= {}) as Record<string, unknown>;
+    });
+    node[parts[parts.length - 1]] = value;
+  });
+  return out;
+}
+
+/** Why a body key cannot be used alongside the existing ones, or null. */
+function bodyKeyProblem(name: string, existing: string[]): string | null {
+  if (name.split(".").some((part) => part === "")) return "Each part between dots needs a name, e.g. data.guest.email";
+  const clash = existing.find((other) => other.startsWith(`${name}.`) || name.startsWith(`${other}.`));
+  return clash ? `"${name}" and "${clash}" can't both be body fields: one would contain the other.` : null;
+}
+
+function bodyKeys(step: StepUI): string[] {
+  return step.nodes.filter((n) => kindOfNode(n.id) === "dst").map((n) => bareName(n.id));
+}
+
 function makeFieldNode(
   kind: NodeKind,
   name: string,
@@ -177,7 +230,7 @@ function initStepUI(def: StepDef, srcCount: number): StepUI {
     });
   };
 
-  bind("dst", (def.mapping?.payload ?? {}) as Record<string, ValueExpr | ValueExpr[]>);
+  bind("dst", flattenPayload(def.mapping?.payload ?? {}));
   bind("path", def.destination.pathParams ?? {}, (n) => `{${n}}`);
   bind("query", def.destination.queryParams ?? {}, (n) => `?${n}`);
   bind("hdr", def.destination.headers ?? {});
@@ -218,7 +271,7 @@ function deriveStepJson(step: StepUI): StepDef {
     return out;
   };
 
-  const payload = collect("dst");
+  const payload = nestPayload(collect("dst"));
   const pathParams = collect("path") as Record<string, ValueExpr>;
   const queryParams = collect("query");
   const headers = collect("hdr") as Record<string, ValueExpr>;
@@ -236,7 +289,12 @@ function deriveStepJson(step: StepUI): StepDef {
   };
 }
 
-function deriveTemplateJson(template: Template, srcNodes: Node<FieldNodeData>[], steps: StepUI[]): TemplateSchema {
+function deriveTemplateJson(
+  template: Template,
+  srcNodes: Node<FieldNodeData>[],
+  steps: StepUI[],
+  source: { type: string; options: Record<string, unknown> }
+): TemplateSchema {
   const sourceFields = srcNodes
     .filter((n) => n.id !== "src:__hint")
     .map((n) => ({
@@ -249,9 +307,9 @@ function deriveTemplateJson(template: Template, srcNodes: Node<FieldNodeData>[],
     version: template.schema_json.version ?? template.version,
     name: template.name,
     source: {
-      type: template.schema_json.source.type ?? "csv",
+      type: source.type,
       schema: sourceFields,
-      options: template.schema_json.source.options ?? { header: true, delimiter: "," }
+      options: source.options
     },
     preprocess: template.schema_json.preprocess ?? []
   };
@@ -315,7 +373,11 @@ function Designer({ template }: { template: Template }) {
     return schemaSteps(template.schema_json).map((s) => initStepUI(s, src));
   });
   const [active, setActive] = useState(0);
-  const [dryRunRows, setDryRunRows] = useState('[{"email":"a@b.com","country":"usa"}]');
+  const [sourceType, setSourceType] = useState(template.schema_json.source.type ?? "csv");
+  const [sourceOptions, setSourceOptions] = useState<Record<string, unknown>>(
+    () => template.schema_json.source.options ?? defaultSourceOptions(template.schema_json.source.type ?? "csv")
+  );
+  const [dryRunRows,setDryRunRows] = useState('[{"email":"a@b.com","country":"usa"}]');
   const [sampleSummary, setSampleSummary] = useState<SampleSummary | null>(null);
   const [llmInstructions, setLlmInstructions] = useState("");
   const [specId, setSpecId] = useState<number | null>(null);
@@ -343,7 +405,14 @@ function Designer({ template }: { template: Template }) {
     [step.edges, srcNodes, step.nodes]
   );
 
+  const changeSourceType = useCallback((type: string) => {
+    setSourceType(type);
+    setSourceOptions(defaultSourceOptions(type));
+  }, []);
+
   const applySample = useCallback((sample: SampleResponse, filename: string) => {
+    const sampledType = sample.format === "ndjson" ? "json" : sample.format;
+    if (sampledType !== sourceType && SOURCE_TYPES.some((t) => t.value === sampledType)) changeSourceType(sampledType);
     setSrcNodes(
       sample.columns.map((col, i) =>
         makeFieldNode("src", col.name, i, { fieldType: col.type, label: col.name })
@@ -355,7 +424,7 @@ function Designer({ template }: { template: Template }) {
     );
     setDryRunRows(JSON.stringify(sample.rows.slice(0, 5), null, 2));
     setSampleSummary({ filename, format: sample.format, rowCount: sample.row_count, truncated: sample.truncated });
-  }, []);
+  }, [sourceType, changeSourceType]);
 
   const sample = useMutation({
     mutationFn: async (file: File) => {
@@ -406,6 +475,10 @@ function Designer({ template }: { template: Template }) {
       kind === "path" ? (n: string) => `{${n}}` : kind === "query" ? (n: string) => `?${n}` : undefined;
     const id = nodeIdFor(kind, name);
     if (step.nodes.some((n) => n.id === id)) return void toast.error("Key already exists");
+    if (kind === "dst") {
+      const problem = bodyKeyProblem(name, bodyKeys(step));
+      if (problem) return void toast.error(problem);
+    }
     const idx = step.nodes.filter((n) => kindOfNode(n.id) === kind).length;
     updateStep(active, (s) => ({
       ...s,
@@ -542,7 +615,7 @@ function Designer({ template }: { template: Template }) {
           spec_id: specId,
           operation_id: operationId || null,
           instructions: llmInstructions || null,
-          source_type: template.schema_json.source.type ?? "csv"
+          source_type: sourceType
         })
       });
     },
@@ -557,8 +630,8 @@ function Designer({ template }: { template: Template }) {
   });
 
   const templateJson = useMemo(
-    () => deriveTemplateJson(template, srcNodes, steps),
-    [template, srcNodes, steps]
+    () => deriveTemplateJson(template, srcNodes, steps, { type: sourceType, options: sourceOptions }),
+    [template, srcNodes, steps, sourceType, sourceOptions]
   );
   // Compare the mapping that would be saved. Canvas layout events (node
   // measurement and dragging) must not count, or Publish stays disabled.
@@ -572,6 +645,9 @@ function Designer({ template }: { template: Template }) {
       const targets = item.nodes.filter((node) => ["dst", "path", "query", "hdr"].includes(kindOfNode(node.id) ?? ""));
       if (targets.length === 0) issues.push(`Step ${index + 1} (${item.name}) has no destination fields.`);
       if (targets.some((target) => !item.edges.some((edge) => edge.target === target.id))) issues.push(`Step ${index + 1} (${item.name}) has unmapped destination fields.`);
+      const keys = bodyKeys(item);
+      const clash = keys.map((key, i) => bodyKeyProblem(key, keys.slice(0, i))).find(Boolean);
+      if (clash) issues.push(`Step ${index + 1} (${item.name}): ${clash}`);
     });
     return issues;
   }, [srcNodes, steps]);
@@ -614,8 +690,8 @@ function Designer({ template }: { template: Template }) {
   const targetPrompts: Record<TargetKind, { title: string; placeholder: string; hint: string }> = {
     dst: {
       title: "Add payload key",
-      placeholder: "contactEmail",
-      hint: "Appears in the JSON request body."
+      placeholder: "contactEmail or data.contact.email",
+      hint: "Appears in the JSON request body. Dots nest it: data.contact.email is sent as {\"data\": {\"contact\": {\"email\": …}}}."
     },
     path: {
       title: "Add path parameter",
@@ -808,6 +884,42 @@ function Designer({ template }: { template: Template }) {
 
         {/* Side panel */}
         <div className="space-y-4">
+          <Card>
+            <h3 className="mb-3 text-sm font-semibold text-slate-900">Source file</h3>
+            <label htmlFor="source-type" className="mb-1 block text-xs font-medium text-slate-600">File type</label>
+            <select
+              id="source-type"
+              className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              value={sourceType}
+              onChange={(e) => changeSourceType(e.target.value)}
+            >
+              {SOURCE_TYPES.some((t) => t.value === sourceType) ? null : <option value={sourceType}>{sourceType}</option>}
+              {SOURCE_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+            {sourceType === "xml" ? (
+              <>
+                <label htmlFor="record-tag" className="mb-1 mt-3 block text-xs font-medium text-slate-600">Record tag</label>
+                <Input
+                  id="record-tag"
+                  value={typeof sourceOptions.recordTag === "string" ? sourceOptions.recordTag : ""}
+                  onChange={(e) => {
+                    const next = { ...sourceOptions };
+                    delete next.recordTag;
+                    if (e.target.value.trim()) next.recordTag = e.target.value.trim();
+                    setSourceOptions(next);
+                  }}
+                  placeholder="record"
+                />
+              </>
+            ) : null}
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+              Jobs only accept files of this type. Sampling a file sets it for you.
+              {sourceType === "xml" ? " Each element with the record tag is one row." : ""}
+            </p>
+          </Card>
+
           <Card>
             <h3 className="mb-3 text-sm font-semibold text-slate-900">
               Destination

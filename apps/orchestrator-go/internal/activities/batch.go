@@ -230,8 +230,9 @@ type openedArchive struct {
 
 // openArchive is the shared front half of every archive intake (batches and
 // plan archives): authorize, bind to the registered version, unpack, parse.
-// filename carries the format when key has no extension (uploads).
-func (a *Activities) openArchive(ctx context.Context, orgID int64, bucket, key, filename, label string) (*openedArchive, error) {
+// filename carries the format when key has no extension (uploads); parse is
+// batch.ParseManifest or batch.ParsePlanManifest.
+func (a *Activities) openArchive(ctx context.Context, orgID int64, bucket, key, filename, label string, parse func([]byte) (*batch.Manifest, error)) (*openedArchive, error) {
 	src, err := a.sources.store.SourceByObject(ctx, orgID, bucket, key)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -299,7 +300,7 @@ func (a *Activities) openArchive(ctx context.Context, orgID int64, bucket, key, 
 	if err != nil {
 		return fail(err)
 	}
-	manifest, err := batch.ParseManifest(raw)
+	manifest, err := parse(raw)
 	if err != nil {
 		return fail(err)
 	}
@@ -342,7 +343,7 @@ func (o *openedArchive) stageFile(ctx context.Context, bucket, destPrefix string
 // UnpackAndStageArchive downloads, safely unpacks, validates manifest.json, and
 // re-uploads each stage file under batches/{batchId}/stages/...
 func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStageArchiveInput) (UnpackAndStageArchiveOutput, error) {
-	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("batch-%d", in.BatchID))
+	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("batch-%d", in.BatchID), batch.ParseManifest)
 	if err != nil {
 		return UnpackAndStageArchiveOutput{}, err
 	}
