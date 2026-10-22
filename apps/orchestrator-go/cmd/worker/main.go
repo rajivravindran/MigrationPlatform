@@ -77,20 +77,37 @@ func main() {
 	}
 	defer c.Close()
 
-	shareRPS, shareBurst := cfg.WorkerRateShare()
-	if cfg.DestinationRPS > 0 {
-		logger.Info("destination rate budget per host",
-			"deploymentRPS", cfg.DestinationRPS, "deploymentBurst", cfg.DestinationBurst,
-			"rateWorkers", cfg.DestinationRateWorkers, "thisWorkerRPS", shareRPS, "thisWorkerBurst", shareBurst,
-			"note", "per-process limiter; aggregate holds only while at most rateWorkers orchestrator processes run")
+	destQuota, closeQuota, err := newDestinationQuota(logger)
+	if err != nil {
+		logger.Error("destination quota config invalid", "err", err)
+		os.Exit(1)
+	}
+	defer closeQuota()
+
+	// The interim per-process share of DESTINATION_RPS (A6) applies only
+	// when the coordinated quota is off. With the quota on, its fallback
+	// enforces the same rate / DESTINATION_RATE_WORKERS share per process
+	// during a Redis outage, and dividing again here would cap every worker
+	// at a fraction of the destination budget.
+	var hostLimiter *security.HostLimiter
+	if destQuota == nil {
+		shareRPS, shareBurst := cfg.WorkerRateShare()
+		hostLimiter = security.NewHostLimiter(shareRPS, shareBurst)
+		if cfg.DestinationRPS > 0 {
+			logger.Info("destination rate budget per host",
+				"deploymentRPS", cfg.DestinationRPS, "deploymentBurst", cfg.DestinationBurst,
+				"rateWorkers", cfg.DestinationRateWorkers, "thisWorkerRPS", shareRPS, "thisWorkerBurst", shareBurst,
+				"note", "per-process limiter; aggregate holds only while at most rateWorkers orchestrator processes run")
+		}
 	}
 	deps := activities.Deps{
+		Quota:            destQuota,
 		DB:               pg,
 		Redis:            rds,
 		HTTP:             security.NewEgressHTTPClient(30*time.Second, cfg.AllowPrivateDestinations),
 		LicenseHTTP:      &http.Client{Timeout: 10 * time.Second},
 		SecretsMasterKey: cfg.SecretsMasterKey,
-		RateLimiter:      security.NewHostLimiter(shareRPS, shareBurst),
+		RateLimiter:      hostLimiter,
 		MaxResponseBytes: cfg.MaxResponseBytes,
 		LicenseCheckURL:  cfg.APIInternalURL + "/internal/license/authorize",
 		BridgeToken:      cfg.BridgeToken,

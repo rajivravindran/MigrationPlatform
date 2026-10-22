@@ -1,6 +1,9 @@
 package workflows
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,4 +19,48 @@ func TestPreCheckpointHistoriesReplay(t *testing.T) {
 		replayer.RegisterWorkflow(MigrationWorkflow)
 		require.NoError(t, replayer.ReplayWorkflowHistoryFromJSONFile(nil, f), f)
 	}
+}
+
+// p5_parallel_rows.json was recorded on a Temporal dev server (see
+// record_history_test.go): 9 independent rows, a two-step chain, at most 3
+// rows in flight, completions interleaved out of dispatch order. Replaying
+// it proves the coroutine scheduling of the parallel path is deterministic
+// and that the version marker gates it.
+func TestParallelRowsHistoryReplays(t *testing.T) {
+	const f = "testdata/p5_parallel_rows.json"
+	raw, err := os.ReadFile(f)
+	require.NoError(t, err)
+	marker := base64.StdEncoding.EncodeToString([]byte(`"` + parallelRowsChange + `"`))
+	require.Contains(t, string(raw), marker, "the recorded run must carry the parallel-rows version marker")
+
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflow(MigrationWorkflow)
+	require.NoError(t, replayer.ReplayWorkflowHistoryFromJSONFile(nil, f), f)
+
+	// The recording overlaps rows: some workflow task schedules CallEndpoint
+	// for more than one row at once.
+	var hist struct {
+		Events []struct {
+			EventType  string `json:"eventType"`
+			Attributes *struct {
+				ActivityType struct {
+					Name string `json:"name"`
+				} `json:"activityType"`
+				WorkflowTaskCompletedEventID string `json:"workflowTaskCompletedEventId"`
+			} `json:"activityTaskScheduledEventAttributes"`
+		} `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &hist))
+	perTask := map[string]int{}
+	maxPerTask := 0
+	for _, ev := range hist.Events {
+		if ev.Attributes != nil && ev.Attributes.ActivityType.Name == "CallEndpoint" {
+			perTask[ev.Attributes.WorkflowTaskCompletedEventID]++
+			if n := perTask[ev.Attributes.WorkflowTaskCompletedEventID]; n > maxPerTask {
+				maxPerTask = n
+			}
+		}
+	}
+	require.Greater(t, maxPerTask, 1, "the recorded history must contain overlapping row dispatch")
+	require.LessOrEqual(t, maxPerTask, 3, "never more than maxParallelRows calls scheduled together")
 }

@@ -45,6 +45,9 @@ type Destination struct {
 	IdempotencyKey    json.RawMessage `json:"idempotencyKey,omitempty"`
 	IdempotencyHeader string          `json:"idempotencyHeader,omitempty"`
 	Delivery          *Delivery       `json:"delivery,omitempty"`
+	// Quota declares the destination account/contract rate shared by every
+	// worker (architecture review A6). Optional; see Quota.
+	Quota *Quota `json:"quota,omitempty"`
 }
 
 // Delivery modes decide what happens when a call's outcome is unknown
@@ -143,8 +146,11 @@ type RuleTemplate struct {
 	Destination Destination      `json:"destination,omitempty"`
 	Steps       []Step           `json:"steps,omitempty"`
 	Retry       *Retry           `json:"retry,omitempty"`
-	Concurrency int              `json:"concurrency,omitempty"`
-	Export      *ExportSpec      `json:"export,omitempty"`
+	// Concurrency is accepted for compatibility and not enforced; row
+	// parallelism is declared explicitly by Execution.
+	Concurrency int         `json:"concurrency,omitempty"`
+	Execution   *Execution  `json:"execution,omitempty"`
+	Export      *ExportSpec `json:"export,omitempty"`
 }
 
 // ExportSpec is the optional results-CSV column projector.

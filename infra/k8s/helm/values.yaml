@@ -73,6 +73,12 @@ orchestrator:
     DESTINATION_RPS: "50"
     DESTINATION_BURST: "100"
     DESTINATION_RATE_WORKERS: "40"
+    # Coordinated destination quota shared by all replicas through Redis
+    # (A6). It supersedes the per-process share above; during a Redis outage
+    # each replica falls back to rate / DESTINATION_QUOTA_FALLBACK_DIVISOR,
+    # so keep the divisor at hpa.maxReplicas.
+    DESTINATION_QUOTA_MODE: "coordinated"
+    DESTINATION_QUOTA_FALLBACK_DIVISOR: "40"
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001

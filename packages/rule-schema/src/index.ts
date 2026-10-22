@@ -73,6 +73,18 @@ export const DestinationSchema = z.object({
         .optional()
     })
     .strict()
+    .optional(),
+  /** Coordinated per-account request budget shared by all workers. */
+  quota: z
+    .object({
+      key: z
+        .string()
+        .regex(/^[A-Za-z0-9_.:-]{1,128}$/)
+        .optional(),
+      requestsPerSecond: z.number().positive().max(100000).optional(),
+      burst: z.number().int().min(1).max(100000).optional()
+    })
+    .strict()
     .optional()
 });
 
@@ -115,7 +127,16 @@ const RuleTemplateBase = z.object({
   source: SourceSchema,
   preprocess: z.array(PreprocessStepSchema),
   retry: RetrySchema.optional(),
+  /** Accepted for compatibility; not enforced. Use execution. */
   concurrency: z.number().int().min(1).max(512).optional(),
+  /** Row scheduling: independent rows may run up to maxParallelRows at once. */
+  execution: z
+    .object({
+      rows: z.enum(["sequential", "independent"]).optional(),
+      maxParallelRows: z.number().int().min(1).max(64).optional()
+    })
+    .strict()
+    .optional(),
   export: ExportSchema.optional()
 });
 

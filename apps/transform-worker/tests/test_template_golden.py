@@ -19,3 +19,15 @@ def test_golden_roundtrip():
     template = RuleTemplate.model_validate(data)
     again = RuleTemplate.model_validate_json(template.model_dump_json(by_alias=True))
     assert again == template
+
+
+def test_golden_steps_scaling_fields():
+    data = json.loads((GOLDEN.parent / "golden_steps.json").read_text())
+    template = RuleTemplate.model_validate(data)
+    assert template.execution is not None
+    assert template.execution.rows == "independent"
+    assert template.execution.maxParallelRows == 8
+    quota = template.steps[0].destination.quota
+    assert quota is not None and quota.key == "crm-prod" and quota.requestsPerSecond == 12.5
+    again = RuleTemplate.model_validate_json(template.model_dump_json(by_alias=True))
+    assert again == template
