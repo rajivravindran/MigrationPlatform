@@ -290,7 +290,19 @@ async fn get_job(
     .bind(claims.org)
     .fetch_optional(&state.db)
     .await?;
-    row.map(|r| Json(r.into_json())).ok_or(ApiError::NotFound)
+    let mut job = row.map(JobJoinRow::into_json).ok_or(ApiError::NotFound)?;
+    // Throughput, ETA, SLA and stall state (BL-008); additive field.
+    let progress = crate::progress::load_job_progress(
+        &state.db,
+        claims.org,
+        id,
+        crate::notifications::config().sample_secs,
+    )
+    .await?;
+    if let (Some(obj), Some(p)) = (job.as_object_mut(), progress) {
+        obj.insert("progress".to_string(), p);
+    }
+    Ok(Json(job))
 }
 
 #[derive(Deserialize, Default)]

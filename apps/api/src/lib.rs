@@ -8,6 +8,8 @@ pub mod installation;
 pub mod job_source;
 pub mod license_server;
 pub mod middleware;
+pub mod notifications;
+pub mod progress;
 pub mod releases;
 pub mod routes;
 pub mod row_corrections;
@@ -40,6 +42,8 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::plans::router())
         .merge(routes::campaigns::router())
         .merge(routes::releases::router())
+        .merge(routes::notifications::router())
+        .merge(routes::reports::router())
         .merge(routes::dry_run::router())
         .merge(routes::fixtures::router())
         .merge(routes::preflight::router())

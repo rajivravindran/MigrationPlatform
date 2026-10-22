@@ -53,7 +53,7 @@ and `destination.headers` fields support per-row templating — see
 | ------ | ------------------------------------------ | -------- | ------- |
 | GET    | `/jobs`                                    | viewer+  | List with filters: `status`, `campaign_id`. Each item includes `batch_id`, `campaign_id`, `campaign_name`, `environment`, `execution_mode` and a `source` summary (filename, package vs stage file, size, etag). |
 | POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode? }`. Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. |
-| GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign, environment and `execution_mode`. |
+| GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign, environment, `execution_mode` and `progress` (throughput, ETA, SLA, stall; see below). |
 | POST   | `/jobs/{id}/pause`                         | operator | Signal Temporal to pause. |
 | POST   | `/jobs/{id}/resume`                        | operator | Resume a paused job. |
 | POST   | `/jobs/{id}/cancel`                        | operator | Cancel; rows in-flight finish. |
@@ -392,6 +392,82 @@ re-attested with the license server every 24h and lapse 72h after the last
 signed attestation. Work-producing endpoints return `402 license_required`
 with the reason in the message when the gate closes.
 
+## Throughput, ETA and SLA (BL-008)
+
+`GET /jobs/{id}` carries an additive `progress` object (other job fields are
+unchanged):
+
+```json
+"progress": {
+  "throughput": { "status": "measured", "window_seconds": 300, "measured_seconds": 300,
+                  "committed_rows_per_sec": 10.0, "settled_rows_per_sec": 10.0 },
+  "eta": { "status": "available", "seconds": 700, "completes_at": "...",
+           "expected_rows": 10000, "expected_rows_basis": "source_count", "remaining_rows": 7000 },
+  "sla": { "target_seconds": 3600, "deadline": "...", "state": "on_track", "reason": "..." },
+  "stalled": null,
+  "last_progress_at": "..."
+}
+```
+
+- `committed_rows_per_sec` counts rows the destination accepted (not API
+  attempts, not rows read), as the slope of progress samples over a 5-minute
+  sliding window. `throughput.status` is `measured`, `measuring` (under 60 s
+  or 3 samples), `stale` (sampler behind) or `not_running`.
+- `eta.status` is `available` only when the total row count is known
+  (`expected_rows`, from a counting pass over a registered file or from the
+  reader reaching the end) **and** the rate is sustained (at least 20 rows
+  reached an outcome in the window, and both halves of the window agree
+  within 3×). Otherwise it is `uncertain` or `unavailable` with `reason`, and
+  `seconds` is null. The ETA uses the rate at which rows reach any outcome.
+- `sla` is present when the template has a target: `on_track`, `unknown` (no
+  reliable ETA, under 80% of the target elapsed), `at_risk`, `breached`,
+  `met`, `missed`. The clock starts at job creation.
+- `stalled` is set when a running job has had no row reach an outcome for the
+  organization's stall threshold.
+
+| Method | Path                            | Role                | Purpose |
+| ------ | ------------------------------- | ------------------- | ------- |
+| GET    | `/sla-targets`                  | admin/editor/operator | List per-template targets. |
+| PUT    | `/sla-targets/{template_key}`   | admin/editor        | `{ "target_minutes": 1..43200 }`; applies to every version of the template. |
+| DELETE | `/sla-targets/{template_key}`   | admin/editor        | Remove the target. |
+| GET    | `/reports/executive`            | viewer+             | Organization totals from canonical row outcomes (planned, read, processed, failed, unresolved, reconciled, `reconciled_pct` only when every job's size is known), summed committed rows/sec over running jobs, combined ETA (`available` only when every running job has one), hourly committed rows for 24 h, SLA/stall risk, blocked packages and plan runs, notification delivery health. `?campaign_id=` limits jobs, packages and plan runs to one campaign; notification health stays organization-wide. |
+
+## Notifications (BL-006 / R14)
+
+Events are recorded in a transactional outbox by database triggers (job
+`failed`; job finished with unresolved rows; batch `failed`/`partial`/
+`quarantined`; plan run `failed` or `blocked`) and by the API's monitor
+(`job.stalled`, `job.sla_at_risk`). Each event has a stable `event_id`
+derived from its identity (for example job 42 failing at outcome revision
+17); retries reuse it. Event types: `job.failed`, `job.unresolved`,
+`job.stalled`, `job.sla_at_risk`, `batch.failed`, `plan_run.failed`,
+`plan_run.blocked`.
+
+| Method | Path                                       | Role                  | Purpose |
+| ------ | ------------------------------------------ | --------------------- | ------- |
+| GET    | `/notifications/capabilities`              | admin/editor/operator | Event types, available channel kinds (email only when SMTP is configured), app base URL. |
+| GET    | `/notification-channels`                   | admin/editor/operator | Channels with subscribed `events`, `has_secret` and 7-day delivery health. Secrets are never returned. |
+| POST   | `/notification-channels`                   | admin | Create. `kind`: `webhook` (`url`, optional `signing_secret` ≥ 16 chars), `slack` (`webhook_url`, stored as an encrypted secret), `email` (`recipients`, 1–20). `events`: list of event types. |
+| GET/PATCH/DELETE | `/notification-channels/{id}`    | read: admin/editor/operator; write: admin | PATCH fields as above plus `enabled`; omitted secrets are kept, `signing_secret: ""` removes it. DELETE erases the stored secret. |
+| POST   | `/notification-channels/{id}/test`         | admin | Send a `test` event to this channel now; returns the delivery record. |
+| GET/PUT | `/notification-settings`                  | read: admin/editor/operator; write: admin | `{ "stall_minutes": 1..1440 }` (default 30). |
+| GET    | `/notification-events`                     | admin/editor/operator | Captured events (`?event_type=`, cursor paging), with delivery counts. |
+| GET    | `/notification-deliveries`                 | admin/editor/operator | Delivery log (`?status=`, `?channel_id=`, cursor paging). |
+| GET    | `/notification-deliveries/{id}`            | admin/editor/operator | One delivery with its `attempt_log`. |
+| POST   | `/notification-deliveries/{id}/retry`      | admin/operator | Re-queue a `failed` delivery (same event identity). |
+
+Webhook requests are `POST` with a JSON body
+`{event_id, event_type, occurred_at, organization_id, subject: {kind, id, url}, title, facts, test}`
+and headers `X-MP-Event-Id`, `X-MP-Event-Type`, `X-MP-Delivery-Attempt`,
+`X-MP-Timestamp` and, when a signing secret is set,
+`X-MP-Signature: t=<unix>,v1=<hex>` where `v1 = HMAC-SHA256(secret, "<t>.<raw body>")`.
+Receivers should verify the signature, reject stale timestamps and
+deduplicate on `X-MP-Event-Id`. `facts` holds identifiers, counts, template
+and file names only: never row payloads, destination responses, error text
+or credentials. A 2xx is delivered; 408/425/429/5xx and network errors are
+retried (30 s doubling to 1 h, `NOTIFY_MAX_ATTEMPTS` default 8); other
+responses, including redirects, fail permanently.
+
 ## Preview, fixtures and preflight
 
 None of these endpoints call a destination. Details and the issue kinds are
@@ -479,5 +555,7 @@ would read). Poll `GET /preflight/{id}`; `summary` is described in
   - `migration_rows_processed_total{job_template}`
   - `migration_row_latency_seconds_bucket{phase}`
   - `migration_sse_subscribers`
+  - `migration_notification_deliveries_total{kind,outcome}` (`outcome`: `delivered`, `retry`, `failed`)
+  - `migration_notification_backlog` (deliveries pending or in flight)
 - `GET /healthz` — liveness.
 - `GET /readyz` — readiness (checks DB, Redis, Temporal, MinIO).

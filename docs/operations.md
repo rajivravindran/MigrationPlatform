@@ -86,6 +86,53 @@ Full restore runbook (with Temporal resetworkflow guidance) lives in
    on `job_rows`; all row writes use `INSERT ... ON CONFLICT DO NOTHING` so
    blocking is unusual.
 
+### Notifications (BL-006 / R14) and throughput sampling
+
+API environment (all optional):
+
+| Variable | Default | Purpose |
+| -------- | ------- | ------- |
+| `APP_BASE_URL` | `http://localhost:3000` | Base of the links in messages. Set it to the URL operators open. |
+| `NOTIFY_WORKER_ENABLED` | `true` | Run sampling, stall/SLA monitoring and delivery in this replica. Safe on every replica. |
+| `NOTIFY_TICK_SECS` | `5` | Delivery pass interval. |
+| `PROGRESS_SAMPLE_SECS` | `15` | Progress sample interval (throughput/ETA/stall input). |
+| `NOTIFY_MAX_ATTEMPTS` | `8` | Attempts before a delivery is marked failed. |
+| `NOTIFY_BACKOFF_BASE_SECS` | `30` | First retry delay; doubles per attempt, capped at 1 h. |
+| `SMTP_HOST`, `SMTP_FROM` | unset | Both required to offer email channels. |
+| `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SECURITY` | `587`, –, –, `starttls` | `SMTP_SECURITY` is `starttls`, `tls` or `none` (local relay only). |
+| `ALLOW_PRIVATE_DESTINATIONS` | `false` | Also lets webhook/Slack targets resolve to private or loopback addresses and use `http`. |
+
+Webhook and Slack targets are resolved and checked against the egress
+policy at save time and on every send; the connection is pinned to the
+checked address and redirects are not followed. Webhook signing keys and
+Slack incoming-webhook URLs are encrypted with `MASTER_KEY` in `secrets`
+(kind `internal`); rotating the master key must re-encrypt them like any
+other secret.
+
+Runbook:
+
+1. **"Alerts failed to deliver" on the executive view.** Open Settings →
+   Notifications → Recent deliveries. The last error says whether the
+   receiver refused (HTTP 4xx: fix the receiver or the URL; not retried),
+   was unavailable (5xx/429/timeout: retried with backoff), or the target
+   was refused by egress policy. After fixing, use **Retry** (same event ID,
+   so the receiver can drop a repeat) or **Send test**.
+2. **Backlog not draining** (`migration_notification_backlog` rising): check
+   API logs for `notification delivery pass failed` / `fan-out failed`, and
+   that at least one replica has `NOTIFY_WORKER_ENABLED` on.
+3. **ETA shows "unavailable"** with "total row count is not known": the
+   source is not a registered csv/json/xml file, the counting pass exceeded
+   45 s or 5M rows, or the orchestrator predates this change. It becomes
+   exact when ingestion reaches the end. "Progress samples are stale" means
+   no replica is sampling.
+4. A notification failure never changes a migration's outcome: capture is a
+   trigger that swallows its own errors, and delivery state is separate.
+
+Deploying: apply migration `0017_notifications_throughput.sql` (adds
+triggers on `jobs`, `batches`, `plan_runs`) before rolling the API; the
+orchestrator change (recording `jobs.expected_rows`) needs the same
+migration and is otherwise independent.
+
 ### High failure rate
 
 1. Alert `MigrationHighFailureRate` fires at `failed/total > 0.5%` for 10 min.

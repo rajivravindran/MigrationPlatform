@@ -278,7 +278,7 @@ Key management:
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `in progress` — implemented-unverified (P7, 22 Oct 2026) |
 | **Priority** | P0 (ops) |
 | **Added** | 2026-08-07 |
 | **Related** | Prometheus `JobFailedRowsRatio` ([prometheus-alerts.yml](../infra/prometheus-alerts.yml)); audit log; SSE job stream |
@@ -303,6 +303,19 @@ Configurable notification targets (org or schedule/job scoped):
 
 Ops can approximate today with Alertmanager → Slack on `JobFailedRowsRatio`,
 but that is cluster-wide metrics, not “email Alice when schedule Nightly fails.”
+
+**Implementation (P7, implemented-unverified).** Organization-level channels
+(signed webhook, Slack-compatible incoming webhook, SMTP email when
+`SMTP_HOST`/`SMTP_FROM` are set) subscribe to `job.failed`, `job.unresolved`,
+`job.stalled`, `job.sla_at_risk`, `batch.failed` (failed/partial/quarantined)
+and `plan_run.failed`/`plan_run.blocked`. Events are captured by database
+triggers in a transactional outbox with a stable event ID, fanned out once
+per channel, retried with backoff and logged per attempt. Messages carry
+identifiers, counts and a link, never row data, error text or credentials,
+so the "error excerpt" above is deliberately left on the job page. Not yet:
+schedule- or template-scoped subscriptions, Teams/PagerDuty adapters, a
+failed-row-ratio threshold. See `docs/api.md` → Notifications and
+`docs/evidence/P7_NOTIFICATIONS_THROUGHPUT.md`.
 
 ---
 
@@ -340,7 +353,7 @@ always drained before best-effort drops when workers are saturated.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `in progress` — implemented-unverified (P7, 22 Oct 2026) |
 | **Priority** | P1 (program management) |
 | **Added** | 2026-08-07 |
 | **Related** | `PublishProgress.ETASeconds` field exists but is not a user-facing SLA product; progress SSE |
@@ -367,6 +380,17 @@ alert, or ETA grounded in measured rows/sec + queue depth.
 2. Object under `incoming/sla/` with 30m SLA; if not finished in 30m after
    discovery → notify + `sla_breached` flag.
 3. ETA never claims false precision when sample size is tiny.
+
+**Implementation (P7, implemented-unverified).** Per-job committed rows/sec
+over a 5-minute sliding window of progress samples; ETA only with a known
+denominator (`jobs.expected_rows` from a bounded counting pass over
+registered files, or exact at end of ingestion) and a sustained rate,
+otherwise `uncertain`/`unavailable` with the reason (criterion 3). Per-template
+SLA target (wall clock from job creation) with `at_risk`/`breached` states that
+raise `job.sla_at_risk`; shown on the job page and the executive view. Not yet:
+SLA attached to schedules, connector prefixes or object tags; queue wait for
+watched intake; criterion 2 (object age from discovery) is approximated by job
+creation time.
 
 ---
 
@@ -406,7 +430,7 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 | BL-003 | Jobs UI: errors and response bodies for single-call templates | P0 | done |
 | BL-004 | Edit payload (or source row) then retry | P1 | implemented-unverified (test executions) |
 | BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | proposed |
-| BL-006 | Notify a person when a job (or batch) fails | P0 | proposed |
+| BL-006 | Notify a person when a job (or batch) fails | P0 | in progress (implemented-unverified) |
 | BL-007 | Intake priority queues for watched buckets / SFTP | P1 | proposed |
-| BL-008 | Processing ETA + per-file / per-class SLA | P1 | proposed |
+| BL-008 | Processing ETA + per-file / per-class SLA | P1 | in progress (implemented-unverified) |
 | BL-009 | First-class agent / MCP surface | P1 | proposed |

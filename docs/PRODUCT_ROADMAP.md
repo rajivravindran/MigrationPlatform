@@ -78,7 +78,7 @@ M0 statuses below are from the local integrated commit `965c01d`. Later tasks st
 | R11 | Business reconciliation and evidence bundle | R09, R10 | implemented-unverified (first P6 slice; ADR 0006). R09/R10 not done: no relationship checks or field-level masking yet |
 | R12 | Exception queue and audited correction | R11 | implemented-unverified (queue, assign, audited resolve/reopen; ADR 0006). Source override and correction are UX-04, not in this slice |
 | R13 | Cutover approval and execution controls | R11, R12 | blocked |
-| R14 | Failure and unresolved-outcome notifications | R05, R12 | blocked |
+| R14 | Failure and unresolved-outcome notifications | R05, R12 | implemented-unverified (P7, [evidence](evidence/P7_NOTIFICATIONS_THROUGHPUT.md)); reconciliation-failed events wait on R11 |
 | R15 | Bounded throughput and measured recovery | R07; final regression after R13 | blocked |
 | R16 | Installation, retention and restore readiness | R11, R14, R15 | blocked |
 | R17 | Reusable billing-migration reference pack | R09–R16 | blocked |
