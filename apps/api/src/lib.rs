@@ -7,6 +7,8 @@ pub mod error;
 pub mod job_source;
 pub mod license_server;
 pub mod middleware;
+pub mod notifications;
+pub mod progress;
 pub mod routes;
 pub mod rule_template_types;
 pub mod sampling;
@@ -32,6 +34,8 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::batches::router())
         .merge(routes::schedules::router())
         .merge(routes::plans::router())
+        .merge(routes::notifications::router())
+        .merge(routes::reports::router())
         .merge(routes::dry_run::router())
         .merge(routes::openapi::router())
         .merge(routes::specs::router())

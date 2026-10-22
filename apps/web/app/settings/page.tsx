@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -156,6 +157,18 @@ export default function SettingsPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <PageHeader title="Settings" description="Manage optional AI assistance and inspect this installation’s reported license state." />
       {cfgQ.error ? <ErrorState title="Couldn’t load AI configuration" error={cfgQ.error} retry={() => cfgQ.refetch()} /> : null}
+
+      <Card>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-medium">Notifications</h2>
+            <p className="mt-1 text-sm text-slate-500">Webhook, Slack-compatible and email alerts for failed, unresolved, stalled and at-risk migrations, plus template SLA targets.</p>
+          </div>
+          <Link href="/settings/notifications">
+            <Button variant="secondary">Manage notifications</Button>
+          </Link>
+        </div>
+      </Card>
 
       <Card>
         <div className="mb-3 flex items-center gap-2">

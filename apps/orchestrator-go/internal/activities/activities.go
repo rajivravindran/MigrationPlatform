@@ -280,6 +280,7 @@ func (a *Activities) Ingest(ctx context.Context, in IngestInput) (IngestOutput, 
 		}
 		out.Rows = append(out.Rows, row)
 	}
+	a.noteExpectedRows(ctx, in, cfg.Kind, conn, offset, out)
 	return out, nil
 }
 

@@ -27,6 +27,8 @@ services; the API keeps this off its public `8080` listener):
 | API              | `http_request_duration_seconds{route,method,status}`    | Histogram  |
 | API              | `migration_jobs_total{status}`                          | Counter    |
 | API              | `migration_sse_subscribers`                             | Gauge      |
+| API              | `migration_notification_deliveries_total{kind,outcome}` | Counter    |
+| API              | `migration_notification_backlog`                        | Gauge      |
 | Orchestrator (Go)| `rows_processed_total` / `rows_failed_total`            | Counter    |
 | Orchestrator     | `endpoint_call_seconds`                                 | Histogram  |
 | Orchestrator     | `jobs_reconciled_total{workflow_status,job_status}`     | Counter    |
@@ -35,6 +37,39 @@ services; the API keeps this off its public `8080` listener):
 | Transform worker | `migration_transform_batch_latency_seconds`             | Histogram  |
 | Transform worker | `migration_transform_sandbox_kills_total{reason}`       | Counter    |
 | All              | `process_*`, `go_*`, `tokio_*`                          | Std        |
+
+Labels stay low-cardinality: no job, row or channel identifiers. Per-job
+throughput lives in Postgres, not in metric labels.
+
+## Throughput, ETA and product notifications (P7)
+
+Separate from the infrastructure alerts below, the product measures and
+notifies per job (BL-006 / BL-008, `docs/api.md`):
+
+- **Progress sampling.** Every `PROGRESS_SAMPLE_SECS` (default 15) one API
+  replica (Postgres advisory lock) records committed and settled row counts
+  for each running job in `job_progress_samples` (7-day retention) and
+  refreshes `job_progress.last_progress_at`. Counts are recomputed from
+  `job_rows` only when the job's `outcome_revision` moved, so retries never
+  inflate progress.
+- **Throughput** is committed rows/sec over a 5-minute sliding window.
+  **ETA** needs a known denominator (`jobs.expected_rows`, counted from a
+  registered csv/json/xml file before the first batch, within 45 s and 5M
+  rows, or set exactly when ingestion completes) and a sustained rate; it is
+  otherwise reported as `uncertain`/`unavailable` with a reason. Uncertainty
+  remains from destination latency changes, retries, throttling and
+  concurrency; the estimate never projects from fewer than 20 rows.
+- **Stall/SLA monitor.** A running job with no row reaching an outcome for
+  the organization's stall threshold records `job.stalled` once per episode;
+  a job whose template SLA is at risk or breached records `job.sla_at_risk`
+  once per state.
+- **Delivery.** Fan-out and delivery run every `NOTIFY_TICK_SECS` (default 5)
+  on every replica with `SKIP LOCKED` claims and a 60 s lease. Watch
+  `migration_notification_backlog` (should drain to 0) and
+  `rate(migration_notification_deliveries_total{outcome="failed"}[1h])`.
+  Delivery state is in `notification_deliveries` and
+  `notification_delivery_attempts`; the Settings → Notifications page and
+  `GET /notification-deliveries` show it per organization.
 
 ## Logs
 

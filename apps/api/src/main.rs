@@ -62,6 +62,13 @@ async fn main() -> anyhow::Result<()> {
     let jwt_keys = security::JwtKeys::load(&cfg)?;
     let master_key = security::MasterKey::from_env_value(&cfg.master_key)?;
 
+    // Progress sampling, stall/SLA monitoring and notification delivery.
+    migration_api::notifications::worker::spawn(
+        db_pool.clone(),
+        master_key.clone(),
+        migration_api::notifications::config().clone(),
+    );
+
     let state = state::AppState::new(state::AppStateInner {
         cfg: cfg.clone(),
         db: db_pool,

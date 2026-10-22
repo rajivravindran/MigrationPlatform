@@ -12,6 +12,7 @@ import { Button, ErrorState, LoadingState, formatDateTime } from "@/components/u
 import { apiDownload, apiFetch, eventStream } from "@/lib/api";
 import { migrationIdentity, outcomeLabel, templateNameIndex } from "@/lib/identity";
 import { formatBytes, sourceSummary, type JobSource } from "@/lib/job-source";
+import { SLA_LABEL, etaLabel, formatDuration, formatRate, slaTone, type JobProgress } from "@/lib/progress";
 
 type Job = {
   id: number;
@@ -29,6 +30,7 @@ type Job = {
   last_error?: string | null;
   export_status?: "pending" | "succeeded" | "failed" | null;
   export_error?: string | null;
+  progress?: JobProgress;
 };
 
 type JobRow = {
@@ -347,6 +349,46 @@ function Inspector({
 
 /* ----- Page ----- */
 
+function ProgressPanel({ progress, status }: { progress: JobProgress; status: Job["status"] }) {
+  const { eta, sla, stalled } = progress;
+  const running = status === "running";
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-5 py-4 text-sm sm:flex-row sm:items-start sm:gap-8" data-testid="job-progress">
+      {running || status === "paused" || status === "pending" ? (
+        <div className="min-w-0 sm:w-1/2">
+          <div className="text-[13px] text-slate-500">Estimated time remaining</div>
+          <div className="mt-1 flex items-center gap-2">
+            <span className="text-lg text-slate-950" data-testid="job-eta" data-eta-status={eta.status}>{etaLabel(eta)}</span>
+            {eta.status === "available" && eta.completes_at ? (
+              <span className="text-[13px] text-slate-500">finishes around {new Date(eta.completes_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+            ) : null}
+          </div>
+          <div className="mt-1 text-[13px] text-slate-500">
+            {eta.status === "available"
+              ? `${(eta.remaining_rows ?? 0).toLocaleString()} of ${(eta.expected_rows ?? 0).toLocaleString()} rows remain at the measured rate.`
+              : eta.reason}
+          </div>
+        </div>
+      ) : null}
+      {sla ? (
+        <div className="min-w-0 sm:w-1/2">
+          <div className="text-[13px] text-slate-500">SLA target · {formatDuration(sla.target_seconds).replace("about ", "")}</div>
+          <div className="mt-1 flex items-center gap-2">
+            <Chip tone={slaTone(sla.state)}>{SLA_LABEL[sla.state]}</Chip>
+            <span className="text-[13px] text-slate-500">deadline {formatDateTime(sla.deadline)}</span>
+          </div>
+          <div className="mt-1 text-[13px] text-slate-500">{sla.reason}</div>
+        </div>
+      ) : null}
+      {stalled ? (
+        <div className="min-w-0 text-amber-800" data-testid="job-stalled">
+          No row has reached an outcome since {formatDateTime(stalled.since)} (threshold {stalled.threshold_minutes} min).
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function JobDetailPage({ params }: { params: { id: string } }) {
   const client = useQueryClient();
   const jobQ = useQuery({ queryKey: ["job", params.id], queryFn: () => apiFetch<Job>(`/jobs/${params.id}`), refetchInterval: 5000 });
@@ -532,8 +574,23 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           tone={failed || unresolved ? "fail" : "neutral"}
           note={failureNote ?? (failed || unresolved ? "Open a row for the reason" : "No failures")}
         />
-        <Stat label="Throughput" value={throughput ?? "—"} unit={throughput ? "/sec" : undefined} note={secs ? `${job.finished_at ? "This run" : "So far"}, ${Math.round(secs)} s` : "Not started"} />
+        {job.progress && job.status === "running" ? (
+          <Stat
+            label="Throughput"
+            value={formatRate(job.progress.throughput.committed_rows_per_sec)}
+            unit={job.progress.throughput.committed_rows_per_sec !== null ? "rows/sec" : undefined}
+            note={
+              job.progress.throughput.status === "measured"
+                ? `Committed rows, last ${Math.round(job.progress.throughput.window_seconds / 60)} min`
+                : job.progress.throughput.reason ?? "Not measured yet"
+            }
+          />
+        ) : (
+          <Stat label="Throughput" value={throughput ?? "—"} unit={throughput ? "/sec" : undefined} note={secs ? `${job.finished_at ? "This run" : "So far"}, ${Math.round(secs)} s` : "Not started"} />
+        )}
       </StatRow>
+
+      {job.progress && (active || job.progress.sla) ? <ProgressPanel progress={job.progress} status={job.status} /> : null}
 
       <Panel>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-5 py-3">

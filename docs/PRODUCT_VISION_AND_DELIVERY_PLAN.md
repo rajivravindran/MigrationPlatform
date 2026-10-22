@@ -214,4 +214,18 @@ Implemented-unverified in `apps/orchestrator-go`; unit, workflow and replay test
 | F3 archive/stage versions · F4 history-aware batch sizing | implemented-unverified | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 | F5 export revision fence | verified at DB boundary | [P0 closure](evidence/P0_CLOSURE_2026-10-19.md) |
 
+### P7 progress — 22 October 2026 (worktree branch, local)
+
+Status: **implemented-unverified**. Product notifications (BL-006 / R14) and throughput/ETA (BL-008) with the executive numbers they feed. Evidence: [P7](evidence/P7_NOTIFICATIONS_THROUGHPUT.md).
+
+| Item | State |
+|---|---|
+| Durable outbox (DB triggers on jobs/batches/plan_runs), stable event ID, per-channel dedupe, bounded retry, attempt log | implemented-unverified; integration-tested on Postgres with local receivers |
+| Signed webhook, Slack-compatible webhook, SMTP email; encrypted channel secrets; egress checks; settings UI with test send | implemented-unverified |
+| Stalled-job and template-SLA events | implemented-unverified |
+| Committed rows/sec over a sliding window; ETA only with known denominator and sustained rate | implemented-unverified; unit-tested, not measured on a live stack |
+| Executive view: server totals from canonical outcomes, throughput, combined ETA, SLA/stall risk, alert health | implemented-unverified; campaign/environment scoping still absent |
+
+The P7 exit evidence (numbers reconcile to canonical outcomes under real retries and multi-pod workers) still needs a live-stack run after P4–P6.
+
 Remaining before P0 can be called closed: the eight live-stack scenarios listed in the closure record (Temporal + MinIO + workers), run on one immutable revision with raw evidence retained.

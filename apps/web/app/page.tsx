@@ -11,6 +11,7 @@ import { Button, ErrorState, LoadingState } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { migrationIdentity, outcomeLabel, searchText, templateNameIndex, type MigrationIdentity } from "@/lib/identity";
 import type { JobSource } from "@/lib/job-source";
+import { formatDuration, formatRate, type Eta, type Sla } from "@/lib/progress";
 import { WORKSPACES, useWorkspace, type Workspace } from "@/lib/workspace";
 
 type Template = { id: number; name: string; published: boolean; version?: number; updated_at?: string };
@@ -257,60 +258,182 @@ function OperatorHome({ rows, batches }: { rows: Row[]; batches: Batch[] }) {
 
 /* ----- Executive ----- */
 
+type ExecutiveReport = {
+  jobs: { total: number; active: number; running: number; failed: number };
+  rows: { planned: number; jobs_without_known_size: number; read: number; processed: number; failed: number; unresolved: number; reconciled: number; reconciled_pct: number | null };
+  throughput: { committed_rows_per_sec: number; running_jobs: number; measured_jobs: number; window_seconds: number; hourly_committed_rows: { hour: string; rows: number }[] };
+  eta: { status: "available" | "uncertain" | "unavailable"; seconds?: number | null; completes_at?: string | null; reason?: string };
+  risk: { sla: Record<"on_track" | "unknown" | "at_risk" | "breached", number>; stalled_jobs: number; jobs: { job_id: number; status: string; sla: Sla | null; stalled_since: string | null; eta: Eta }[] };
+  packages: { blocked: number; active: number };
+  plan_runs: { blocked: number; failed: number; waiting: number };
+  notifications: { enabled_channels: number; delivered_24h: number; failed_24h: number; pending: number };
+};
+
+function hourLabel(iso: string) {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function TrendBars({ points }: { points: { hour: string; rows: number }[] }) {
+  if (points.length === 0) return <div className="px-5 py-6 text-center text-sm text-slate-500">No committed rows measured in the last 24 hours.</div>;
+  const max = Math.max(...points.map((p) => p.rows), 1);
+  return (
+    <div className="px-5 py-4">
+      <div className="flex h-24 items-end gap-1" role="img" aria-label="Committed rows per hour, last 24 hours">
+        {points.map((p) => (
+          <div key={p.hour} className="flex-1 rounded-t bg-brand-500/80" style={{ height: `${Math.max(2, (p.rows / max) * 100)}%` }} title={`${hourLabel(p.hour)}: ${p.rows.toLocaleString()} rows`} />
+        ))}
+      </div>
+      <table className="sr-only">
+        <caption>Committed rows per hour</caption>
+        <tbody>
+          {points.map((p) => (
+            <tr key={p.hour}>
+              <td>{hourLabel(p.hour)}</td>
+              <td>{p.rows}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-1 flex justify-between text-xs text-slate-500">
+        <span>{hourLabel(points[0].hour)}</span>
+        <span>peak {max.toLocaleString()} rows/h</span>
+      </div>
+    </div>
+  );
+}
+
 function ExecutiveHome({ rows, batches }: { rows: Row[]; batches: Batch[] }) {
-  const planned = rows.reduce((n, r) => n + r.total, 0);
-  const processed = rows.reduce((n, r) => n + (r.job.totals_json?.processed ?? 0), 0);
-  const reconciledRows = rows.filter((r) => r.job.status === "succeeded");
-  const reconciled = reconciledRows.reduce((n, r) => n + (r.job.totals_json?.processed ?? 0), 0);
-  const failed = rows.reduce((n, r) => n + (r.job.totals_json?.failed ?? 0), 0);
-  const unresolved = rows.reduce((n, r) => n + (r.job.totals_json?.unresolved ?? 0), 0);
+  const reportQ = useQuery({ queryKey: ["executive-report"], queryFn: () => apiFetch<ExecutiveReport>("/reports/executive"), refetchInterval: 15_000 });
+  const report = reportQ.data;
+  const planned = report?.rows.planned ?? rows.reduce((n, r) => n + r.total, 0);
+  const processed = report?.rows.processed ?? rows.reduce((n, r) => n + (r.job.totals_json?.processed ?? 0), 0);
+  const reconciled = report?.rows.reconciled ?? rows.filter((r) => r.job.status === "succeeded").reduce((n, r) => n + (r.job.totals_json?.processed ?? 0), 0);
+  const failed = report?.rows.failed ?? rows.reduce((n, r) => n + (r.job.totals_json?.failed ?? 0), 0);
+  const unresolved = report?.rows.unresolved ?? rows.reduce((n, r) => n + (r.job.totals_json?.unresolved ?? 0), 0);
   const blocked = rows.filter((r) => r.job.status === "failed" || r.job.status === "paused" || (r.job.totals_json?.unresolved ?? 0) > 0);
-  const pct = planned ? Math.round((reconciled / planned) * 100) : null;
+  const unknownSize = report?.rows.jobs_without_known_size ?? 0;
+  const pct = report ? report.rows.reconciled_pct : planned ? Math.round((reconciled / planned) * 1000) / 10 : null;
+  const atRisk = report ? report.risk.sla.at_risk + report.risk.sla.breached : 0;
+  const notes = report?.notifications;
 
   return (
     <div className="space-y-6">
       <Lead ws="executive" />
+      {reportQ.error ? <ErrorState title="Couldn’t load the executive summary" error={reportQ.error} retry={() => reportQ.refetch()} /> : null}
       <StatRow>
-        <Stat label="Planned records" value={planned.toLocaleString()} note="Source rows read across all migrations" />
+        <Stat
+          label="Planned records"
+          value={planned.toLocaleString()}
+          tone={unknownSize ? "warn" : "neutral"}
+          note={unknownSize ? `${unknownSize} migration${unknownSize === 1 ? "" : "s"} of unknown size not included` : "Source rows across all migrations"}
+        />
         <Stat label="Processed" value={processed.toLocaleString()} note="Accepted by the destination" />
-        <Stat label="Reconciled" value={pct === null ? "—" : `${pct}%`} tone="ok" note={pct === null ? "No completed migration yet" : `${reconciled.toLocaleString()} records in migrations that completed clean`} />
+        <Stat
+          label="Reconciled"
+          value={pct === null || pct === undefined ? "—" : `${pct}%`}
+          tone="ok"
+          note={pct === null || pct === undefined ? (unknownSize ? "Unavailable until every migration's size is known" : "No completed migration yet") : `${reconciled.toLocaleString()} records in migrations that completed clean`}
+        />
         <Stat label="Unresolved" value={(failed + unresolved).toLocaleString()} tone={failed + unresolved ? "fail" : "neutral"} note={unresolved ? `${unresolved} with an unknown destination effect` : "Failed records awaiting correction"} />
       </StatRow>
+      {report && notes ? (
+        <StatRow>
+          <Stat
+            label="Throughput"
+            value={formatRate(report.throughput.committed_rows_per_sec)}
+            unit="rows/sec"
+            note={report.throughput.running_jobs ? `${report.throughput.measured_jobs} of ${report.throughput.running_jobs} running measured, last ${Math.round(report.throughput.window_seconds / 60)} min` : "Nothing running"}
+          />
+          <Stat
+            label="Active work finishes"
+            value={report.eta.status === "available" && report.eta.seconds != null ? formatDuration(report.eta.seconds) : report.eta.status === "uncertain" ? "Uncertain" : "—"}
+            tone={report.eta.status === "uncertain" ? "warn" : "neutral"}
+            note={report.eta.status === "available" ? "Every running migration has a known size and a sustained rate" : report.eta.reason}
+          />
+          <Stat label="SLA at risk" value={atRisk} tone={report.risk.sla.breached ? "fail" : atRisk ? "warn" : "neutral"} note={`${report.risk.sla.breached} breached · ${report.risk.stalled_jobs} stalled`} />
+          <Stat
+            label="Alerts delivered (24 h)"
+            value={notes.delivered_24h}
+            tone={notes.failed_24h ? "fail" : "neutral"}
+            note={
+              notes.enabled_channels === 0 ? (
+                <Link href="/settings/notifications" className="underline">No channel configured</Link>
+              ) : notes.failed_24h ? (
+                <Link href="/settings/notifications" className="underline">{notes.failed_24h} failed to deliver</Link>
+              ) : (
+                `${notes.enabled_channels} channel${notes.enabled_channels === 1 ? "" : "s"} enabled`
+              )
+            }
+          />
+        </StatRow>
+      ) : null}
       <p className="text-[13px] text-slate-500">
-        Percentages use source records as the unit. Retries do not add to processed counts. Campaign and environment scoping is not yet recorded, so totals are for this installation.
+        Percentages use source records as the unit and are computed by the server over every migration. Retries do not add to processed counts. An ETA appears only when a migration&apos;s size is known and its rate has been sustained; otherwise it is reported as uncertain. Campaign and environment scoping is not yet recorded, so totals are for this installation.
       </p>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(320px,1fr)]">
         <Panel>
           <PanelHeader>
             <h2 className="text-base text-slate-950">Blocked work</h2>
-            <span className="ml-auto text-sm text-slate-500">{blocked.length}</span>
+            <span className="ml-auto text-sm text-slate-500">
+              {blocked.length}
+              {report ? ` · ${report.packages.blocked} packages · ${report.plan_runs.blocked} plan runs` : ""}
+            </span>
           </PanelHeader>
           <MigrationList rows={blocked} empty="Nothing is blocked." compact />
         </Panel>
         <Panel>
           <PanelHeader>
-            <h2 className="text-base text-slate-950">Packages</h2>
-            <Link href="/batches" className="ml-auto inline-flex items-center gap-1 text-sm text-brand-700 hover:underline">All packages <ArrowRight className="h-3.5 w-3.5" /></Link>
+            <h2 className="text-base text-slate-950">Committed rows per hour</h2>
           </PanelHeader>
-          {batches.length === 0 ? (
-            <div className="px-5 py-8 text-center text-sm text-slate-500">No packages yet.</div>
-          ) : (
-            <ul className="divide-y divide-slate-200">
-              {batches.slice(0, 8).map((b) => (
-                <li key={b.id}>
-                  <Link href={`/batches/${b.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm text-slate-950">{b.batch_key || b.source_ref?.key?.split("/").pop() || `Package #${b.id}`}</div>
-                      <div className="text-xs text-slate-500">{relativeTime(b.finished_at ?? b.started_at)}</div>
-                    </div>
-                    <Chip tone={b.status === "succeeded" ? "ok" : b.status === "failed" || b.status === "quarantined" ? "fail" : b.status === "partial" ? "warn" : "neutral"}>{b.status}</Chip>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+          {report ? <TrendBars points={report.throughput.hourly_committed_rows} /> : <div className="px-5 py-6 text-sm text-slate-500">Loading…</div>}
+          {report && report.risk.jobs.length ? (
+            <>
+              <PanelHeader className="border-t">
+                <h2 className="text-base text-slate-950">At risk</h2>
+              </PanelHeader>
+              <ul className="divide-y divide-slate-200">
+                {report.risk.jobs.map((j) => (
+                  <li key={j.job_id}>
+                    <Link href={`/jobs/${j.job_id}`} className="block px-5 py-3 text-sm hover:bg-slate-50">
+                      <div className="flex items-center gap-2">
+                        <span className="flex-1 text-slate-950">Execution {j.job_id}</span>
+                        {j.sla && (j.sla.state === "at_risk" || j.sla.state === "breached") ? <Chip tone={j.sla.state === "breached" ? "fail" : "warn"}>{j.sla.state === "breached" ? "SLA breached" : "SLA at risk"}</Chip> : null}
+                        {j.stalled_since ? <Chip tone="warn">Stalled</Chip> : null}
+                      </div>
+                      <div className="mt-0.5 text-[13px] text-slate-500">{j.stalled_since ? `No progress since ${relativeTime(j.stalled_since)}` : j.sla?.reason}</div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </Panel>
       </div>
+      <Panel>
+        <PanelHeader>
+          <h2 className="text-base text-slate-950">Packages</h2>
+          <Link href="/batches" className="ml-auto inline-flex items-center gap-1 text-sm text-brand-700 hover:underline">
+            All packages <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </PanelHeader>
+        {batches.length === 0 ? (
+          <div className="px-5 py-8 text-center text-sm text-slate-500">No packages yet.</div>
+        ) : (
+          <ul className="divide-y divide-slate-200">
+            {batches.slice(0, 8).map((b) => (
+              <li key={b.id}>
+                <Link href={`/batches/${b.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-slate-50">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm text-slate-950">{b.batch_key || b.source_ref?.key?.split("/").pop() || `Package #${b.id}`}</div>
+                    <div className="text-xs text-slate-500">{relativeTime(b.finished_at ?? b.started_at)}</div>
+                  </div>
+                  <Chip tone={b.status === "succeeded" ? "ok" : b.status === "failed" || b.status === "quarantined" ? "fail" : b.status === "partial" ? "warn" : "neutral"}>{b.status}</Chip>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 }
