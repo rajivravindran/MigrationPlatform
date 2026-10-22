@@ -78,6 +78,72 @@ def render_py_expressions(
     return payload
 
 
+def preview_preprocess_row(
+    row: dict[str, Any],
+    steps: Iterable[PreprocessStep],
+    *,
+    cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    """``preprocess_row`` for previews and preflight: a failing step is
+    reported instead of raised, so one bad row does not hide the others.
+
+    Returns ``{"row": out}`` or ``{"error": msg, "step": id, "field": f}``.
+    Cancellation still propagates.
+    """
+    out = copy.deepcopy(row)
+    for step in steps:
+        try:
+            out = preprocess_row(out, [step], cancel=cancel)
+        except sandbox.SandboxCancelled:
+            raise
+        except Exception as exc:  # reported to the caller as data
+            where = f"preprocess step {step.id!r} ({step.fn} on {step.field!r})"
+            return {
+                "error": f"{where}: {_describe(exc)}",
+                "step": step.id,
+                "field": step.field,
+            }
+    return {"row": out}
+
+
+def preview_py_expressions(
+    payload: Any,
+    row: dict[str, Any],
+    *,
+    cancel: threading.Event | None = None,
+) -> dict[str, Any]:
+    """``render_py_expressions`` that evaluates every ``$py`` sigil and
+    collects failures instead of stopping at the first.
+
+    Returns ``{"payload": rendered, "errors": [{"location", "error"}]}``; a
+    failed expression renders as ``None``. Cancellation still propagates.
+    """
+    errors: list[dict[str, str]] = []
+
+    def walk(node: Any, location: str) -> Any:
+        if isinstance(node, dict):
+            if "$py" in node:
+                code = f"result = {node['$py']}"
+                try:
+                    return sandbox.run(code, value=None, row=row, cancel=cancel)
+                except sandbox.SandboxCancelled:
+                    raise
+                except Exception as exc:  # reported to the caller as data
+                    errors.append({"location": location or "$", "error": _describe(exc)})
+                    return None
+            return {k: walk(v, f"{location}.{k}" if location else k) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v, f"{location}[{i}]") for i, v in enumerate(node)]
+        return node
+
+    return {"payload": walk(payload, ""), "errors": errors}
+
+
+def _describe(exc: BaseException) -> str:
+    text = str(exc) or type(exc).__name__
+    return text if len(text) <= 500 else text[:500] + "…"
+
+
 def apply_batch(rows: list[dict[str, Any]], template: RuleTemplate) -> list[dict[str, Any]]:
     out = []
     for row in rows:

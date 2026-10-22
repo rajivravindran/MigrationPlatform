@@ -73,7 +73,7 @@ M0 statuses below are from the local integrated commit `965c01d`. Later tasks st
 | R06 | CI release gate and truthful capability docs | R01–R05 | verified locally (`965c01d`); GitHub run of this SHA is unimplemented |
 | R07 | Integrated integrity acceptance | R00–R06 | verified locally ([R07](evidence/R07_INTEGRITY.md)); not published |
 | R08 | Immutable migration plan and run manifest | R07 | ready |
-| R09 | Preflight and rehearsal | R08 | blocked |
+| R09 | Preflight and rehearsal | R08 | partial: preview, fixtures and full-source preflight implemented-unverified (P2 slice); sandbox rehearsal not started |
 | R10 | Persistent business-key relationships | R08, R04 | blocked |
 | R11 | Business reconciliation and evidence bundle | R09, R10 | implemented-unverified (first P6 slice; ADR 0006). R09/R10 not done: no relationship checks or field-level masking yet |
 | R12 | Exception queue and audited correction | R11 | implemented-unverified (queue, assign, audited resolve/reopen; ADR 0006). Source override and correction are UX-04, not in this slice |
@@ -160,6 +160,8 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Inspect:** Existing `apps/api/src/routes/dry_run.rs`, template/spec routes, Python transforms, template designer and new-job UI.
 **Deliver:** Extend the existing dry-run path. Validate required fields, types, duplicate/missing business keys, references, payload schemas and configured destination limits. Distinguish sample validation, whole-source validation and rehearsal against a sandbox destination. Dependent response values require declared fixtures or sandbox execution, not invented IDs.
 **Acceptance:** Preflight issues no destination writes; reports scanned coverage and unvalidated checks. Invalid records have actionable locations. A changed plan invalidates prior validation. Sandbox rehearsal is visibly distinct from production execution. Never label a sampled pass as whole-file validation.
+
+**Progress (P2 slice, implemented-unverified):** `POST /dry-run` renders samples through `PreviewWorkflow` (real preprocessing, rendering and `$py` on the transform worker; fixture responses or labelled placeholders for `$fromResponse`); fixtures are saved per template key with expected payloads (`template_fixtures`); `POST /preflight` runs `PreflightWorkflow` over the whole file (parse errors with record/line, columns, required, types, Python/mapping errors, coverage and unvalidated checks) into `preflight_runs`. Unit/route tests only; not exercised on the integrated stack. Not done: duplicate/missing business keys, references, payload schemas, destination limits, sandbox rehearsal, and invalidating a preflight when job start uses a different template version (preflight is bound to a version row but job start does not yet consult it). See [`sampling.md`](sampling.md#preview-dry-run).
 
 ### R10 — Preserve relationships across records and stages
 

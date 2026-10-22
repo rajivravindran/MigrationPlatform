@@ -370,13 +370,84 @@ re-attested with the license server every 24h and lapse 72h after the last
 signed attestation. Work-producing endpoints return `402 license_required`
 with the reason in the message when the gate closes.
 
-## Dry-run
+## Preview, fixtures and preflight
+
+None of these endpoints call a destination. Details and the issue kinds are
+in [`sampling.md`](./sampling.md#preview-dry-run).
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| POST | `/dry-run` | admin, editor | Preview up to 20 rows of an inline (draft) template through the real transform path. |
+| GET | `/rule-templates/{id}/fixtures` | viewer+ | Saved fixtures for the template's key. |
+| POST | `/rule-templates/{id}/fixtures` | admin, editor | Create or replace (by `name`) a fixture; records the version it was saved with. |
+| DELETE | `/rule-templates/{id}/fixtures/{fixture_id}` | admin, editor | Delete a fixture. |
+| POST | `/rule-templates/{id}/fixtures/{fixture_id}/run` | admin, editor | Preview stored version `{id}` against the fixture and compare expected payloads. |
+| POST | `/preflight` | admin, editor, operator | Start a full-file preflight; returns the `preflight_runs` row. |
+| GET | `/preflight/{id}` | viewer+ | Status (`pending`, `running`, `completed`, `failed`) and summary with issues. |
+| GET | `/preflight?rule_template_id=&source_id=&limit=` | viewer+ | Recent preflights, newest first; summaries without the issue list. |
 
 ### `POST /dry-run`
 
-Runs preprocess + mapping against a body-supplied sample (max 100 rows),
-returns the rendered payloads without calling the destination. Backs the
-UI designer's "Preview" pane.
+```json
+{
+  "template":      { "...": "rule template JSON (may be an unsaved draft)" },
+  "rows":          [ { "email": "a@x.test" } ],
+  "responses":     { "createCustomer": { "id": "cus_1" } },
+  "row_responses": [ { "createCustomer": { "id": "cus_override" } } ],
+  "expected":      [ { "createCustomer": { "email": "a@x.test" } } ],
+  "fixture_id":    12
+}
+```
+
+`fixture_id` loads rows, responses and expectations from a saved fixture;
+non-empty request fields override it. The template must pass the same
+validation as saving a version (`422` otherwise). The response:
+
+```json
+{
+  "engine": "transform-worker",
+  "python_evaluated": true,
+  "truncated": false,
+  "rows": [{
+    "index": 0, "input": {}, "preprocessed": {},
+    "error": "set when preprocessing failed",
+    "steps": [{
+      "step": "addAddress", "method": "POST", "url": "https://…/cus_1/address",
+      "headers": {}, "payload": {},
+      "placeholders": [{"location": "tagId", "step": "addTag", "path": "$.id",
+                        "text": "<placeholder: response of addTag at $.id>"}],
+      "errors": [{"kind": "python|mapping|destination", "location": "score", "error": "…"}],
+      "response": {}, "response_source": "fixture|none",
+      "not_reached": "set when an earlier step fails and stops the chain"
+    }]
+  }],
+  "previews": [ "pre-P2 shape: payload, or {steps:[{step,payload}]}" ],
+  "warnings": [],
+  "expectations": {"checked": 2, "passed": 1,
+                   "failed": [{"row": 0, "step": "createCustomer",
+                               "mismatches": [{"path": "$.score", "expected": 4, "actual": 3}]}]}
+}
+```
+
+`engine` is `local-placeholder` only when the API runs without an
+orchestrator bridge (isolated development); Python and responses are then
+placeholders and a warning says so. When the bridge is configured but the
+preview cannot run (for example no transform worker), the API returns `422`
+with the reason instead of falling back.
+
+### `POST /preflight`
+
+```json
+{ "rule_template_id": 41, "source_ref": { "source_id": 7 },
+  "fixture_id": 12, "evaluate_rows": 1000 }
+```
+
+The source must be an uploaded file (`source_id` or the `source_ref` from
+`POST /files`); connector sources are rejected. `rule_template_id` may name
+any version, draft or published. `fixture_id` supplies step responses;
+`evaluate_rows` limits mapping/Python evaluation (default: all rows the job
+would read). Poll `GET /preflight/{id}`; `summary` is described in
+[`sampling.md`](./sampling.md#preflight).
 
 ## Observability
 

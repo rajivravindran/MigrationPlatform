@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { AddFieldDialog, ConfirmDialog, Dialog } from "@/components/mapper/Dialog";
 import { MappingCanvas } from "@/components/mapper/MappingCanvas";
 import { MappingList, buildMappingRows } from "@/components/mapper/MappingList";
+import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import {
   NODE_KINDS,
   bareName,
@@ -676,17 +677,6 @@ function Designer({ template }: { template: Template }) {
     onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
   });
 
-  const dryRun = useMutation({
-    mutationFn: async () => {
-      const parsed = JSON.parse(dryRunRows);
-      return apiFetch<{ previews: unknown[] }>("/dry-run", {
-        method: "POST",
-        body: JSON.stringify({ template: templateJson, rows: parsed })
-      });
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
-  });
-
   const targetPrompts: Record<TargetKind, { title: string; placeholder: string; hint: string }> = {
     dst: {
       title: "Add payload key",
@@ -731,9 +721,6 @@ function Designer({ template }: { template: Template }) {
           <Button variant="ghost" onClick={() => fileInputRef.current?.click()} disabled={sample.isPending}>
             <FileUp className="mr-1.5 h-3.5 w-3.5" />
             {sample.isPending ? "Sampling…" : "Sample file"}
-          </Button>
-          <Button variant="ghost" onClick={() => dryRun.mutate()} disabled={dryRun.isPending}>
-            {dryRun.isPending ? "Running…" : "Dry run"}
           </Button>
           <Button variant="secondary" onClick={() => save.mutate()} disabled={save.isPending || !dirty || validationErrors.length > 0}>
             {save.isPending ? "Saving…" : "Save new version"}
@@ -1052,21 +1039,13 @@ function Designer({ template }: { template: Template }) {
             </div>
           </details>
 
-          <Card>
-            <h3 className="mb-2 text-sm font-semibold text-slate-900">Dry-run rows</h3>
-            <MonacoEditor theme="vs-dark"
-              height="120px"
-              language="json"
-              value={dryRunRows}
-              onChange={(v) => setDryRunRows(v ?? "")}
-              options={{ minimap: { enabled: false }, fontSize: 11, scrollBeyondLastLine: false }}
-            />
-            {dryRun.data ? (
-              <pre className="mt-3 max-h-48 overflow-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">
-                {JSON.stringify(dryRun.data.previews, null, 2)}
-              </pre>
-            ) : null}
-          </Card>
+          <PreviewPanel
+            templateId={template.id}
+            template={templateJson}
+            stepNames={steps.map((s) => s.name)}
+            rows={dryRunRows}
+            onRowsChange={setDryRunRows}
+          />
         </div>
       </div>
 
