@@ -205,6 +205,7 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Deliver:** Format-aware resumable reading or immutable chunks; stable partitions; bounded row concurrency; explicit per-row ordering and destination limits; fair admission across jobs. Honor 429/Retry-After where applicable. Keep retry storms and Temporal history/payload sizes bounded.
 **Acceptance:** Run repeatable 1k/10k/100k synthetic cases, plus two continuation boundaries using a test-configurable threshold. Record record width, steps, destination latency, concurrency, hardware, memory, source bytes parsed, history size, reconciliation and recovery time. Tenfold input growth must not require repeated quadratic prefix parsing. Larger volume claims need separate measurements. Run integrity regressions after introducing concurrency.
 **Success measure:** Reconciled records per second and time to recover, never just API request acceptance rate. No unmeasured production SLA.
+**Status (2026-10-22): first slice implemented-unverified** — coordinated per-account destination quota with fairness, 429/Retry-After backoff and a recorded Redis fallback; bounded parallelism for templates that declare independent rows; committed-rows vs API-attempt metrics. See [P5 evidence](evidence/P5_QUOTA_ROW_PARALLELISM.md). Format-aware resume/immutable chunks, the 1k/10k/100k/1M measurements, multi-pod worker loss and throughput under a fixed quota remain open.
 
 ### R16 — Operable self-hosted installation
 

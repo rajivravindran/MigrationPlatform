@@ -56,6 +56,9 @@ type CallEndpointInput struct {
 	// decision (the retry workflow's first run id): consumed on the first
 	// send, replayed on redelivery (principal review F1).
 	DecisionGeneration string `json:"decisionGeneration,omitempty"`
+	// Quota is the destination's declared shared quota; nil uses the
+	// deployment default (see destination_quota.go).
+	Quota *QuotaRef `json:"quota,omitempty"`
 }
 
 // DestinationAuth references an organization secret; it never holds one.
@@ -111,6 +114,12 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 	if err != nil {
 		return CallEndpointOutput{Error: err.Error()}, err
 	}
+	// Destination admission happens before the ledger opens an attempt: a
+	// long quota wait never holds an operation in "sending".
+	admitted, err := a.admitDestination(ctx, in)
+	if err != nil {
+		return CallEndpointOutput{Error: err.Error()}, err
+	}
 
 	info := activity.GetInfo(ctx)
 	op := operationRef{JobID: in.JobID, RowIndex: in.RowIndex, StepIndex: in.StepIndex, StepName: in.StepName}
@@ -157,6 +166,18 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 			return CallEndpointOutput{Status: status, Body: body, Succeeded: true, Outcome: CallSucceeded, Replayed: true,
 				LatencyMs: time.Since(started).Milliseconds()}, nil
 		}
+		// The lookup used the admitted token; the send needs another. If none
+		// comes in time the operation stays unknown, so the next attempt
+		// looks up again before sending.
+		if admitted != nil {
+			if err := a.admit(ctx, *admitted); err != nil {
+				msg := "lookup found no effect; " + err.Error()
+				if ferr := finish(finishInput{Outcome: outcomeNotSent, State: opUnknown, Error: msg}); ferr != nil {
+					return CallEndpointOutput{Error: msg}, ferr
+				}
+				return CallEndpointOutput{Error: msg}, err
+			}
+		}
 	}
 
 	res := a.send(ctx, in, authHeaders)
@@ -166,6 +187,9 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 		out.Error = res.describe()
 		if err := finish(finishInput{Outcome: outcomeNotSent, State: opPending, HTTPStatus: res.status, Error: out.Error}); err != nil {
 			return out, err
+		}
+		if res.err == nil {
+			return out, a.throttledError(ctx, admitted, res.header, out.Error)
 		}
 		return out, errors.New(out.Error)
 	case res.err == nil && res.status >= 200 && res.status < 300:
@@ -236,6 +260,7 @@ func (a *Activities) finishWithRetry(ctx context.Context, f finishInput) error {
 
 type sendResult struct {
 	status int
+	header http.Header
 	body   json.RawMessage
 	raw    []byte
 	// wrote is true once request headers reached the connection; after
@@ -296,10 +321,13 @@ func (a *Activities) send(ctx context.Context, in CallEndpointInput, authHeaders
 	latency := time.Since(started).Seconds()
 	if err != nil {
 		metrics.EndpointLatency.WithLabelValues("error").Observe(latency)
+		metrics.DestinationRequests.WithLabelValues("send", "transport").Inc()
 		res.err = err
 		return res
 	}
 	defer resp.Body.Close()
+	metrics.DestinationRequests.WithLabelValues("send", metrics.StatusClass(resp.StatusCode)).Inc()
+	res.header = resp.Header
 	res.wrote = true
 	maxBytes := a.d.MaxResponseBytes
 	if maxBytes <= 0 {
@@ -349,9 +377,11 @@ func (a *Activities) lookupEffect(ctx context.Context, l *RenderedLookup, authHe
 	}
 	resp, err := a.d.HTTP.Do(req)
 	if err != nil {
+		metrics.DestinationRequests.WithLabelValues("lookup", "transport").Inc()
 		return false, 0, nil, err
 	}
 	defer resp.Body.Close()
+	metrics.DestinationRequests.WithLabelValues("lookup", metrics.StatusClass(resp.StatusCode)).Inc()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch {
 	case resp.StatusCode == http.StatusNotFound:

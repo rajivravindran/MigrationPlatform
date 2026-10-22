@@ -20,6 +20,7 @@ import (
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/lifecycle"
 	"github.com/migration-platform/orchestrator/internal/metrics"
+	"github.com/migration-platform/orchestrator/internal/quota"
 	"github.com/migration-platform/orchestrator/internal/redisbus"
 	"github.com/migration-platform/orchestrator/internal/security"
 	"github.com/migration-platform/orchestrator/internal/template"
@@ -33,6 +34,10 @@ type Deps struct {
 	SecretsMasterKey string
 	// RateLimiter throttles outbound calls per destination host (nil = off).
 	RateLimiter *security.HostLimiter
+	// Quota admits destination requests against the coordinated
+	// per-account budget shared by all workers (nil = off; architecture
+	// review A6).
+	Quota quota.Limiter
 	// MaxResponseBytes caps how much of a response body is read/stored.
 	MaxResponseBytes int64
 	// LicenseCheckURL is the API's authenticated runtime authorization endpoint.
@@ -46,6 +51,7 @@ type Activities struct {
 	sources   *sourceAuthorizer
 	ledger    operationLedger
 	secrets   secretResolver
+	jobOrgs   *jobOrgCache
 }
 
 func NewActivities(d Deps) *Activities {
@@ -55,6 +61,7 @@ func NewActivities(d Deps) *Activities {
 		sources:   newSourceAuthorizer(d.DB, d.SecretsMasterKey),
 		ledger:    pgOperationLedger{db: d.DB},
 		secrets:   pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
+		jobOrgs:   newJobOrgCache(pgJobOrg(d.DB)),
 	}
 }
 
@@ -341,7 +348,13 @@ type PersistOutcomeInput struct {
 func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput) error {
 	payload, _ := json.Marshal(in.Payload)
 	rowJSON, _ := json.Marshal(in.Row)
-	_, err := a.d.DB.Exec(ctx, `
+	// newAttempt is false when this exact attempt was already recorded (an
+	// activity redelivery), so rows_committed_total counts each attempt once.
+	var newAttempt bool
+	err := a.d.DB.QueryRow(ctx, `
+        WITH prev AS (
+            SELECT last_attempt_id FROM job_rows WHERE job_id = $1 AND row_index = $2
+        )
         INSERT INTO job_rows (job_id, row_index, status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, last_attempt_id)
         VALUES ($1, $2, $3::row_status, 1, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (job_id, row_index) DO UPDATE SET
@@ -354,11 +367,16 @@ func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput)
             row_json = COALESCE(EXCLUDED.row_json, job_rows.row_json),
             payload_json = EXCLUDED.payload_json,
             response_json = EXCLUDED.response_json,
-            updated_at = now()`,
+            updated_at = now()
+        RETURNING NOT EXISTS (SELECT 1 FROM prev WHERE prev.last_attempt_id IS NOT DISTINCT FROM $9::text)`,
 		in.JobID, in.RowIndex, in.Status,
-		nullIf(in.LastError), nullIf(in.IdempotencyKey), nullIfJSON(rowJSON), payload, safeJSON(in.Response), nullIf(in.AttemptID))
+		nullIf(in.LastError), nullIf(in.IdempotencyKey), nullIfJSON(rowJSON), payload, safeJSON(in.Response), nullIf(in.AttemptID)).
+		Scan(&newAttempt)
 	if err != nil {
 		return err
+	}
+	if newAttempt {
+		metrics.RowsCommitted.WithLabelValues(in.Status).Inc()
 	}
 	switch in.Status {
 	case "succeeded":

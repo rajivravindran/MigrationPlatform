@@ -82,7 +82,19 @@
         "initialIntervalMs": { "type": "integer", "minimum": 10 }
       }
     },
-    "concurrency": { "type": "integer", "minimum": 1, "maximum": 512 },
+    "concurrency": {
+      "description": "Accepted for compatibility; not enforced. Row parallelism is declared by execution.",
+      "type": "integer", "minimum": 1, "maximum": 512
+    },
+    "execution": {
+      "description": "Row scheduling. rows=sequential (default) processes one row at a time in source order. rows=independent asserts no row depends on another row's effect, so up to maxParallelRows rows run at once; steps within a row always run in order.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rows": { "enum": ["sequential", "independent"] },
+        "maxParallelRows": { "type": "integer", "minimum": 1, "maximum": 64 }
+      }
+    },
     "export": {
       "description": "Column projector for the results CSV written when a job finalizes. Ops columns row_index, status, error are always included.",
       "type": "object",
@@ -144,7 +156,18 @@
         },
         "idempotencyKey":     {},
         "idempotencyHeader":  { "type": "string" },
-        "delivery": { "$ref": "#/$defs/delivery" }
+        "delivery": { "$ref": "#/$defs/delivery" },
+        "quota": { "$ref": "#/$defs/quota" }
+      }
+    },
+    "quota": {
+      "description": "Request rate the destination account/contract allows across all workers. Calls of one organization sharing a key draw from one coordinated budget; without a key the budget is per destination host and auth secret. Unset values use the deployment default. When active jobs declare different rates for one key, the lowest applies.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$" },
+        "requestsPerSecond": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+        "burst": { "type": "integer", "minimum": 1, "maximum": 100000 }
       }
     },
     "delivery": {

@@ -32,9 +32,52 @@ services; the API keeps this off its public `8080` listener):
 | Orchestrator     | `jobs_reconciled_total{workflow_status,job_status}`     | Counter    |
 | Orchestrator     | `batches_reconciled_total{workflow_status,batch_status}` | Counter    |
 | Orchestrator     | `job_reconcile_errors_total`                            | Counter    |
+| Orchestrator     | `rows_committed_total{status}`                          | Counter    |
+| Orchestrator     | `destination_requests_total{kind,class}`                | Counter    |
+| Orchestrator     | `destination_quota_wait_seconds{path}`                  | Histogram  |
+| Orchestrator     | `destination_quota_throttled_total{path}`               | Counter    |
+| Orchestrator     | `destination_quota_wait_exceeded_total{path}`           | Counter    |
+| Orchestrator     | `destination_quota_backoffs_total`                      | Counter    |
+| Orchestrator     | `destination_quota_redis_errors_total`                  | Counter    |
+| Orchestrator     | `destination_quota_degraded`                            | Gauge      |
 | Transform worker | `migration_transform_batch_latency_seconds`             | Histogram  |
 | Transform worker | `migration_transform_sandbox_kills_total{reason}`       | Counter    |
 | All              | `process_*`, `go_*`, `tokio_*`                          | Std        |
+
+### Throughput and destination admission
+
+Committed useful work and API attempts are separate series; never derive
+throughput from requests:
+
+- **Committed rows/sec**: `rate(rows_committed_total{status="succeeded"}[5m])`.
+  Incremented after the `job_rows` write commits, once per processing
+  attempt (an activity redelivery of the same attempt is not counted
+  again). `status` is `succeeded`, `failed` or `unresolved`.
+- **API attempts/sec**: `rate(destination_requests_total[5m])`, every HTTP
+  request actually issued (`kind` = `send` | `lookup`; `class` = `2xx`,
+  `3xx`, `4xx`, `429`, `5xx`, `transport`). Attempts per committed row =
+  the ratio of the two.
+- **Throttle/wait time**: `destination_quota_wait_seconds` observes every
+  admission (0 when a token was free); `_sum` rate is seconds spent waiting
+  per second. `path` = `coordinated` (Redis), `fallback` (Redis down) or
+  `local` (`DESTINATION_QUOTA_MODE=local`).
+  `destination_quota_throttled_total` counts admissions that waited;
+  `destination_quota_wait_exceeded_total` counts gives-up (nothing sent,
+  activity retried).
+- **Destination pushback**: `destination_quota_backoffs_total` (429s that
+  blocked a budget for Retry-After and halved its rate) and
+  `destination_requests_total{class="429"}`.
+- **Degraded admission**: `destination_quota_degraded` is 1 while a worker
+  uses the per-process fallback; `destination_quota_redis_errors_total`
+  counts failed Redis operations. Alert if degraded for more than a few
+  minutes: the deployment-wide budget then holds only if the fallback
+  divisor ≥ the number of running orchestrator replicas.
+
+Label policy: labels are bounded enumerations (status, class, kind, path).
+Job, row, organization, destination host and quota key are never metric
+labels; use logs/traces or the job's evidence in Postgres for those. The
+older `rows_processed_total{job_id}` / `rows_failed_total{job_id}` carry a
+per-job label and should not be used for new dashboards.
 
 ## Logs
 

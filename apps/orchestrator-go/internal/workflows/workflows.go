@@ -212,6 +212,8 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 	info := workflow.GetInfo(ctx)
 	source := extractConnector(in.SourceRef)
 	applyFileOptions(&source, tplOut.Template.Source)
+	// Consulted only for templates that declare independent rows.
+	parallelRows := rowParallelism(ctx, tplOut.Template)
 
 	for {
 		// Cooperative pause: spin with a short sleep while paused.
@@ -281,14 +283,23 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 		}
 		rowsThisBatch = len(rows)
 
-		for _, row := range rows {
-			if rowLevelPause {
-				if err := waitWhilePaused(); err != nil {
+		if parallelRows > 1 {
+			// The pause gate runs before every row is dispatched; rows
+			// already in flight finish.
+			if err := processIndependentRows(ctx, in.JobID, tplOut.Template, rows, parallelRows, result,
+				waitWhilePaused); err != nil {
+				return result, err
+			}
+		} else {
+			for _, row := range rows {
+				if rowLevelPause {
+					if err := waitWhilePaused(); err != nil {
+						return result, err
+					}
+				}
+				if err := processOneRow(ctx, in.JobID, tplOut.Template, row, rowRun{}, result); err != nil {
 					return result, err
 				}
-			}
-			if err := processOneRow(ctx, in.JobID, tplOut.Template, row, rowRun{}, result); err != nil {
-				return result, err
 			}
 		}
 
@@ -549,6 +560,7 @@ func executeStep(
 	if a := step.Destination.Auth; a != nil {
 		in.Auth = &activities.DestinationAuth{Type: a.Type, SecretRef: a.SecretRef, HeaderName: a.HeaderName}
 	}
+	in.Quota = quotaRef(step.Destination.Quota)
 
 	var call activities.CallEndpointOutput
 	callErr := workflow.ExecuteActivity(ctx, "CallEndpoint", in).Get(ctx, &call)

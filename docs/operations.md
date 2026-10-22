@@ -123,7 +123,7 @@ Full restore runbook (with Temporal resetworkflow guidance) lives in
 - `DESTINATION_RPS` / activity timeouts bound how long a stalled
   destination holds a worker slot.
 
-### Destination rate limits are per process
+### Destination rate limits: interim per-process budget
 
 The orchestrator's limiter (`internal/security/ratelimit.go`) is an in-memory
 token bucket per destination host **in each worker process**. It is not a
@@ -141,6 +141,18 @@ processes run than declared. The worker logs its share at startup
 several workers against a counting fixture before relying on any figure; a
 coordinated quota at the dispatch seam is the planned replacement (R15,
 architecture review A6).
+
+### Coordinated destination quota (supersedes the per-process budget)
+
+With `DESTINATION_QUOTA_MODE=coordinated` (the default) or `local`, the
+per-process host limiter above is not installed: the destination quota
+(`internal/quota`, architecture.md "Destination admission") keys budgets by
+organization and destination account and shares them across replicas
+through Redis. During a Redis outage each worker falls back to
+`rate / DESTINATION_QUOTA_FALLBACK_DIVISOR` (default
+`DESTINATION_RATE_WORKERS`); keep it at the maximum replica count and watch
+`destination_quota_degraded`. `DESTINATION_QUOTA_MODE=off` restores the
+interim per-process budget.
 - `job_rows` hot columns are indexed; cold audit data is pruned after 180d.
 - Set `storage.retention.daysInput=30` and `daysResults=90` in values.yaml.
 

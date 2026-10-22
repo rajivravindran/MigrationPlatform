@@ -35,6 +35,23 @@ class Auth(BaseModel):
     headerName: str | None = None
 
 
+class Quota(BaseModel):
+    """Request rate a destination account allows across all workers."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+    requestsPerSecond: float | None = Field(default=None, gt=0, le=100000)
+    burst: int | None = Field(default=None, ge=1, le=100000)
+
+
+class Execution(BaseModel):
+    """Row scheduling: independent rows may run up to maxParallelRows at once."""
+
+    model_config = ConfigDict(extra="forbid")
+    rows: Literal["sequential", "independent"] | None = None
+    maxParallelRows: int | None = Field(default=None, ge=1, le=64)
+
+
 class Destination(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["http"]
@@ -47,6 +64,7 @@ class Destination(BaseModel):
     auth: Auth | None = None
     idempotencyKey: Any | None = None
     idempotencyHeader: str | None = None
+    quota: Quota | None = None
 
 
 class Retry(BaseModel):
@@ -98,6 +116,7 @@ class RuleTemplate(BaseModel):
     steps: list[Step] | None = Field(default=None, min_length=1, max_length=10)
     retry: Retry | None = None
     concurrency: int | None = Field(default=None, ge=1, le=512)
+    execution: Execution | None = None
     export: ExportSpec | None = None
 
     @model_validator(mode="after")
