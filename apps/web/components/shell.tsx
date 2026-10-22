@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   LogOut,
   Settings,
+  Tag,
   Workflow
 } from "lucide-react";
 import Link from "next/link";
@@ -28,6 +29,7 @@ const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>
   templates: FileStack,
   connectors: Cable,
   schedules: CalendarClock,
+  releases: Tag,
   settings: Settings
 };
 

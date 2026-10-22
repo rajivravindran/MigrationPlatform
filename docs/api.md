@@ -131,6 +131,28 @@ inference rules, and limits.
 | POST   | `/schedules/{id}/trigger`         | operator | Fires "now". |
 | GET    | `/schedules/{id}/runs`            | viewer+  | Last N runs from `schedule_runs`. |
 
+## Releases (promotion between installations)
+
+Digest-addressed release bundles of published templates and plans, moved
+between separate Dev / UAT / Prod installations through GitHub. Format,
+bindings and lifecycle: [`docs/promotion.md`](./promotion.md).
+
+| Method | Path                                   | Role          | Notes |
+| ------ | -------------------------------------- | ------------- | ----- |
+| GET    | `/releases/installation`               | viewer+       | `environment` (`INSTALLATION_ENVIRONMENT`), `installation_id`, `approval_required`, bundle `format_version`, API version, transform runtime, rule-schema checksum, supported capabilities. |
+| GET    | `/releases`                            | viewer+       | `{ installation, items: [imported release with provenance], exports: [bundles exported here] }`. |
+| POST   | `/releases/export`                     | editor, admin | `{ templates?: [key], plans?: [plan_key], all?, fixtures?: [{template, name, rows, expected?}], label?, commit? }` → the bundle JSON. Latest published versions; plans bring their templates. Same input → same `digest`. `422` when a destination URL has no binding, a literal credential is present, a stored secret value would appear, fixtures fail, or a plan/template has no published version. |
+| POST   | `/releases/verify`                     | editor, admin | `{ bundle }` → `{ ok, verification, missing_bindings, problems, already_imported }`. Stores nothing. |
+| POST   | `/releases/import`                     | admin         | `{ bundle, commit? }` → `{ release, already_imported }`. Idempotent per digest. `422` on tampering (digest/checksum mismatch), incompatible format/API/runtime/capability, or missing local bindings (all listed). Status `pending_approval` (UAT/Prod) or `ready` (Dev). Body limit 16 MiB. |
+| GET    | `/releases/{id}`                       | viewer+       | Release, approvals, activations, contents summary, provenance. |
+| GET    | `/releases/{id}/bundle`                | viewer+       | The stored, immutable bundle. |
+| POST   | `/releases/{id}/approve`               | admin         | `{ note?, evidence? }`. Production: approver must differ from the importer and `evidence` is required. Append-only record. |
+| POST   | `/releases/{id}/reject`                | admin         | `{ note }` (required). Also withdraws an approval; blocks activation. |
+| POST   | `/releases/{id}/activate`              | admin         | Requires approval in UAT/Prod. Re-verifies and re-resolves bindings, then makes each template/plan the latest published version (reusing identical versions). Returns `{ release, items }`. Activating an earlier release reverts future executions. `409` without approval, `422` on missing bindings. |
+| GET    | `/release-bindings`                    | viewer+       | Logical → local names: `destination` (base URL), `secret`, `connector`. |
+| PUT    | `/release-bindings/{kind}/{name}`      | admin         | `{ local_value }`. Each local value has one logical name per kind. |
+| DELETE | `/release-bindings/{kind}/{name}`      | admin         | |
+
 ## OpenAPI specs (Designer operation picker)
 
 | Method | Path                                | Role    | Notes |

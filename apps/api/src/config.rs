@@ -29,6 +29,47 @@ pub struct Config {
     pub jwt_issuer: String,
     pub jwt_audience: String,
     pub db_max_connections: u32,
+    /// Which installation this is in the Dev → UAT → Prod promotion chain
+    /// (`INSTALLATION_ENVIRONMENT`). Release activation in UAT and Production
+    /// requires a recorded approval (docs/promotion.md).
+    pub installation_environment: InstallationEnvironment,
+    /// Human-readable installation name recorded in release provenance
+    /// (`INSTALLATION_ID`).
+    pub installation_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallationEnvironment {
+    Development,
+    Uat,
+    Production,
+}
+
+impl InstallationEnvironment {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "dev" | "development" => Ok(Self::Development),
+            "uat" | "staging" => Ok(Self::Uat),
+            "prod" | "production" => Ok(Self::Production),
+            other => anyhow::bail!(
+                "INSTALLATION_ENVIRONMENT must be development, uat or production (got {other:?})"
+            ),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Development => "development",
+            Self::Uat => "uat",
+            Self::Production => "production",
+        }
+    }
+
+    /// UAT and Production activate a release only after an admin approval.
+    pub fn requires_approval(self) -> bool {
+        !matches!(self, Self::Development)
+    }
 }
 
 impl Config {
@@ -70,6 +111,10 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(16),
+            installation_environment: InstallationEnvironment::parse(
+                &env::var("INSTALLATION_ENVIRONMENT").unwrap_or_default(),
+            )?,
+            installation_id: env_default("INSTALLATION_ID", "local"),
         })
     }
 }

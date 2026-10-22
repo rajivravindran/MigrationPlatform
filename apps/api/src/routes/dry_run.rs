@@ -53,7 +53,7 @@ async fn dry_run(
 }
 
 /// Normalize either template shape into (stepName, payloadMapping) pairs.
-fn extract_steps(template: &Value) -> Vec<(String, serde_json::Map<String, Value>)> {
+pub(crate) fn extract_steps(template: &Value) -> Vec<(String, serde_json::Map<String, Value>)> {
     if let Some(steps) = template.get("steps").and_then(|s| s.as_array()) {
         return steps
             .iter()
@@ -82,7 +82,7 @@ fn extract_steps(template: &Value) -> Vec<(String, serde_json::Map<String, Value
     vec![("main".to_string(), mapping)]
 }
 
-fn render(mapping: &serde_json::Map<String, Value>, row: &Value) -> Value {
+pub(crate) fn render(mapping: &serde_json::Map<String, Value>, row: &Value) -> Value {
     let mut out = serde_json::Map::new();
     for (k, v) in mapping {
         out.insert(k.clone(), resolve(v, row));

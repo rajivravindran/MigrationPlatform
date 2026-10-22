@@ -29,6 +29,12 @@ Roles (least → most privileged):
 | `editor`   | operator + create/update templates, connectors, schedules (incl. publish). |
 | `admin`    | editor + user management, delete, rotate secrets.                        |
 
+Release promotion ([promotion.md](promotion.md)): editors may export and
+verify bundles; only admins import, approve, reject, activate and manage
+bindings. In a `production` installation the approver must differ from the
+importer and must cite UAT evidence. Bundles never contain secret values: export
+refuses literal credentials and any decrypted secret value of the organization.
+
 Enforced by an `axum` middleware that inspects the JWT `role` claim and
 rejects with `403 forbidden.insufficient_role`.
 

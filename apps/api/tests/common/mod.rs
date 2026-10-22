@@ -8,7 +8,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use migration_api::config::Config;
+use migration_api::config::{Config, InstallationEnvironment};
 use migration_api::security::{JwtKeys, MasterKey};
 use migration_api::state::{AppState, AppStateInner};
 use migration_api::temporal::TemporalClient;
@@ -35,11 +35,12 @@ pub struct Harness {
     pub db: PgPool,
     pub router: axum::Router,
     pub mocks: MockServer,
+    pub jwt: JwtKeys,
     pub a: Org,
     pub b: Org,
 }
 
-fn config(mock_uri: &str) -> Config {
+fn config(mock_uri: &str, environment: InstallationEnvironment) -> Config {
     Config {
         api_bind: "127.0.0.1:0".into(),
         metrics_bind: "127.0.0.1:0".into(),
@@ -61,6 +62,8 @@ fn config(mock_uri: &str) -> Config {
         jwt_issuer: "test".into(),
         jwt_audience: "test".into(),
         db_max_connections: 4,
+        installation_environment: environment,
+        installation_id: format!("test-{}", environment.as_str()),
     }
 }
 
@@ -133,6 +136,12 @@ async fn fresh_database() -> (Option<testcontainers::ContainerAsync<PgImage>>, P
 }
 
 pub async fn setup() -> Harness {
+    setup_installation(InstallationEnvironment::Development).await
+}
+
+/// A complete, separate installation (own database) of the given
+/// environment, for promotion tests between Dev, UAT and Prod.
+pub async fn setup_installation(environment: InstallationEnvironment) -> Harness {
     let (pg, db) = fresh_database().await;
     sqlx::migrate!("./migrations")
         .run(&db)
@@ -158,7 +167,7 @@ pub async fn setup() -> Harness {
         .mount(&mocks)
         .await;
 
-    let cfg = config(&mocks.uri());
+    let cfg = config(&mocks.uri(), environment);
     let jwt = JwtKeys::load(&cfg).unwrap();
     let s3 = aws_sdk_s3::Client::from_conf(
         aws_sdk_s3::Config::builder()
@@ -182,7 +191,7 @@ pub async fn setup() -> Harness {
             .handle(),
         db: db.clone(),
         s3,
-        jwt,
+        jwt: jwt.clone(),
         cfg,
     });
     Harness {
@@ -190,12 +199,32 @@ pub async fn setup() -> Harness {
         db,
         router: migration_api::build_router(state),
         mocks,
+        jwt,
         a,
         b,
     }
 }
 
 impl Harness {
+    /// Another user in `org` with `role`, returned as an `Org` handle whose
+    /// token acts as that user.
+    pub async fn user(&self, org: &Org, email: &str, role: &str) -> Org {
+        let user: i64 = sqlx::query_scalar(
+            "INSERT INTO users (org_id, email, role, password_hash) VALUES ($1, $2, $3::user_role, 'x') RETURNING id",
+        )
+        .bind(org.id)
+        .bind(email)
+        .bind(role)
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        Org {
+            id: org.id,
+            token: self.jwt.issue(user, org.id, role).unwrap(),
+            template_id: org.template_id,
+        }
+    }
+
     pub async fn call(
         &self,
         org: &Org,

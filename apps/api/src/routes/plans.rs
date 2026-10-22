@@ -81,7 +81,7 @@ pub struct PlanRow {
 const PLAN_COLS: &str =
     "id, org_id, plan_key, version, name, description, status, created_at, published_at, updated_at";
 
-const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position";
+pub(crate) const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position";
 
 /// Live state of one step across every run of the plan (all versions).
 #[derive(Debug, Serialize, FromRow)]
@@ -315,7 +315,7 @@ async fn load_steps(db: &sqlx::PgPool, plan_id: i64) -> ApiResult<Vec<StepInput>
     .await?)
 }
 
-async fn write_steps(
+pub(crate) async fn write_steps(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     plan_id: i64,
     steps: &[StepInput],
