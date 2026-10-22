@@ -35,7 +35,7 @@ Presence means code exists; it does not mean a production acceptance gate has pa
 | Scheduling | Schedules and watched-source discovery | Intent-scoped deduplication/cursors, consistent connector/template admission, explicit replay policy |
 | Scaling | Multiple Temporal workers can poll queues; Python workers are separate | Bounded chunk work, preprocessing limits, global destination quotas, measured autoscaling and recovery; current sequential row loops do not establish within-job parallelism |
 | Promotion/CI | Versioned templates, CI/deployment assets | Portable artifacts, GitHub export/import, approvals, digest verification, installation-local binding and provenance; never copy live execution state |
-| Operator evidence | Job details, counters, errors/events, CSV exports | Package summaries, exception workflow, revision-fenced evidence, reconciliation and audited corrections |
+| Operator evidence | Job details, counters, errors/events, CSV exports; per-job reconciliation runs, sealed revision-fenced evidence bundles and a cross-job exception queue (implemented-unverified, R11/R12 first slice, ADR 0006) | Package summaries, audited source corrections (UX-04), relationship checks (R10), evidence masking/retention, live-stack verification |
 | Executive reporting | Common operations overview and basic counts; `apps/web/app/page.tsx` | Campaign progress, blocked paths, reconciled completion, trends and scoped drilldowns |
 | Throughput | Metrics/telemetry packages | Useful-work throughput, preprocessing/API bottlenecks, queue lag, destination throttling, defensible ETA |
 | Operations | Compose, Helm, licensing, secrets, audit foundations | Clean install/upgrade, backup/restore, retention, isolation, release evidence and support runbooks |
@@ -176,6 +176,8 @@ All stages are planned unless stated otherwise. Each feature must have a written
 | P6 | Business reconciliation, exception correction, cutover controls and revisioned evidence | P2/P4/P5 | Expected vs observed destination records, unresolved cases retained, audited correction, approval and repeatable evidence export |
 | P7 | Executive dashboard, throughput/ETA, product notifications | P4/P5/P6 | Numbers reconcile to canonical outcomes; retries do not inflate progress; blocked/unknown states remain visible |
 | P8 | Whole-product release qualification | P0–P7 | Exact-commit CI, all existing feature regressions, fresh install/upgrade, backup/restore, retention, licensing and operational runbooks; representative user acceptance |
+
+P6 status, 22 October 2026: first slice implemented-unverified. Business reconciliation (R11) and the exception queue (R12) exist: expected versus observed records per job with an optional rate-limited read-only verification pass, unresolved cases retained, revision-fenced and sealed CSV/JSON evidence, audited resolve/assign/reopen. See [ADR 0006](adr/0006-reconciliation-and-exceptions.md). Correction (UX-04), cutover approval (R13) and live-stack acceptance evidence remain open, so P6 is not complete.
 
 P2 visual design and P3 artifact schema can be developed against stable P1 contracts while integrity fixes proceed; release cannot bypass P0. P5 load testing starts early enough to change partition design, then repeats against the final integrated build. Preserve R08–R18 requirements for relationships, reconciliation, recovery, cutover, alerts, performance, installation and customer evaluation rather than replacing them with UI work.
 

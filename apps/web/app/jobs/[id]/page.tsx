@@ -4,12 +4,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import { ChevronDown, ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Chip, JsonView, Panel, Stat, StatRow, Tabs, Tag, relativeTime } from "@/components/ops";
+import { ReconciliationPanel } from "@/components/reconciliation";
 import { Button, ErrorState, LoadingState, formatDateTime } from "@/components/ui";
 import { apiDownload, apiFetch, eventStream } from "@/lib/api";
+import { useMe } from "@/lib/auth";
 import { migrationIdentity, outcomeLabel, templateNameIndex } from "@/lib/identity";
 import { formatBytes, sourceSummary, type JobSource } from "@/lib/job-source";
 
@@ -357,6 +360,13 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const [filter, setFilter] = useState<"all" | "failed" | "unresolved" | "succeeded">("all");
   const [page, setPage] = useState(0);
+  // ?tab=reconciliation opens the Reconciliation tab; ?row=N opens that row's
+  // inspector (links from the exception queue).
+  const search = useSearchParams();
+  const linkedRow = search?.get("row");
+  const [view, setView] = useState<"records" | "reconciliation">(search?.get("tab") === "reconciliation" ? "reconciliation" : "records");
+  const me = useMe();
+  const canOperate = ["admin", "editor", "operator"].includes(me.data?.role ?? "");
 
   useEffect(() => {
     const es = eventStream(`/jobs/${params.id}/stream`);
@@ -407,6 +417,28 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
   const pageRows = filtered.slice(page * PAGE, page * PAGE + PAGE);
   const names = useMemo(() => templateNameIndex(templatesQ.data?.items), [templatesQ.data]);
+
+  const [linkHandled, setLinkHandled] = useState(false);
+  useEffect(() => {
+    if (linkHandled || linkedRow == null || !rowsQ.data) return;
+    const rowIndex = Number(linkedRow);
+    const i = items.findIndex((r) => r.row_index === rowIndex);
+    setLinkHandled(true);
+    if (i < 0) return;
+    setFilter("all");
+    setView("records");
+    setPage(Math.floor(i / PAGE));
+    setSelectedRow(rowIndex);
+    window.setTimeout(() => document.querySelector(`[data-testid="row-${rowIndex}"]`)?.scrollIntoView({ block: "center" }), 50);
+  }, [linkHandled, linkedRow, rowsQ.data, items]);
+
+  const openFromReconciliation = (rowIndex: number) => {
+    const i = items.findIndex((r) => r.row_index === rowIndex);
+    setView("records");
+    setFilter("all");
+    if (i >= 0) setPage(Math.floor(i / PAGE));
+    setSelectedRow(rowIndex);
+  };
 
   if (jobQ.isLoading) return <LoadingState label="Loading migration" />;
   if (jobQ.error) return <ErrorState error={jobQ.error} retry={() => jobQ.refetch()} />;
@@ -535,6 +567,23 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         <Stat label="Throughput" value={throughput ?? "—"} unit={throughput ? "/sec" : undefined} note={secs ? `${job.finished_at ? "This run" : "So far"}, ${Math.round(secs)} s` : "Not started"} />
       </StatRow>
 
+      <Tabs
+        idBase="job-view"
+        value={view}
+        onChange={setView}
+        tabs={[
+          { id: "records", label: "Records" },
+          { id: "reconciliation", label: "Reconciliation" }
+        ]}
+      />
+
+      {view === "reconciliation" ? (
+        <div role="tabpanel" id="job-view-panel-reconciliation" aria-labelledby="job-view-tab-reconciliation">
+          <ReconciliationPanel jobId={params.id} terminal={terminal} canOperate={canOperate} onOpenRow={openFromReconciliation} />
+        </div>
+      ) : null}
+
+      {view === "records" ? (
       <Panel>
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-5 py-3">
           <FileText className="h-4 w-4 text-slate-500" aria-hidden />
@@ -645,6 +694,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </div>
         ) : null}
       </Panel>
+      ) : null}
     </div>
   );
 }

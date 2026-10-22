@@ -54,7 +54,49 @@ pub(crate) fn validate_template(body: &Value) -> ApiResult<RuleTemplate> {
         .map_err(|e| ApiError::ValidationFailed(format!("shape: {e}")))?;
     validate_step_references(&tpl)?;
     validate_destinations(&tpl)?;
+    validate_reconciliation(&tpl)?;
     Ok(tpl)
+}
+
+/// The reconciliation block names real steps, and its verification call is
+/// a read: GET or HEAD, no body, and field comparisons only on a GET
+/// (ADR 0006).
+fn validate_reconciliation(tpl: &RuleTemplate) -> ApiResult<()> {
+    let Some(rec) = &tpl.reconciliation else {
+        return Ok(());
+    };
+    let steps: Vec<String> = tpl.execution_steps().into_iter().map(|s| s.name).collect();
+    let fail = |msg: String| Err(ApiError::ValidationFailed(format!("reconciliation: {msg}")));
+    if let Some(step) = &rec.step {
+        if !steps.contains(step) {
+            return fail(format!("step {step:?} is not a step of this template"));
+        }
+    }
+    let Some(verify) = &rec.verify else {
+        return Ok(());
+    };
+    let method = verify.method.as_deref().unwrap_or("GET");
+    if method != "GET" && method != "HEAD" {
+        return fail(format!(
+            "verify.method {method:?} is not a read; use GET or HEAD"
+        ));
+    }
+    if method == "HEAD" && verify.compare.as_ref().is_some_and(|c| !c.is_empty()) {
+        return fail("verify.compare needs a response body; use GET".into());
+    }
+    if method == "HEAD" && verify.found_path.is_some() {
+        return fail("verify.foundPath needs a response body; use GET".into());
+    }
+    let mut refs = Vec::new();
+    collect_response_refs(&serde_json::to_value(verify)?, &mut refs);
+    for r in refs {
+        if !steps.contains(&r) {
+            return fail(format!(
+                "verify references response of step {r:?}, which is not a step of this template"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Rules for what the runtime can execute safely: auth it can resolve and a
@@ -481,5 +523,64 @@ mod tests {
                    "auth": {"type": "bearer", "secretRef": "../etc"}}),
             "secretRef",
         );
+    }
+
+    fn with_reconciliation(reconciliation: Value) -> Value {
+        let mut tpl = template(json!({"type": "http", "method": "POST", "url": "https://x/c"}));
+        tpl["reconciliation"] = reconciliation;
+        tpl
+    }
+
+    #[test]
+    fn accepts_read_only_verification() {
+        let rec = json!({
+            "idPath": "$.id",
+            "verify": {
+                "url": "https://x/c/{id}",
+                "pathParams": {"id": {"$fromResponse": "main", "path": "$.id"}},
+                "foundPath": "$.id",
+                "compare": [{"path": "$.email", "expect": {"$from": "id"}}],
+                "ratePerSecond": 1.5
+            }
+        });
+        let tpl = validate_template(&with_reconciliation(rec.clone())).expect("valid");
+        assert_eq!(serde_json::to_value(tpl.reconciliation).unwrap(), rec);
+        validate_template(&with_reconciliation(json!({
+            "verify": {"method": "HEAD", "url": "https://x/c", "queryParams": {"key": {"$from": "id"}}}
+        })))
+        .expect("HEAD without body checks is valid");
+    }
+
+    #[test]
+    fn rejects_verification_that_could_write_or_cannot_resolve() {
+        let reject = |rec: Value, needle: &str| {
+            let err = validate_template(&with_reconciliation(rec)).expect_err("rejected");
+            assert!(err.to_string().contains(needle), "{err} vs {needle:?}");
+        };
+        reject(
+            json!({"verify": {"method": "POST", "url": "https://x"}}),
+            "verify",
+        );
+        reject(
+            json!({"verify": {"method": "DELETE", "url": "https://x"}}),
+            "verify",
+        );
+        reject(json!({"step": "nope"}), "not a step");
+        reject(
+            json!({"verify": {"url": "https://x/{id}",
+                   "pathParams": {"id": {"$fromResponse": "other", "path": "$.id"}}}}),
+            "not a step",
+        );
+        reject(
+            json!({"verify": {"method": "HEAD", "url": "https://x",
+                   "compare": [{"path": "$.a", "expect": "x"}]}}),
+            "needs a response body",
+        );
+        reject(
+            json!({"verify": {"url": "https://x", "ratePerSecond": 0}}),
+            "ratePerSecond",
+        );
+        reject(json!({"verify": {"url": "https://x", "body": {}}}), "body");
+        reject(json!({"idPath": "id"}), "idPath");
     }
 }

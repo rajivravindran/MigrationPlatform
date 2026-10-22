@@ -9,6 +9,7 @@ import {
   FileStack,
   GitFork,
   LayoutGrid,
+  ListChecks,
   LogOut,
   Settings,
   Workflow
@@ -28,7 +29,8 @@ const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>
   templates: FileStack,
   connectors: Cable,
   schedules: CalendarClock,
-  settings: Settings
+  settings: Settings,
+  exceptions: ListChecks
 };
 
 function Mark() {

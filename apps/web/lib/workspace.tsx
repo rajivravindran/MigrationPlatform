@@ -62,7 +62,7 @@ export function workspacesFor(role: Me["role"] | undefined): Workspace[] {
   }
 }
 
-export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "settings" };
+export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "settings" | "exceptions" };
 
 /** Sidebar areas per workspace, most-used first. */
 export function navFor(ws: Workspace): NavItem[] {
@@ -72,6 +72,7 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/", label: "Overview", icon: "overview" },
         { href: "/plans", label: "Plans", icon: "campaigns" },
         { href: "/jobs", label: "Migrations", icon: "migrations" },
+        { href: "/exceptions", label: "Exceptions", icon: "exceptions" },
         { href: "/batches", label: "Packages", icon: "packages" },
         { href: "/schedules", label: "Schedules", icon: "schedules" }
       ];
@@ -88,6 +89,7 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/plans", label: "Plans", icon: "campaigns" },
         { href: "/batches", label: "Packages", icon: "packages" },
         { href: "/jobs", label: "Migrations", icon: "migrations" },
+        { href: "/exceptions", label: "Exceptions", icon: "exceptions" },
         { href: "/schedules", label: "Schedules", icon: "schedules" }
       ];
     case "executive":

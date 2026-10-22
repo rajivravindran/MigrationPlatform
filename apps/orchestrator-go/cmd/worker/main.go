@@ -112,6 +112,7 @@ func main() {
 	w.RegisterWorkflow(workflows.WatchPrefixWorkflow)
 	w.RegisterWorkflow(workflows.BatchWorkflow)
 	w.RegisterWorkflow(workflows.ExportResultsWorkflow)
+	w.RegisterWorkflow(workflows.ReconcileJobWorkflow)
 	w.RegisterWorkflow(workflows.PlanRunWorkflow)
 	w.RegisterWorkflow(workflows.PlanArchiveWorkflow)
 
@@ -154,6 +155,11 @@ func main() {
 		"FailPlanIntake":       acts.FailPlanIntake,
 		"CreatePlanIntake":     acts.CreatePlanIntake,
 		"RoutePlanFile":        acts.RoutePlanFile,
+		// Reconciliation (R11, ADR 0006).
+		"StartReconciliation":    acts.StartReconciliation,
+		"ReconcilePage":          acts.ReconcilePage,
+		"FinalizeReconciliation": acts.FinalizeReconciliation,
+		"FailReconciliation":     acts.FailReconciliation,
 	} {
 		w.RegisterActivityWithOptions(fn, activities.RegisterOptions(name))
 	}

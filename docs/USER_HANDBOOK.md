@@ -22,6 +22,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 9. [Destinations, auth, retries, idempotency](#9-destinations-auth-retries-idempotency)
 10. [Multi-step chains](#10-multi-step-chains)
 11. [Jobs — watch, pause, retry, export](#11-jobs--watch-pause-retry-export)
+    - 11a. [Reconciliation, evidence and exceptions](#11a-reconciliation-evidence-and-exceptions)
 12. [Connectors](#12-connectors)
 13. [Schedules, watches, and batches](#13-schedules-watches-and-batches)
 14. [License](#14-license)
@@ -636,6 +637,115 @@ the job becomes `cancelled` straight away.
 fails, the job keeps its status and the page offers **Retry export**,
 which rebuilds the files without calling the destination. Until an export
 succeeds, downloads are built from the database, so they are never stale.
+
+---
+
+## 11a. Reconciliation, evidence and exceptions
+
+Status: implemented-unverified (R11, R12). Covered by API, Go and database
+integration tests; not yet exercised against the live stack or a real
+destination.
+
+A finished migration says what the platform *sent*. Reconciliation says what
+the destination *holds*: for every source record the job admitted, it
+records one verdict.
+
+| Verdict | Meaning |
+|---------|---------|
+| `matched` | The record is at the destination as expected |
+| `missing` | Expected, but rejected, never processed, or not found on read-back |
+| `mismatched` | Found, but a compared field differs; a later chain step failed after the record was created; or two records report the same destination id |
+| `unverifiable` | The outcome cannot be established (unknown outcome, receipt without an id, read-back error) |
+
+Each verdict also states its **basis**: *receipt only* (the destination's
+recorded response; nothing was read back), *read back* (the template's
+verification call), or *recorded outcome* (the record has no destination
+effect to check). A record retried five times is still one record.
+
+### Run a reconciliation
+
+Open the migration and choose the **Reconciliation** tab (link:
+`/jobs/{id}?tab=reconciliation`). The job must be finished.
+
+- **Reconcile receipts** classifies from what the run recorded. It sends
+  nothing.
+- **Reconcile with read-back** also reads each succeeded or unresolved
+  record from the destination with the template's verification call. It is
+  available when the template version the job ran declares one. Requests
+  are `GET` or `HEAD` only, never carry a body or idempotency key, and are
+  rate limited (template `ratePerSecond`, default 2/s, maximum 50/s, and the
+  worker's destination budget). Read-back can show that an unresolved
+  record was in fact applied, or was not. It does not change the row: the
+  decision to retry stays with you.
+
+The result is **Clean** only when every admitted record matched and the
+whole source was read. Unresolved or unverifiable records always leave it
+at **Discrepancies**.
+
+Each run gets the next **revision**. If a row is retried while a run is in
+progress, the run finishes as **Stale** and is not published. After a later
+retry, the published run shows **Outdated**: reconcile again.
+
+### Declare identity and verification in the template
+
+```json
+"reconciliation": {
+  "step": "createContact",
+  "idPath": "$.data.id",
+  "verify": {
+    "method": "GET",
+    "url": "https://api.example.com/v1/contacts/{id}",
+    "pathParams": { "id": { "$fromResponse": "createContact", "path": "$.data.id" } },
+    "foundPath": "$.data.id",
+    "compare": [ { "path": "$.data.email", "expect": { "$from": "email" } } ],
+    "ratePerSecond": 2
+  }
+}
+```
+
+- `step` is the step whose receipt identifies the record (default: the last
+  step); `idPath` extracts its destination id.
+- `verify` renders like a destination: `$from` reads the source record (for
+  a lookup by business key, use `queryParams`), `$fromResponse` reads a
+  step's receipt (lookup by returned id). It reuses that step's `auth`.
+- `404`/`410`, or a `foundPath` with no value, means **missing**. Each
+  `compare` entry must match its `expect` value as text.
+
+### Evidence
+
+**Evidence CSV** and **Evidence bundle (JSON)** download the selected
+revision. The CSV has one line per admitted record, unresolved ones
+included. The bundle adds the job and source inventory, the counts, the
+frozen reconciliation config, the exception-queue decisions, and SHA-256
+checksums. The first download of a completed run *seals* its CSV checksum;
+every later download must reproduce it byte for byte, or the platform
+refuses it. Checksums detect change; they are not a signature.
+`GET /jobs/{id}/evidence` serves only the current revision, and refuses
+when rows changed after it ran.
+
+### Exception queue
+
+**Exceptions** (operator and coordinator workspaces, `/exceptions`) lists,
+across migrations, every record that needs a decision: `failed`,
+`unresolved`, and the `missing`, `mismatched` and `unverifiable` records of
+each job's current reconciliation. Filter by kind, open/resolved, assignee
+or migration number.
+
+- **Open in row inspector** opens the record's request, response, source
+  and attempts. Correct and retry the record there.
+- **Assign** gives the record to an admin, editor or operator.
+- **Mark resolved** needs a reason. It records your decision in the audit
+  log and the evidence bundle. It does **not** retry the record, does not
+  confirm that an unresolved call was not applied, and does not change the
+  destination.
+- If someone acted on the record after you loaded the page, your action is
+  refused with a conflict; reload and decide again.
+- A resolution holds for the evidence it was made against. A new attempt on
+  the record, or a different kind of exception, reopens it. **Reopen**
+  (with a reason) does so by hand.
+
+Viewers can see the queue and download evidence but cannot assign or
+resolve.
 
 ---
 

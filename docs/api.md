@@ -64,6 +64,67 @@ and `destination.headers` fields support per-row templating — see
 | GET    | `/jobs/{id}/results`                       | viewer+  | Download results CSV (`?failed=true` for failed rows only). Prefers the MinIO object written at finalize; falls back to a live DB export of ops columns. |
 | GET    | `/jobs/{id}/stream`                        | viewer+  | SSE: live counters + row events. |
 
+## Reconciliation and evidence (R11, ADR 0006)
+
+A reconciliation run compares every admitted source row of a finished job with
+what the destination is observed to hold. Each row gets exactly one verdict per
+run (`matched`, `missing`, `mismatched`, `unverifiable`) and a basis
+(`receipt`: the recorded response, not read back; `readback`: the template's
+read-only verification call; `outcome`: the row's recorded outcome alone).
+Retries never add records. Rows that report the same destination id are
+`mismatched`. A run is `clean` only when every row matched and the source was
+read in full; unresolved rows prevent a clean sign-off.
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| POST | `/jobs/{id}/reconciliations` | operator, editor, admin | Start a run. Body `{ "verify": false }` (receipts only) or `{ "verify": true }` (read-back; needs `reconciliation.verify` in the template version the job ran, else `400`). `409` while the job is pending/running/paused or another run of the job is running. `202 { run_id, revision, mode, outcome_revision, workflow_id }`. Audited (`job` / `reconcile`). |
+| GET | `/jobs/{id}/reconciliations` | viewer+ | Runs, newest first, each with `freshness` (`current`, `outdated`, `superseded`) and `current`. Also `current_revision`, `outcome_revision`, `verify_available`, `identity_step`. |
+| GET | `/jobs/{id}/reconciliations/{revision}` | viewer+ | One run: `status` (`pending`, `running`, `completed`, `stale`, `failed`), `verdict` (`clean`, `discrepancies`), `counts_json`, `config_json`, `evidence_sha256`. |
+| GET | `/jobs/{id}/reconciliations/{revision}/rows` | viewer+ | Per-row results; `?verdict=`, `?cursor=` (last `row_index`), `?limit=` (≤ 1000). |
+| GET | `/jobs/{id}/reconciliations/{revision}/evidence` | viewer+ | Evidence for that revision. `?format=json` (default: bundle) or `csv` (rows only). Header `X-Evidence-Current: false` when it no longer describes the job. |
+| GET | `/jobs/{id}/evidence` | viewer+ | Evidence of the job's **current** reconciliation. `409` when there is none, or when row outcomes changed since it ran (the revision fence). |
+
+**Revision fence.** A run records the job's `outcome_revision` (bumped by
+every row-outcome write) when it is requested. It publishes itself as
+`jobs.reconciliation_revision` only if that revision is unchanged when it
+finishes and no newer revision is published; otherwise it is `stale`.
+`/jobs/{id}/evidence` serves only a published run whose outcome revision is
+still current.
+
+**Evidence.** The CSV has columns `row_index, row_status, verdict, basis,
+destination_id, http_status, reason, detail, checked_at`, one line per
+admitted row, unresolved cases included. The first generation after a run
+completes stores its SHA-256 (`evidence_sha256`, the seal); later downloads
+must reproduce it, otherwise `409`. The JSON bundle (`bundle_version: 1`)
+holds `job` (status, template version, source inventory, totals),
+`reconciliation` (revision, mode, counts, frozen config, freshness), `rows`,
+`discrepancy_rows`, `resolutions` (exception-queue decisions as of
+generation) and `integrity` (`rows_csv_sha256`, `sealed_sha256`,
+`resolutions_sha256`). These are checksums, not a cryptographic signature.
+Response headers: `X-Reconciliation-Revision`, `X-Evidence-SHA256`,
+`X-Evidence-Current`.
+
+## Exception queue (R12, ADR 0006)
+
+An exception is a `failed` or `unresolved` row, or a `missing`, `mismatched`
+or `unverifiable` row in the job's current reconciliation. A row appears once,
+under its row status when it failed or is unresolved. Resolving records a
+decision; it never retries the row, confirms an unknown outcome, or calls the
+destination. A resolution applies to the evidence it was made against: a
+later attempt on the row, or a different kind of exception, reopens it.
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET | `/exceptions` | viewer+ | Across the organization's jobs. Filters: `kind`, `state` (`open` default, `resolved`, `all`), `job_id`, `assignee` (`me`, `unassigned`, user id), `limit` (≤ 500), `cursor` (`job_id:row_index`). Returns `items`, `next_cursor`, `counts.{open,resolved}.{kind}`. |
+| GET | `/exceptions/{job_id}/{row_index}` | viewer+ | One exception; `409` when the row has none. |
+| GET | `/exceptions/assignees` | viewer+ | Active admins, editors and operators of the organization. |
+| POST | `/exceptions/{job_id}/{row_index}/assign` | operator, editor, admin | `{ "assignee_id": 12 \| null, "version": 3 }`. |
+| POST | `/exceptions/{job_id}/{row_index}/resolve` | operator, editor, admin | `{ "reason": "...", "version": 3 }`. Reason required (≤ 2000 chars). `409` if already resolved or if `version` is not the current one (another operator acted first). |
+| POST | `/exceptions/{job_id}/{row_index}/reopen` | operator, editor, admin | `{ "reason": "...", "version": 4 }`; only a resolved exception. |
+
+Each action is written to `audit_log` (`entity = job_row_exception`) in the
+same transaction, with the previous state as `before_json`.
+
 ### `source_ref`
 
 A JSON object that *names* a source owned by the caller's organization
