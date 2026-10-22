@@ -45,6 +45,14 @@ func TestTemplateKeyRequiredForBatchesOptionalForPlans(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "", m.Stages[0].TemplateKey)
 	require.Equal(t, "stay-upsert", m.Stages[1].TemplateKey)
+
+	// The same rule holds through the package front door archives use.
+	_, err = batch.ParsePackage(raw)
+	require.ErrorContains(t, err, "stages[0].templateKey is required")
+	pkg, err := batch.ParsePlanPackage(raw)
+	require.NoError(t, err)
+	require.Equal(t, "", pkg.Files[0].Template.Key)
+	require.Equal(t, "stay-upsert", pkg.Files[1].Template.Key)
 }
 
 func TestParseManifestRejectsTraversal(t *testing.T) {

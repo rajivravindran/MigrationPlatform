@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod batches;
+pub mod campaigns;
 pub mod connectors;
 pub mod dry_run;
 pub mod files;

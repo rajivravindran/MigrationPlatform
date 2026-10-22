@@ -12,6 +12,7 @@ import { apiFetch } from "@/lib/api";
 import { migrationIdentity, outcomeLabel, searchText, templateNameIndex, type MigrationIdentity } from "@/lib/identity";
 import type { JobSource } from "@/lib/job-source";
 import { WORKSPACES, useWorkspace, type Workspace } from "@/lib/workspace";
+import { useCampaign, withFilter } from "@/lib/campaign";
 
 type Template = { id: number; name: string; published: boolean; version?: number; updated_at?: string };
 type Connector = { id: number; name: string; kind?: string };
@@ -44,8 +45,9 @@ const ACTIVE = new Set(["pending", "running", "paused"]);
 
 function useOverviewData() {
   const templates = useQuery({ queryKey: ["templates"], queryFn: () => apiFetch<{ items: Template[] }>("/rule-templates") });
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => apiFetch<{ items: Job[] }>("/jobs?limit=200"), refetchInterval: 10_000 });
-  const batches = useQuery({ queryKey: ["batches"], queryFn: () => apiFetch<{ items: Batch[] }>("/batches"), refetchInterval: 15_000 });
+  const { listFilter } = useCampaign();
+  const jobs = useQuery({ queryKey: ["jobs", listFilter], queryFn: () => apiFetch<{ items: Job[] }>(withFilter("/jobs?limit=200", listFilter)), refetchInterval: 10_000 });
+  const batches = useQuery({ queryKey: ["batches", listFilter], queryFn: () => apiFetch<{ items: Batch[] }>(withFilter("/batches", listFilter)), refetchInterval: 15_000 });
   const schedules = useQuery({ queryKey: ["schedules"], queryFn: () => apiFetch<{ items: Schedule[] }>("/schedules") });
   const connectors = useQuery({ queryKey: ["connectors"], queryFn: () => apiFetch<{ items: Connector[] }>("/connectors") });
   return { templates, jobs, batches, schedules, connectors };
@@ -277,7 +279,7 @@ function ExecutiveHome({ rows, batches }: { rows: Row[]; batches: Batch[] }) {
         <Stat label="Unresolved" value={(failed + unresolved).toLocaleString()} tone={failed + unresolved ? "fail" : "neutral"} note={unresolved ? `${unresolved} with an unknown destination effect` : "Failed records awaiting correction"} />
       </StatRow>
       <p className="text-[13px] text-slate-500">
-        Percentages use source records as the unit. Retries do not add to processed counts. Campaign and environment scoping is not yet recorded, so totals are for this installation.
+        Percentages use source records as the unit. Retries do not add to processed counts. Totals are for the campaign selected in the top bar (all campaigns when none is selected) in this installation&apos;s environment.
       </p>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(320px,1fr)]">
         <Panel>

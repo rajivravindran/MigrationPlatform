@@ -188,7 +188,7 @@ export function PageHeader({
   actions
 }: {
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   eyebrow?: React.ReactNode;
   actions?: React.ReactNode;
 }) {

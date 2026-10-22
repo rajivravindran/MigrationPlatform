@@ -133,6 +133,7 @@ func runBatch(ctx workflow.Context, in BatchWorkflowInput, result *BatchWorkflow
 	err = workflow.ExecuteActivity(ctx, "MaterializeBatchStages", activities.MaterializeBatchStagesInput{
 		OrgID: in.OrgID, BatchID: in.BatchID,
 		OnStageFailure: unpacked.OnStageFailure, Stages: unpacked.Stages,
+		ManifestVersion: unpacked.ManifestVersion, BatchKey: unpacked.BatchKey, Plan: unpacked.Plan,
 	}).Get(ctx, &resolved)
 	if err != nil {
 		log.Error("materialize stages failed; quarantining", "err", err)

@@ -43,9 +43,9 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Columns on `jobs` that map to [`JobRow`], including batch provenance.
-const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error";
+const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error, campaign_id, environment";
 
-const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file";
+const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.campaign_id, j.environment, c.name AS campaign_name, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file";
 
 #[derive(sqlx::FromRow)]
 struct JobJoinRow {
@@ -54,16 +54,26 @@ struct JobJoinRow {
     batch_source_ref: Option<Value>,
     batch_stage_key: Option<String>,
     batch_stage_file: Option<String>,
+    campaign_name: Option<String>,
 }
+
+/// Joins that [`JOB_JOIN_COLS`] reads from, after `FROM jobs j`.
+const JOB_JOINS: &str = "LEFT JOIN batches b ON b.id = j.batch_id
+             LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
+             LEFT JOIN campaigns c ON c.id = j.campaign_id";
 
 impl JobJoinRow {
     fn into_json(self) -> Value {
-        job_json_with_source(
+        let mut v = job_json_with_source(
             &self.job,
             self.batch_source_ref.as_ref(),
             self.batch_stage_key.as_deref(),
             self.batch_stage_file.as_deref(),
-        )
+        );
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("campaign_name".into(), json!(self.campaign_name));
+        }
+        v
     }
 }
 
@@ -71,6 +81,9 @@ impl JobJoinRow {
 pub struct JobCreate {
     pub rule_template_id: i64,
     pub source_ref: Value,
+    /// Campaign to record the job in; the organization's default when omitted.
+    #[serde(default)]
+    pub campaign_id: Option<i64>,
 }
 
 async fn create_job(
@@ -85,6 +98,8 @@ async fn create_job(
         crate::admission::admit_template(&state.db, claims.org, req.rule_template_id, None)
             .await?
             .version;
+    let campaign =
+        crate::routes::campaigns::admit_campaign(&state.db, claims.org, req.campaign_id).await?;
 
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let source_req = sources::parse_source_request(&req.source_ref)?;
@@ -112,8 +127,8 @@ async fn create_job(
     // Insert the job first so the workflow input can carry the real job id
     // (row/step outcomes are keyed by it).
     let mut row: JobRow = sqlx::query_as(&format!(
-        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by)
-         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6)
+        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by, campaign_id)
+         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7)
          RETURNING {JOB_COLS}"
     ))
     .bind(claims.org)
@@ -122,6 +137,7 @@ async fn create_job(
     .bind(&source_ref)
     .bind(&workflow_id)
     .bind(created_by)
+    .bind(campaign.id)
     .fetch_one(&state.db)
     .await?;
 
@@ -219,6 +235,8 @@ pub struct JobsListQuery {
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<i64>,
+    /// Only jobs recorded in this campaign.
+    pub campaign_id: Option<i64>,
 }
 
 async fn list_jobs(
@@ -228,36 +246,22 @@ async fn list_jobs(
 ) -> ApiResult<Json<Value>> {
     let limit = q.limit.unwrap_or(50).min(200);
     let cursor = q.cursor.unwrap_or(i64::MAX);
-    let rows: Vec<JobJoinRow> = if let Some(status) = q.status {
-        sqlx::query_as(&format!(
-            "SELECT {JOB_JOIN_COLS}
-             FROM jobs j
-             LEFT JOIN batches b ON b.id = j.batch_id
-             LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
-             WHERE j.org_id = $1 AND j.id < $2 AND j.status = $3::job_status
-             ORDER BY j.id DESC LIMIT $4"
-        ))
-        .bind(claims.org)
-        .bind(cursor)
-        .bind(status)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query_as(&format!(
-            "SELECT {JOB_JOIN_COLS}
-             FROM jobs j
-             LEFT JOIN batches b ON b.id = j.batch_id
-             LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
-             WHERE j.org_id = $1 AND j.id < $2
-             ORDER BY j.id DESC LIMIT $3"
-        ))
-        .bind(claims.org)
-        .bind(cursor)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
-    };
+    let rows: Vec<JobJoinRow> = sqlx::query_as(&format!(
+        "SELECT {JOB_JOIN_COLS}
+         FROM jobs j
+         {JOB_JOINS}
+         WHERE j.org_id = $1 AND j.id < $2
+           AND ($3::text IS NULL OR j.status = $3::job_status)
+           AND ($4::bigint IS NULL OR j.campaign_id = $4)
+         ORDER BY j.id DESC LIMIT $5"
+    ))
+    .bind(claims.org)
+    .bind(cursor)
+    .bind(q.status)
+    .bind(q.campaign_id)
+    .bind(limit)
+    .fetch_all(&state.db)
+    .await?;
     let next = rows.last().map(|r| r.job.id);
     let items: Vec<Value> = rows.into_iter().map(JobJoinRow::into_json).collect();
     Ok(Json(json!({"items": items, "next_cursor": next})))
@@ -271,8 +275,7 @@ async fn get_job(
     let row: Option<JobJoinRow> = sqlx::query_as(&format!(
         "SELECT {JOB_JOIN_COLS}
          FROM jobs j
-         LEFT JOIN batches b ON b.id = j.batch_id
-         LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
+         {JOB_JOINS}
          WHERE j.id = $1 AND j.org_id = $2"
     ))
     .bind(id)

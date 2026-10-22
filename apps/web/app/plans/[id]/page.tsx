@@ -21,6 +21,7 @@ import {
   type PlanDetail,
   type PlanRun
 } from "@/lib/plans";
+import { environmentLabel } from "@/lib/campaign";
 
 type Template = { id: number; template_key: string; name: string; version: number; schema_json?: { source?: { type?: string } } };
 
@@ -85,7 +86,15 @@ export default function PlanPage() {
       <PageHeader
         title={plan.name}
         eyebrow={<Breadcrumbs items={[{ label: "Plans", href: "/plans" }, { label: plan.name }]} />}
-        description={plan.description ?? undefined}
+        description={
+          <>
+            {plan.description ? <span className="block">{plan.description}</span> : null}
+            <span className="block text-sm" data-testid="plan-scope">
+              Campaign <span className="text-slate-800">{plan.campaign_name ?? "not recorded"}</span> · {environmentLabel(plan.environment)} · plan key{" "}
+              <code className="font-mono text-xs">{plan.plan_key}</code> (for manifest v2 <code className="font-mono text-xs">plan</code> references)
+            </span>
+          </>
+        }
         actions={
           <>
             {data.versions.length > 1 ? (
@@ -110,7 +119,7 @@ export default function PlanPage() {
       <section aria-labelledby="progress-heading" className="space-y-3">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <h2 id="progress-heading" className="text-lg font-medium">Progress</h2>
-          <span className="text-sm text-slate-500">{done} of {steps.length} steps completed ({pct}%) · across every version of this plan</span>
+          <span className="text-sm text-slate-500">{done} of {steps.length} steps completed ({pct}%) · across every version of this plan, in its campaign and environment, at the dependency version each step requires</span>
         </div>
         <div className="h-1.5 overflow-hidden rounded bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Steps completed">
           <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />

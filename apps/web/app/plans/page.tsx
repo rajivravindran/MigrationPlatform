@@ -7,11 +7,13 @@ import { Chip } from "@/components/ops";
 import { Button, EmptyState, ErrorState, LoadingState, PageHeader, formatDateTime } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import type { PlanSummary } from "@/lib/plans";
+import { useCampaign, withFilter } from "@/lib/campaign";
 
 export default function PlansPage() {
+  const { listFilter } = useCampaign();
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["plans"],
-    queryFn: () => apiFetch<{ items: PlanSummary[] }>("/plans"),
+    queryKey: ["plans", "list", listFilter],
+    queryFn: () => apiFetch<{ items: PlanSummary[] }>(withFilter("/plans", listFilter)),
     refetchInterval: 5000
   });
   return (
@@ -36,7 +38,7 @@ export default function PlansPage() {
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-base text-slate-950">{p.name}</div>
-                      <div className="text-xs text-slate-500">Version {p.version} · updated {formatDateTime(p.updated_at)}</div>
+                      <div className="text-xs text-slate-500">Version {p.version} · {p.campaign_name ?? "Campaign not recorded"} · updated {formatDateTime(p.updated_at)}</div>
                     </div>
                     <Chip tone={p.status === "published" ? "ok" : "warn"}>{p.status}</Chip>
                   </div>

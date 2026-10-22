@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { Breadcrumbs, Button, Card, FormField, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
+import { SubmissionScope, useCampaign } from "@/lib/campaign";
 
 type Template = { id: number; name: string; published: boolean; version: number };
 
@@ -17,6 +18,7 @@ export default function NewJobPage() {
   const [connectorOverride, setConnectorOverride] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const { submitTo } = useCampaign();
 
   const templates = useQuery({
     queryKey: ["templates", "published"],
@@ -47,7 +49,7 @@ export default function NewJobPage() {
       }
       return apiFetch<{ id: number }>("/jobs", {
         method: "POST",
-        body: JSON.stringify({ rule_template_id: templateId, source_ref: sourceRef })
+        body: JSON.stringify({ rule_template_id: templateId, source_ref: sourceRef, campaign_id: submitTo?.id })
       });
     },
     onSuccess: (job) => {
@@ -107,7 +109,7 @@ export default function NewJobPage() {
         </div>
       </Card>
 
-      <div className="flex justify-end border-t border-slate-200 pt-5"><Button onClick={() => start.mutate()} disabled={start.isPending || !templateId}>
+      <div className="flex items-center justify-end gap-4 border-t border-slate-200 pt-5"><SubmissionScope /><Button onClick={() => start.mutate()} disabled={start.isPending || !templateId}>
         {start.isPending ? "Uploading and starting…" : "Start job"}
       </Button></div>
     </div>

@@ -12,6 +12,7 @@ import { Button, ErrorState, LoadingState, formatDateTime } from "@/components/u
 import { apiDownload, apiFetch, eventStream } from "@/lib/api";
 import { migrationIdentity, outcomeLabel, templateNameIndex } from "@/lib/identity";
 import { formatBytes, sourceSummary, type JobSource } from "@/lib/job-source";
+import { environmentLabel } from "@/lib/campaign";
 
 type Job = {
   id: number;
@@ -29,6 +30,9 @@ type Job = {
   last_error?: string | null;
   export_status?: "pending" | "succeeded" | "failed" | null;
   export_error?: string | null;
+  campaign_id?: number;
+  campaign_name?: string | null;
+  environment?: string | null;
 };
 
 type JobRow = {
@@ -445,6 +449,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
           </>
         ) : null}
         <Tag tone="neutral">{identity.batchId ? "Package stage" : "Direct run"}</Tag>
+        <span data-testid="job-scope" className="inline-flex items-center gap-2">
+          <Tag>{environmentLabel(job.environment)}</Tag>
+          <span>Campaign <span className="text-slate-800">{job.campaign_name ?? "not recorded"}</span></span>
+        </span>
       </nav>
 
       <Link href="/jobs" className="inline-flex items-center gap-1 text-sm text-brand-700 hover:underline">

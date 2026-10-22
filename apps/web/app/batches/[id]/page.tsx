@@ -8,6 +8,7 @@ import { StageGraph, StageLegend, type GraphNode } from "@/components/dependency
 import { Breadcrumbs, Card, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { layoutStages, stageState, type StageState } from "@/lib/package-graph";
+import { environmentLabel } from "@/lib/campaign";
 
 type Stage = {
   id: number;
@@ -21,6 +22,9 @@ type Stage = {
   on_stage_failure?: string | null;
   depends_on?: string[];
   error_message?: string | null;
+  sha256?: string | null;
+  template_digest?: string | null;
+  rule_template_version?: number | null;
 };
 
 type BatchDetail = {
@@ -35,6 +39,10 @@ type BatchDetail = {
   started_at?: string;
   finished_at?: string;
   temporal_workflow_id?: string | null;
+  campaign_name?: string | null;
+  environment?: string | null;
+  manifest_version?: number | null;
+  plan_id?: number | null;
   stages: Stage[];
 };
 
@@ -80,6 +88,19 @@ export default function BatchDetailPage() {
         }
         actions={<StatusBadge status={data.status} />}
       />
+
+      <div className="flex flex-wrap gap-3 text-sm" data-testid="batch-scope">
+        <span className="text-slate-500">Campaign: <strong className="font-medium text-slate-700">{data.campaign_name ?? "not recorded"}</strong></span>
+        <span className="text-slate-500">Environment: <strong className="font-medium text-slate-700">{environmentLabel(data.environment)}</strong></span>
+        <span className="text-slate-500">
+          Manifest: <strong className="font-medium text-slate-700">{data.manifest_version ? `version ${data.manifest_version}` : "not yet admitted (or admitted before versions were recorded)"}</strong>
+        </span>
+        {data.plan_id ? (
+          <span className="text-slate-500">
+            Plan: <Link className="text-brand-700 hover:underline" href={`/plans/${data.plan_id}`}>#{data.plan_id}</Link>
+          </span>
+        ) : null}
+      </div>
 
       <div className="flex flex-wrap gap-3 text-sm">
         <span className="text-slate-500">Stage failure policy: <strong className="font-medium text-slate-700">{data.on_stage_failure.replaceAll("_", " ")}</strong></span>

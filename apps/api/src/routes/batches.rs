@@ -45,6 +45,16 @@ pub struct BatchRow {
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Campaign the package was submitted to and the installation
+    /// environment it ran in.
+    pub campaign_id: i64,
+    pub campaign_name: Option<String>,
+    pub environment: Option<String>,
+    /// Admission binding: manifest version (1 or 2; NULL before P1), the
+    /// plan release a v2 manifest named, and the pinned form of every file.
+    pub manifest_version: Option<i32>,
+    pub plan_id: Option<i64>,
+    pub binding_json: Option<Value>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -61,6 +71,13 @@ pub struct BatchStageRow {
     pub status: String,
     pub on_stage_failure: Option<String>,
     pub depends_on: Vec<String>,
+    /// Content digest verified at admission (NULL for stages admitted before P1).
+    pub sha256: Option<String>,
+    /// Digest of the bound template version's stored definition.
+    pub template_digest: Option<String>,
+    /// Declared dependency keys and versions (manifest v2).
+    pub requires: Value,
+    pub provides: Value,
     pub error_message: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -78,11 +95,13 @@ pub struct ListQuery {
     pub cursor: Option<i64>,
     pub limit: Option<i64>,
     pub status: Option<String>,
+    /// Only packages recorded in this campaign.
+    pub campaign_id: Option<i64>,
 }
 
-const BATCH_COLS: &str = "id, org_id, schedule_id, connector_id, batch_key, source_ref, status::text AS status, on_stage_failure, manifest_json, temporal_workflow_id, temporal_run_id, error_message, quarantine_ref, started_at, finished_at, created_at, updated_at";
+const BATCH_COLS: &str = "id, org_id, schedule_id, connector_id, batch_key, source_ref, status::text AS status, on_stage_failure, manifest_json, temporal_workflow_id, temporal_run_id, error_message, quarantine_ref, started_at, finished_at, created_at, updated_at, campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = batches.campaign_id) AS campaign_name, environment, manifest_version, plan_id, binding_json";
 
-const STAGE_COLS: &str = "id, batch_id, stage_index, stage_key, file_path, template_key, rule_template_id, rule_template_version, job_id, status::text AS status, on_stage_failure, depends_on, error_message, created_at, updated_at";
+const STAGE_COLS: &str = "id, batch_id, stage_index, stage_key, file_path, template_key, rule_template_id, rule_template_version, job_id, status::text AS status, on_stage_failure, depends_on, sha256, template_digest, requires, provides, error_message, created_at, updated_at";
 
 async fn list_batches(
     State(state): State<AppState>,
@@ -91,30 +110,20 @@ async fn list_batches(
 ) -> ApiResult<Json<Value>> {
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let cursor = q.cursor.unwrap_or(i64::MAX);
-    let items: Vec<BatchRow> = if let Some(status) = &q.status {
-        sqlx::query_as(&format!(
-            "SELECT {BATCH_COLS} FROM batches
-             WHERE org_id = $1 AND id < $2 AND status = $3::batch_status
-             ORDER BY id DESC LIMIT $4"
-        ))
-        .bind(claims.org)
-        .bind(cursor)
-        .bind(status)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query_as(&format!(
-            "SELECT {BATCH_COLS} FROM batches
-             WHERE org_id = $1 AND id < $2
-             ORDER BY id DESC LIMIT $3"
-        ))
-        .bind(claims.org)
-        .bind(cursor)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
-    };
+    let items: Vec<BatchRow> = sqlx::query_as(&format!(
+        "SELECT {BATCH_COLS} FROM batches
+         WHERE org_id = $1 AND id < $2
+           AND ($3::text IS NULL OR status = $3::batch_status)
+           AND ($4::bigint IS NULL OR campaign_id = $4)
+         ORDER BY id DESC LIMIT $5"
+    ))
+    .bind(claims.org)
+    .bind(cursor)
+    .bind(&q.status)
+    .bind(q.campaign_id)
+    .bind(limit)
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -147,6 +156,9 @@ pub struct BatchCreate {
     /// MinIO/S3 source for an archive (.tar.gz / .tgz / .zip).
     pub source_ref: Value,
     pub connector_id: Option<i64>,
+    /// Campaign to record the package in; the organization's default when omitted.
+    #[serde(default)]
+    pub campaign_id: Option<i64>,
 }
 
 async fn create_batch(
@@ -168,19 +180,22 @@ async fn create_batch(
     if let Some(connector_id) = req.connector_id {
         sources::require_connector(&state.db, claims.org, connector_id).await?;
     }
+    let campaign =
+        crate::routes::campaigns::admit_campaign(&state.db, claims.org, req.campaign_id).await?;
     let source_ref = source.source_ref();
 
     let workflow_id = format!("batch-{}-{}", claims.org, uuid::Uuid::new_v4().simple());
 
     let mut row: BatchRow = sqlx::query_as(&format!(
-        "INSERT INTO batches (org_id, connector_id, source_ref, status, temporal_workflow_id, started_at)
-         VALUES ($1, $2, $3, 'pending'::batch_status, $4, now())
+        "INSERT INTO batches (org_id, connector_id, source_ref, status, temporal_workflow_id, started_at, campaign_id)
+         VALUES ($1, $2, $3, 'pending'::batch_status, $4, now(), $5)
          RETURNING {BATCH_COLS}"
     ))
     .bind(claims.org)
     .bind(req.connector_id)
     .bind(&source_ref)
     .bind(&workflow_id)
+    .bind(campaign.id)
     .fetch_one(&state.db)
     .await?;
 

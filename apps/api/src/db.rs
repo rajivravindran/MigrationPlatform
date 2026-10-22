@@ -69,6 +69,10 @@ pub struct JobRow {
     /// Results export state, separate from the migration outcome.
     pub export_status: Option<String>,
     pub export_error: Option<String>,
+    /// Campaign the job was submitted to (the default campaign for older jobs).
+    pub campaign_id: i64,
+    /// Installation environment the job ran in.
+    pub environment: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]

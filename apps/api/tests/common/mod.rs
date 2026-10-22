@@ -61,6 +61,7 @@ fn config(mock_uri: &str) -> Config {
         jwt_issuer: "test".into(),
         jwt_audience: "test".into(),
         db_max_connections: 4,
+        installation_environment: Some("uat".into()),
     }
 }
 
@@ -159,6 +160,9 @@ pub async fn setup() -> Harness {
         .await;
 
     let cfg = config(&mocks.uri());
+    migration_api::installation::ensure(&db, cfg.installation_environment.as_deref())
+        .await
+        .expect("record installation");
     let jwt = JwtKeys::load(&cfg).unwrap();
     let s3 = aws_sdk_s3::Client::from_conf(
         aws_sdk_s3::Config::builder()
