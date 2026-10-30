@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class SourceField(BaseModel):
@@ -30,9 +30,17 @@ class PreprocessStep(BaseModel):
 
 
 class Auth(BaseModel):
+    """Destination authentication. ``secretRef`` names an organization secret;
+    for ``oauth2_client`` it holds the client secret used at ``tokenUrl``."""
+
+    model_config = ConfigDict(extra="forbid")
     type: Literal["bearer", "basic", "api_key", "oauth2_client"]
-    secretRef: str | None = None
+    secretRef: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
     headerName: str | None = None
+    tokenUrl: str | None = None
+    clientId: str | None = None
+    scope: str | None = None
+    audience: str | None = None
 
 
 class Quota(BaseModel):
@@ -74,9 +82,84 @@ class Retry(BaseModel):
     initialIntervalMs: int | None = Field(default=None, ge=10)
 
 
+class LibraryRef(BaseModel):
+    """A function of a versioned Python library module."""
+
+    model_config = ConfigDict(extra="forbid")
+    module: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+    version: str = Field(pattern=r"^[0-9]+(\.[0-9]+){0,2}$")
+    function: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+
+
+class FieldStep(BaseModel):
+    """One transformation in a field pipeline: a built-in, an inline Python
+    snippet (``fn: "python"`` with ``code``) or a library function."""
+
+    model_config = ConfigDict(extra="forbid")
+    fn: str | None = Field(default=None, pattern=r"^(python|builtin\.[a-z_]+)$")
+    lib: LibraryRef | None = None
+    args: dict[str, Any] | None = None
+    code: str | None = None
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> FieldStep:
+        if (self.fn is None) == (self.lib is None):
+            raise ValueError("a step has exactly one of fn or lib")
+        if self.fn == "python" and not self.code:
+            raise ValueError('fn "python" requires code')
+        if self.code is not None and self.fn != "python":
+            raise ValueError('code is only used with fn "python"')
+        return self
+
+
+class FieldPipeline(BaseModel):
+    """A mapping value transformed by ordered steps (``$steps``)."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    from_: str | list[str] | None = Field(default=None, alias="$from")
+    from_response: str | None = Field(default=None, alias="$fromResponse", min_length=1)
+    path: str | None = Field(default=None, pattern=r"^\$")
+    steps: list[FieldStep] = Field(alias="$steps", max_length=20)
+
+    @model_validator(mode="after")
+    def _one_input(self) -> FieldPipeline:
+        if isinstance(self.from_, list) and not (
+            1 <= len(self.from_) <= 10 and all(isinstance(f, str) and f for f in self.from_)
+        ):
+            raise ValueError("$from lists 1 to 10 field names")
+        if isinstance(self.from_, str) and not self.from_:
+            raise ValueError("$from must name a field")
+        if self.from_ is not None and self.from_response is not None:
+            raise ValueError("use either $from or $fromResponse as the input, not both")
+        if (self.from_response is None) != (self.path is None):
+            raise ValueError("$fromResponse and path go together")
+        return self
+
+
+def validate_pipelines(node: Any) -> None:
+    """Validate every ``$steps`` node in a payload (``$literal`` values are data)."""
+    if isinstance(node, dict):
+        if "$steps" in node:
+            FieldPipeline.model_validate(node)
+            return
+        if "$literal" in node:
+            return
+        for v in node.values():
+            validate_pipelines(v)
+    elif isinstance(node, list):
+        for v in node:
+            validate_pipelines(v)
+
+
 class Mapping(BaseModel):
     model_config = ConfigDict(extra="forbid")
     payload: dict[str, Any]
+
+    @field_validator("payload")
+    @classmethod
+    def _pipelines(cls, payload: dict[str, Any]) -> dict[str, Any]:
+        validate_pipelines(payload)
+        return payload
 
 
 class Step(BaseModel):

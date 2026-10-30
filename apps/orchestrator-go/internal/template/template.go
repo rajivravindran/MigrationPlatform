@@ -29,6 +29,12 @@ type Auth struct {
 	Type       string `json:"type"`
 	SecretRef  string `json:"secretRef,omitempty"`
 	HeaderName string `json:"headerName,omitempty"`
+	// OAuth2 client credentials (type oauth2_client): SecretRef holds the
+	// client secret used at TokenURL.
+	TokenURL string `json:"tokenUrl,omitempty"`
+	ClientID string `json:"clientId,omitempty"`
+	Scope    string `json:"scope,omitempty"`
+	Audience string `json:"audience,omitempty"`
 }
 
 // Destination is the HTTP target for each row. URL/path/query/headers may be

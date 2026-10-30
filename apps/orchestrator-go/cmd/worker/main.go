@@ -134,6 +134,9 @@ func main() {
 	w.RegisterWorkflow(workflows.PlanArchiveWorkflow)
 	w.RegisterWorkflow(workflows.PreviewWorkflow)
 	w.RegisterWorkflow(workflows.PreflightWorkflow)
+	w.RegisterWorkflow(workflows.LoadPythonModulesWorkflow)
+	w.RegisterWorkflow(workflows.InspectPythonModuleWorkflow)
+	w.RegisterActivityWithOptions(acts.LoadPythonModules, activities.RegisterOptions("LoadPythonModules"))
 
 	w.RegisterActivityWithOptions(acts.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
 	w.RegisterActivityWithOptions(acts.RequireLicensed, activities.RegisterOptions("RequireLicensed"))

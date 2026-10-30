@@ -51,8 +51,14 @@ export const DestinationSchema = z.object({
         .string()
         .regex(/^[A-Za-z0-9_.-]{1,128}$/)
         .optional(),
-      headerName: z.string().optional()
+      headerName: z.string().optional(),
+      /** oauth2_client: token endpoint, client id, scope and audience. */
+      tokenUrl: z.string().url().optional(),
+      clientId: z.string().min(1).optional(),
+      scope: z.string().optional(),
+      audience: z.string().optional()
     })
+    .strict()
     .optional(),
   idempotencyKey: z.any().optional(),
   idempotencyHeader: z.string().optional(),
@@ -88,7 +94,80 @@ export const DestinationSchema = z.object({
     .optional()
 });
 
-export const MappingSchema = z.object({ payload: z.record(z.any()) });
+/** A function of a versioned Python library module. */
+export const LibraryRefSchema = z
+  .object({
+    module: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
+    version: z.string().regex(/^[0-9]+(\.[0-9]+){0,2}$/),
+    function: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/)
+  })
+  .strict();
+export type LibraryRef = z.infer<typeof LibraryRefSchema>;
+
+/**
+ * One transformation in a field pipeline: a built-in (`builtin.*`), inline
+ * Python (`fn: "python"` with `code`) or a library function (`lib`).
+ */
+export const FieldStepSchema = z
+  .object({
+    fn: z
+      .string()
+      .regex(/^(python|builtin\.[a-z_]+)$/)
+      .optional(),
+    lib: LibraryRefSchema.optional(),
+    args: z.record(z.any()).optional(),
+    code: z.string().min(1).optional()
+  })
+  .strict()
+  .superRefine((s, ctx) => {
+    if ((s.fn === undefined) === (s.lib === undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "a step has exactly one of fn or lib" });
+    }
+    if (s.fn === "python" && !s.code) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'fn "python" requires code' });
+    if (s.code !== undefined && s.fn !== "python") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'code is only used with fn "python"' });
+    }
+  });
+export type FieldStep = z.infer<typeof FieldStepSchema>;
+
+/** A mapping value transformed by ordered steps (DEF-006). */
+export const FieldPipelineSchema = z
+  .object({
+    $from: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(10)]).optional(),
+    $fromResponse: z.string().min(1).optional(),
+    path: z.string().min(1).regex(/^\$/, "JSONPath must start with $").optional(),
+    $steps: z.array(FieldStepSchema).max(20)
+  })
+  .strict()
+  .superRefine((p, ctx) => {
+    if (p.$from !== undefined && p.$fromResponse !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "use either $from or $fromResponse as the input" });
+    }
+    if ((p.$fromResponse === undefined) !== (p.path === undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "$fromResponse and path go together" });
+    }
+  });
+export type FieldPipeline = z.infer<typeof FieldPipelineSchema>;
+
+function checkPipelines(node: unknown, path: (string | number)[], ctx: z.RefinementCtx): void {
+  if (Array.isArray(node)) {
+    node.forEach((v, i) => checkPipelines(v, [...path, i], ctx));
+    return;
+  }
+  if (typeof node !== "object" || node === null) return;
+  const obj = node as Record<string, unknown>;
+  if ("$steps" in obj) {
+    const res = FieldPipelineSchema.safeParse(obj);
+    if (!res.success) res.error.issues.forEach((issue) => ctx.addIssue({ ...issue, path: [...path, ...issue.path] }));
+    return;
+  }
+  if ("$literal" in obj) return;
+  Object.entries(obj).forEach(([k, v]) => checkPipelines(v, [...path, k], ctx));
+}
+
+export const MappingSchema = z.object({
+  payload: z.record(z.any()).superRefine((payload, ctx) => checkPipelines(payload, [], ctx))
+});
 
 export const OnFailureSchema = z.enum(["stop", "continue"]);
 export type OnFailure = z.infer<typeof OnFailureSchema>;

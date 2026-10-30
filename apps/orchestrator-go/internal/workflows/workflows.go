@@ -548,7 +548,7 @@ func executeStep(
 		return out, persistStep(status, requestURL, payload, respStatus, respBody, msg)
 	}
 
-	payload, err := renderStepPayload(ctx, step, rctx)
+	payload, err := renderStepPayload(ctx, jobID, step, rctx)
 	if err != nil {
 		// Render failures are deterministic for the row: no retry budget spent.
 		return stop("failed", err.Error(), "", nil, 0, nil)
@@ -644,32 +644,59 @@ func effectMayExist(err error) bool {
 }
 
 // renderStepPayload renders a step's payload template: $from/$fromResponse/
-// $literal resolve in Go; any remaining $py expressions are evaluated on the
-// Python sandbox tier with the row in scope.
-func renderStepPayload(ctx workflow.Context, step template.Step, rctx *template.Context) (map[string]any, error) {
+// $literal resolve in Go; any remaining $py expressions and $steps field
+// pipelines are evaluated on the Python sandbox tier with the row in scope.
+func renderStepPayload(ctx workflow.Context, jobID int64, step template.Step, rctx *template.Context) (map[string]any, error) {
 	tplPayload := step.PayloadTemplate()
 	if tplPayload == nil {
 		return map[string]any{}, nil
 	}
+	enableFieldSteps(ctx, tplPayload, rctx)
 	partial, err := template.RenderPayload(tplPayload, rctx)
 	if err != nil {
 		return nil, err
 	}
-	if !containsPy(partial) {
+	if !needsPythonTier(partial, rctx.FieldSteps) {
 		return partial, nil
 	}
 	pyCtx := workflow.WithTaskQueue(ctx, TaskQueueTransforms)
-	var out []map[string]any
-	if err := workflow.ExecuteActivity(pyCtx, "render_payload_batch", map[string]any{
+	input := map[string]any{
 		"rows":    []map[string]any{rctx.Row},
 		"payload": partial,
-	}).Get(ctx, &out); err != nil {
+	}
+	if rctx.FieldSteps {
+		// Library steps load their module through the job's organization.
+		input["jobId"] = jobID
+	}
+	var out []map[string]any
+	if err := workflow.ExecuteActivity(pyCtx, "render_payload_batch", input).Get(ctx, &out); err != nil {
 		return nil, fmt.Errorf("python payload eval: %w", err)
 	}
 	if len(out) != 1 {
 		return nil, fmt.Errorf("python payload eval returned %d results", len(out))
 	}
 	return out[0], nil
+}
+
+// enableFieldSteps turns on $steps rendering for a mapping that uses field
+// pipelines. Workflows recorded before pipelines existed replay without the
+// version marker and keep rendering a pipeline as its plain input.
+func enableFieldSteps(ctx workflow.Context, payload map[string]any, rctx *template.Context) {
+	if rctx.FieldSteps || !template.HasFieldSteps(payload) {
+		return
+	}
+	if workflow.GetVersion(ctx, fieldStepsChange, workflow.DefaultVersion, fieldStepsVersion) >= fieldStepsVersion {
+		rctx.FieldSteps = true
+	}
+}
+
+// needsPythonTier reports whether a rendered payload still holds $py
+// expressions or (with field pipelines on) $steps nodes.
+func needsPythonTier(v any, fieldSteps bool) bool {
+	if containsPy(v) {
+		return true
+	}
+	return fieldSteps && template.HasFieldSteps(v)
 }
 
 func containsPy(v any) bool {

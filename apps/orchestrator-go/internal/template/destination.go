@@ -135,6 +135,9 @@ func RenderPayload(tpl map[string]any, ctx *Context) (map[string]any, error) {
 func renderValue(tpl any, ctx *Context) (any, error) {
 	switch v := tpl.(type) {
 	case map[string]any:
+		if steps, ok := v[StepsKey]; ok && ctx.FieldSteps {
+			return renderPipeline(v, steps, ctx)
+		}
 		if from, ok := v["$from"].(string); ok {
 			if x, ok := ctx.Row[from]; ok {
 				return x, nil
@@ -175,6 +178,67 @@ func renderValue(tpl any, ctx *Context) (any, error) {
 	default:
 		return v, nil
 	}
+}
+
+// StepsKey marks a per-field pipeline; ValueKey carries its resolved input.
+const (
+	StepsKey = "$steps"
+	ValueKey = "$value"
+)
+
+// renderPipeline resolves a pipeline's input — one field, a list of fields
+// (giving a list), or a prior step's response — and returns
+// {"$value": input, "$steps": steps} for the Python tier to apply.
+func renderPipeline(node map[string]any, steps any, ctx *Context) (any, error) {
+	var input any
+	switch from := node["$from"].(type) {
+	case string:
+		input = ctx.Row[from]
+	case []any:
+		values := make([]any, len(from))
+		for i, f := range from {
+			if name, ok := f.(string); ok {
+				values[i] = ctx.Row[name]
+			}
+		}
+		input = values
+	default:
+		if step, ok := node["$fromResponse"].(string); ok {
+			path, _ := node["path"].(string)
+			v, err := ctx.ResolveResponsePath(step, path)
+			if err != nil {
+				return nil, err
+			}
+			input = v
+		}
+	}
+	return map[string]any{ValueKey: input, StepsKey: steps}, nil
+}
+
+// HasFieldSteps reports whether a mapping uses per-field pipelines.
+// $literal values are data and are not searched.
+func HasFieldSteps(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		if _, ok := x[StepsKey]; ok {
+			return true
+		}
+		if _, ok := x["$literal"]; ok {
+			return false
+		}
+		for _, vv := range x {
+			if HasFieldSteps(vv) {
+				return true
+			}
+		}
+	case []any:
+		for _, vv := range x {
+			if HasFieldSteps(vv) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // resolveValueExpr maps a schema "ValueExpr" (string | {$from} | {$literal} |

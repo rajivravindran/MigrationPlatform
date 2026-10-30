@@ -14,6 +14,11 @@ import (
 type Context struct {
 	Row       map[string]any
 	Responses map[string]any
+	// FieldSteps enables per-field pipelines ({"$from": f, "$steps": [...]}):
+	// the renderer resolves the pipeline's input into "$value" and leaves the
+	// steps for the Python tier. Off, a pipeline renders as its plain input,
+	// which is how workflows recorded before pipelines existed replay.
+	FieldSteps bool
 }
 
 func NewContext(row map[string]any) *Context {
