@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Template versions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">DEVELOPMENT</span>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">DD</span>
+      Dana Designer · Designer
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+        <a href="#" style="{{ n.style }}">{{ n.label }}</a>
+      </sc-for>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+
+      <div style="display: flex; align-items: center; gap: 12px; flex-shrink: 0">
+        <div>
+          <div style="font-size: 12px; color: #64748b"><a href="#">Templates</a> › <a href="Designer.dc.html">CRS Guest Migration</a> › Versions</div>
+          <div style="display: flex; align-items: baseline; gap: 10px">
+            <h1 style="margin: 0; font-size: 24px; font-weight: 600">CRS Guest Migration · versions</h1>
+            <span style="font-size: 12.5px; font-weight: 600; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 999px; padding: 3px 10px">Active: v{{ active }}</span>
+          </div>
+        </div>
+        <div role="tablist" style="margin-left: auto; display: flex; gap: 4px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 3px; background: #ffffff">
+          <a href="Designer.dc.html" style="font-size: 13px; padding: 6px 12px; border-radius: 6px; text-decoration: none; color: #475569">Design</a>
+          <span style="font-size: 13px; padding: 6px 12px; border-radius: 6px; background: #eef5ff; color: #22409f; font-weight: 600">Versions</span>
+          <span style="font-size: 13px; padding: 6px 12px; border-radius: 6px; color: #475569">Activity</span>
+        </div>
+      </div>
+
+      <sc-if value="{{ banner }}" hint-placeholder-val="{{ false }}">
+        <div style="flex-shrink: 0; font-size: 13px; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 8px 12px">{{ bannerText }}</div>
+      </sc-if>
+
+      <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 12px">
+
+        <section aria-label="Versions" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px">
+          <sc-for list="{{ versions }}" as="v" hint-placeholder-count="4">
+            <button type="button" onClick="{{ v.pick }}" style="{{ v.style }}">
+              <span style="display: flex; align-items: center; gap: 8px">
+                <span style="font-size: 17px; font-weight: 600">v{{ v.n }}</span>
+                <sc-for list="{{ v.badges }}" as="b" hint-placeholder-count="1">
+                  <span style="{{ b.style }}">{{ b.label }}</span>
+                </sc-for>
+                <span style="margin-left: auto; font-size: 12px; color: #64748b">{{ v.jobs }}</span>
+              </span>
+              <span style="display: block; font-size: 12.5px; color: #334155; margin-top: 4px">{{ v.summary }}</span>
+              <span style="display: block; font-size: 12px; color: #64748b; margin-top: 2px">{{ v.by }}</span>
+            </button>
+          </sc-for>
+          <div style="margin-top: auto; font-size: 12px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px">
+            <strong>Active version</strong> = the one new uploads, schedules and plans use. Running jobs always keep the version they started with. Old versions are never changed or deleted once published.
+          </div>
+        </section>
+
+        <section aria-label="Selected version" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; overflow: hidden">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <h2 style="margin: 0; font-size: 18px; font-weight: 600">v{{ s.n }} · {{ s.title }}</h2>
+            <div style="margin-left: auto; display: flex; gap: 8px">
+              <button type="button" onClick="{{ openRerun }}" style="font-size: 13px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Run again with v{{ s.n }}…</button>
+              <button type="button" style="font-size: 13px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Compare with v{{ active }}</button>
+              <button type="button" onClick="{{ openActivate }}" style="{{ activateStyle }}">{{ activateLabel }}</button>
+            </div>
+          </div>
+
+          <sc-if value="{{ showActivate }}" hint-placeholder-val="{{ false }}">
+            <div style="border: 2px solid #2a4fbf; border-radius: 10px; padding: 12px 14px; background: #f5f8ff; display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+              <div style="font-weight: 600">Make v{{ s.n }} the active version instead of v{{ active }}?</div>
+              <div style="color: #475569">From now on, uploads matched to this template, 2 schedules and 1 plan step use v{{ s.n }}. Jobs already running keep their version. You can switch back at any time.</div>
+              <label style="display: flex; flex-direction: column; gap: 4px; color: #334155">Reason (shown in Activity)
+                <input value="v3 normalizes phones differently; CRS team asked to roll back" style="font-family: inherit; font-size: 13px; padding: 7px 8px; border: 1px solid #cbd5e1; border-radius: 6px">
+              </label>
+              <div style="display: flex; gap: 8px; justify-content: flex-end">
+                <button type="button" onClick="{{ closePanels }}" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Cancel</button>
+                <button type="button" onClick="{{ confirmActivate }}" style="font-size: 13px; font-weight: 600; padding: 7px 12px; border: 1px solid #2a4fbf; border-radius: 6px; background: #2a4fbf; color: #ffffff; cursor: pointer">Make v{{ s.n }} active</button>
+              </div>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ showRerun }}" hint-placeholder-val="{{ false }}">
+            <div style="border: 2px solid #2a4fbf; border-radius: 10px; padding: 12px 14px; background: #f5f8ff; display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+              <div style="font-weight: 600">Run a file again with v{{ s.n }} (the active version is not changed)</div>
+              <div style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px">
+                <label style="display: flex; flex-direction: column; gap: 4px; color: #334155">File
+                  <select style="font-family: inherit; font-size: 13px; padding: 7px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff">
+                    <option>crs_guests_full.csv · from job #48 (v3) · 20,000 records</option>
+                    <option>pms_guests_04.csv · from job #45 (v2) · 105,000 records</option>
+                    <option>Upload a new file…</option>
+                  </select>
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 4px; color: #334155">Run type
+                  <select style="font-family: inherit; font-size: 13px; padding: 7px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>Test run · first 100</option><option>Full run</option></select>
+                </label>
+              </div>
+              <div style="color: #b45309; font-size: 12.5px">Records already sent by job #48 will be sent again. The destination ignores duplicates only if it honours idempotency keys; a test run first is recommended.</div>
+              <div style="display: flex; gap: 8px; justify-content: flex-end">
+                <button type="button" onClick="{{ closePanels }}" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Cancel</button>
+                <a href="Main.dc.html" style="font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 6px; background: #2a4fbf; color: #ffffff; text-decoration: none">Start job with v{{ s.n }}</a>
+              </div>
+            </div>
+          </sc-if>
+
+          <div>
+            <div style="font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px">{{ s.changesTitle }}</div>
+            <sc-for list="{{ s.changes }}" as="c" hint-placeholder-count="3">
+              <div style="display: grid; grid-template-columns: 240px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; font-size: 12.5px; padding: 6px 0; border-top: 1px solid #f1f5f9">
+                <span style="font-family: 'JetBrains Mono', Menlo, monospace">{{ c.what }}</span>
+                <span style="color: #be123c">− {{ c.before }}</span>
+                <span style="color: #047857">+ {{ c.after }}</span>
+              </div>
+            </sc-for>
+          </div>
+
+          <div>
+            <div style="font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px">Jobs that used v{{ s.n }}</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12.5px">
+              <tbody>
+                <sc-for list="{{ s.runs }}" as="j" hint-placeholder-count="3">
+                  <tr style="border-top: 1px solid #f1f5f9">
+                    <td style="padding: 6px 0"><a href="Main.dc.html" style="text-decoration: none">{{ j.id }}</a></td>
+                    <td style="padding: 6px 8px">{{ j.file }}</td>
+                    <td style="padding: 6px 8px; color: #475569">{{ j.records }}</td>
+                    <td style="padding: 6px 8px">{{ j.status }}</td>
+                    <td style="padding: 6px 8px; color: #475569">{{ j.when }}</td>
+                    <td style="padding: 6px 0; text-align: right"><button type="button" onClick="{{ openRerun }}" style="font-size: 12px; padding: 3px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Run again</button></td>
+                  </tr>
+                </sc-for>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { sel: 2, active: 3, panel: null, banner: '' };
+  }
+  renderVals() {
+    const C = (what, before, after) => ({ what, before, after });
+    const R = (id, file, records, status, when) => ({ id, file, records, status, when });
+    const V = [
+      { n: 4, draft: true, title: 'draft, not published', summary: 'Adds a loyalty points field', by: 'Dana Designer · today 15:20', runs: [],
+        changes: [C('loyalty_points → loyalty.points', 'not mapped', 'Convert to number')] },
+      { n: 3, title: 'published today 14:58 by Dana Designer', summary: 'Upper-case last names, normalize phones, 16 in parallel', by: 'Dana Designer · today 14:58', runs: [R('#48', 'crs_guests_full.csv', '20,000', 'Running', 'today 14:54')],
+        changes: [C('last_name → profile.lastName', 'no transformation', 'Upper case'), C('phone → contact.phone', 'no transformation', 'normalize_phone v1.2'), C('Speed', 'one at a time', '16 in parallel')] },
+      { n: 2, title: 'published 24 Oct by admin', summary: 'Adds the reservation call', by: 'admin · 24 Oct 14:40', runs: [R('#45', 'pms_guests_04.csv', '105,000', 'Succeeded', 'Tue 16:20'), R('#44', 'pms_guests_03.csv', '105,000', 'Succeeded', 'Tue 14:31'), R('#3', 'crs_guests.csv', '8', 'Succeeded', '24 Oct 14:51')],
+        changes: [C('Call 2 · createReservation', '—', 'POST /v1/reservations, 6 fields'), C('guestId', '—', 'id returned by createGuest')] },
+      { n: 1, title: 'published 24 Oct by admin', summary: 'First version: guest profile only', by: 'admin · 24 Oct 14:31', runs: [R('#1', 'crs_guests.csv', '8', 'Succeeded', '24 Oct 14:41')],
+        changes: [C('Template', '—', 'createGuest with 7 fields')] }
+    ];
+    const active = this.state.active;
+    const s0 = V[this.state.sel];
+    const badge = (label, bg, fg, border) => ({ label, style: 'font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: ' + bg + '; color: ' + fg + '; border: 1px solid ' + border });
+    const versions = V.map((v, i) => ({
+      n: v.n, summary: v.summary, by: v.by, jobs: v.runs.length ? v.runs.length + ' job' + (v.runs.length > 1 ? 's' : '') : 'no jobs',
+      badges: v.draft ? [badge('Draft', '#fffbeb', '#b45309', '#fde68a')] : (v.n === active ? [badge('Active', '#ecfdf5', '#047857', '#a7f3d0')] : [badge('Published', '#f1f5f9', '#475569', '#e2e8f0')]),
+      style: 'text-align: left; width: 100%; padding: 10px 12px; border-radius: 8px; cursor: pointer; background: ' + (i === this.state.sel ? '#eef5ff; border: 2px solid #2a4fbf' : '#ffffff; border: 1px solid #e2e8f0'),
+      pick: () => this.setState({ sel: i, panel: null })
+    }));
+    const canActivate = !s0.draft && s0.n !== active;
+    const navStyle = (on) => 'display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; ' + (on ? 'background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb' : 'color: #334155; border: 1px solid transparent');
+    const nav = ['Overview', 'Templates', 'Python library', 'Jobs', 'Sources', 'Releases'].map((label) => ({ label, style: navStyle(label === 'Templates') }));
+    return {
+      nav, versions, active,
+      s: Object.assign({}, s0, { changesTitle: s0.n === 1 ? 'What this version contains' : 'Changes from v' + (s0.n - 1) }),
+      activateLabel: s0.draft ? 'Publish first' : (s0.n === active ? 'Active version' : 'Make v' + s0.n + ' active'),
+      activateStyle: 'font-size: 13px; font-weight: 600; padding: 8px 12px; border-radius: 6px; cursor: ' + (canActivate ? 'pointer; border: 1px solid #2a4fbf; background: #2a4fbf; color: #ffffff' : 'default; border: 1px solid #e2e8f0; background: #f1f5f9; color: #64748b'),
+      openActivate: () => canActivate && this.setState({ panel: 'activate' }),
+      openRerun: () => !s0.draft && this.setState({ panel: 'rerun' }),
+      closePanels: () => this.setState({ panel: null }),
+      confirmActivate: () => this.setState({ active: s0.n, panel: null, banner: 'v' + s0.n + ' is now the active version (was v' + active + '). Recorded in Activity.' }),
+      showActivate: this.state.panel === 'activate',
+      showRerun: this.state.panel === 'rerun',
+      banner: !!this.state.banner, bannerText: this.state.banner
+    };
+  }
+}
+</script>
+</body>
+</html>

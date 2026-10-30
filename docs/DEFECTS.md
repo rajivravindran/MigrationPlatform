@@ -1,0 +1,787 @@
+# Defect log
+
+Defects found while using the product, for example during hands-on testing.
+New feature ideas belong in [BACKLOG.md](BACKLOG.md); this file is for things
+that are broken, missing from an expected flow or confusing enough to stop a
+user.
+
+**Status legend:** `open` · `in progress` · `fixed` · `wontfix`
+**Severity:** `S1` blocks a core flow · `S2` major, has a workaround · `S3` minor
+
+---
+
+## Index
+
+| ID | Title | Severity | Status | Found |
+|----|-------|----------|--------|-------|
+| DEF-001 | No visible way to reach Jobs; naming differs across the UI | S2 | open | 2026-10-24 |
+| DEF-002 | Executive view offers operational actions instead of read-only status | S2 | open | 2026-10-24 |
+| DEF-003 | Executive overview does not say what was migrated | S2 | open | 2026-10-24 |
+| DEF-004 | "Reconciled 100%" shown when no reconciliation was run | S2 | open | 2026-10-24 |
+| DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | open | 2026-10-24 |
+| DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | open | 2026-10-24 |
+| DEF-007 | Sampling types phone numbers as `integer` | S3 | open | 2026-10-24 |
+| DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | open | 2026-10-24 |
+| DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | open | 2026-10-24 |
+| DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
+| DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | open | 2026-10-24 |
+| DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | open | 2026-10-24 |
+| DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | open | 2026-10-30 |
+| DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | open | 2026-10-30 |
+| DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | open | 2026-10-30 |
+| DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | open | 2026-10-30 |
+
+---
+
+## Items
+
+### DEF-001 — No visible way to reach Jobs; naming differs across the UI
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (core flow blocked for a new user; reachable by URL or other labels) |
+| **Found** | 2026-10-24, fresh-stack walkthrough (build template → run job) as `admin` |
+| **Area** | `apps/web/lib/workspace.tsx` (`navFor`), `components/shell.tsx` (Topbar), `app/jobs/**` |
+
+**What happens**
+
+A user who has just built a template looks for "Jobs" to run it and finds no
+tab, link or button with that name.
+
+- The sidebar never says "Jobs". The same page (`/jobs`) is called
+  **Migrations** in the operator, coordinator and executive workspaces and
+  **Test runs** in the designer workspace.
+- The **administrator** workspace has no link to `/jobs` at all.
+- Templates are only in the designer and administrator workspaces, so the user
+  who builds a template is in exactly the two workspaces where Jobs is
+  renamed or missing. No single workspace covers "build a template, then run
+  it".
+- The top bar's link to `/jobs` is labelled **Migration details**, which reads
+  as a detail view, not a list with a start action.
+- Pages inside disagree with the navigation: `/jobs/new` is titled
+  **Start a job** with the breadcrumb **Jobs**, while the Overview button says
+  **Start a migration**.
+- The same split exists for packages: the sidebar says **Packages**, the page
+  at `/batches` is titled **Batches** and its empty state says "No batches
+  yet".
+
+**Expected**
+
+One name for this concept everywhere (nav, top bar, page titles, breadcrumbs,
+buttons). **Decision (product owner, 2026-10-24): the name is "Jobs"**: a
+**Jobs** sidebar item in every workspace that runs or monitors work, a
+**Start a job** button, and "Job #N" on detail pages. There is also a visible path to start a run from every workspace that can
+create or publish templates. A published template should offer "Run this
+template" directly.
+
+**Workaround**
+
+Switch to the operator workspace and use **Migrations**, or open
+`http://localhost:3000/jobs/new` directly.
+
+**Acceptance sketch**
+
+1. From each workspace that shows Templates, a user reaches the start-run page
+   in one click.
+2. The nav label, top-bar label, page title, breadcrumb and start button use
+   the same term.
+3. A published template page links to the start-run page with that template
+   preselected.
+
+---
+
+### DEF-002 — Executive view offers operational actions instead of read-only status
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (wrong audience for actions; server still enforces roles) |
+| **Found** | 2026-10-24, fresh-stack walkthrough as `admin` in the Executive workspace |
+| **Area** | `apps/web/lib/workspace.tsx` (`navFor("executive")`), `app/batches/page.tsx`, `app/jobs/page.tsx`, `app/plans/page.tsx`, `app/page.tsx`, `components/shell.tsx` (`CampaignContextBar`) |
+
+**What happens**
+
+The Executive workspace is meant to show where the migration is heading and
+its status. Instead it offers the same operational pages and buttons as the
+operator workspace:
+
+- The sidebar lists **Plans**, **Packages** and **Migrations**, which are
+  operational work lists, not summaries.
+- On Packages the page shows **Build package** (twice) and **View jobs**.
+  Migrations shows the start-a-run button, and the top bar shows
+  **New campaign**.
+- Workspaces only change what is shown; none of these buttons check the
+  workspace or the account's role. An `admin` in the Executive view can
+  start work from it. A `viewer` account (whose only workspace is Executive)
+  sees the same buttons, which then fail.
+
+**Server side (checked in code, not yet in a live test)**
+
+The API already refuses these actions for `viewer`: starting jobs, building
+packages, creating campaigns and changing plans all call
+`require_role(["admin", "editor", "operator"])`. So this is a UI and product
+definition defect, not a permission hole.
+
+**Expected**
+
+The Executive workspace is read-only status: overall progress, totals,
+reconciled vs planned, what is blocked and why, ETA and trends. It has no
+create, start, retry, edit or build actions anywhere (sidebar, top bar, page
+headers, empty states). Drill-down, if kept, is read-only. Separately, action
+buttons in every workspace are hidden or disabled when the account's role
+cannot perform them.
+
+**Acceptance sketch**
+
+1. In the Executive workspace, no page shows a button that changes data,
+   including the top bar's **New campaign**.
+2. A `viewer` account sees no action it is not allowed to take, in any
+   workspace.
+3. The Executive sidebar contains only status views (for example Overview and
+   a read-only progress view), decided with the product owner.
+
+---
+
+### DEF-003 — Executive overview does not say what was migrated
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (the executive cannot tell what happened) |
+| **Found** | 2026-10-24, after running the 8-guest CRS migration (job 1) as a standalone job |
+| **Area** | `apps/web/app/page.tsx` (`ExecutiveHome`), `apps/api/src/routes/reports.rs` (`/reports/executive`) |
+
+**What happens**
+
+After one successful migration, the Executive overview shows only anonymous
+totals (Planned 8, Processed 8, Reconciled 100%, Unresolved 0) and an empty
+**Packages** card. Nothing says *what* was migrated:
+
+- no migration name, template or business object (for example "CRS guests and
+  reservations");
+- no source (file name), destination system or campaign;
+- no when (started, finished, duration) or who started it;
+- no per-migration status list, so with several migrations the totals cannot
+  be traced to any of them.
+
+The only list on the page is **Packages**, so standalone migrations (the
+common case in this walkthrough) are invisible apart from the totals.
+
+**Expected**
+
+The overview answers "what has been migrated, to where, and how did it go?"
+at a glance: a read-only list (or summary per campaign / business object) of
+recent and active migrations with name, destination, records planned vs
+processed vs failed, status, and finish time. It includes standalone migrations,
+not only packages. Totals are traceable to that list. Keep it read-only
+(DEF-002).
+
+**Acceptance sketch**
+
+1. After the CRS walkthrough, the overview names the migration, its
+   destination, 8/8 records, its status and when it finished.
+2. With two migrations in different campaigns, the list and totals follow the
+   campaign picker.
+3. No item on the overview offers an action that changes data.
+
+---
+
+### DEF-004 — "Reconciled 100%" shown when no reconciliation was run
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (overstates assurance to the audience that signs off) |
+| **Found** | 2026-10-24, same run; job 1 has `reconciliation_revision = 0` (never reconciled) |
+| **Area** | `apps/api/src/routes/reports.rs` (`reconciled_rows`), `apps/web/app/page.tsx` |
+
+**What happens**
+
+The overview shows **Reconciled 100%** with "8 records in migrations that
+completed clean". No reconciliation run exists for the job. The API computes
+`reconciled_rows` as the processed rows of `succeeded` jobs, so "reconciled"
+here means "the job finished without failures", not "the destination was
+checked" (the P6 reconciliation, which has its own runs and verdicts).
+
+**Expected**
+
+"Reconciled" counts only records confirmed by a completed reconciliation run
+(matched verdicts in the job's current run). Records from jobs that were never
+reconciled appear as "not yet reconciled". If a "completed without failures"
+figure is useful, it gets its own label.
+
+**Acceptance sketch**
+
+1. Run a migration without reconciliation: the overview shows 0% reconciled
+   (or "not reconciled") and 8 processed.
+2. Run reconciliation with a clean verdict: it shows 100%.
+3. A reconciliation with discrepancies lowers the figure by the mismatched,
+   missing or unverifiable records.
+
+---
+
+### DEF-005 — "Committed rows per hour" stays empty after a short migration
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S3 (chart misses real work; totals are unaffected) |
+| **Found** | 2026-10-24, same run: 8 rows committed within the hour, chart says "No committed rows measured in the last 24 hours" |
+| **Area** | `apps/api/src/routes/reports.rs` (hourly trend query), progress sampling in the orchestrator |
+
+**What happens**
+
+The chart is built only from `job_progress_samples`, using the difference
+between consecutive samples of the same job. Job 1 finished before any sample
+was taken (the table has no rows for it), so its 8 committed rows never appear.
+Even with one sample, the query drops it (`WHERE prev IS NOT NULL`). Any job
+shorter than the sampling interval is invisible in the chart.
+
+**Expected**
+
+Every committed row appears in the hour it was committed, however short the
+job. For example, take a final sample when a job finishes and treat the
+job's first sample as starting from zero.
+
+**Acceptance sketch**
+
+1. A migration that finishes in a few seconds shows its rows in the current
+   hour.
+2. A long migration's rows are not double-counted.
+
+---
+
+### DEF-006 — Designer cannot add transformations (builtins or Python)
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S1 (a core capability has no UI; only reachable through the API) |
+| **Found** | 2026-10-24, CRS walkthrough: wanted names in capital case and dates in another format |
+| **Area** | `apps/web/app/templates/[id]/page.tsx` (designer), `components/mapper/*` |
+
+**What happens**
+
+The engine supports transformations, documented in USER_HANDBOOK §8:
+
+- preprocess steps: `builtin.uppercase`, `lowercase`, `trim`,
+  `regex_replace`, `date_format`, `lookup`, `concat`, `coerce`, `default`,
+  `substring` and others;
+- sandboxed Python, both as a preprocess step (`fn: "python"`) and as a
+  `$py` expression in the mapping.
+
+The designer offers none of this. There is no control to add, edit or remove a
+preprocess step or a `$py` expression, and no way to see one on the canvas.
+**Advanced template JSON** is read-only. The designer keeps any `preprocess`
+it loads, but a user cannot create one. The only way today is to `POST` a new
+template version through the API.
+
+**Expected**
+
+On the canvas, a user can put a transformation between a source field and a
+destination field: pick a builtin with its arguments (for example
+`date_format` input/output), or write a small Python snippet with `value` and
+`row` in scope. The transformation shows on the connection, and **Run
+preview** shows before/after values. Errors from the Python sandbox appear in
+preview and preflight (those messages already exist in
+`PreflightPanel`).
+
+**Acceptance sketch**
+
+1. Without using the API, a designer makes `last_name` upper case and
+   reformats `arrival_date` from `2026-11-14` to `14/11/2026`, and sees both
+   in preview.
+2. A Python transform (for example `result = value.title()`) can be added,
+   edited, previewed and removed.
+3. Saved versions keep the transformations; the release bundle counts them
+   (already supported).
+
+---
+
+### DEF-007 — Sampling types phone numbers as `integer`
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S3 (wrong type label; values were sent unchanged in this run) |
+| **Found** | 2026-10-24, **Sample file** on `crs_guests.csv` |
+| **Area** | sample-file type inference (designer **Sample file**) |
+
+**What happens**
+
+Sampling `crs_guests.csv` set `phone` (values like `+351912345678`) to
+`integer`. Phone numbers are identifiers: a leading `+` or `0` is
+significant and they are never used for arithmetic. In this run the values
+still reached the destination as `"+351912345678"`, but any step that coerces
+by the declared type could drop the `+` or a leading zero.
+
+**Expected**
+
+Values with a leading `+` or `0`, or that are long digit strings, are inferred
+as `string`. The designer makes it obvious when an inferred type is a guess
+and lets the user change it.
+
+**Acceptance sketch**
+
+1. Sampling `crs_guests.csv` types `phone` as `string`.
+2. A column like `007, 012` is inferred as `string`.
+
+---
+
+### DEF-008 — Running job shows no live progress, total, percentage or ETA
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S1 (operators cannot monitor large migrations) |
+| **Found** | 2026-10-24. Reported on job 3 (8 rows, page showed 0 everywhere while running). Reproduced at scale with a 20,000-row probe job in a separate org, polled every 5 s for 400 s, then cancelled. |
+| **Area** | `apps/orchestrator-go/internal/workflows/checkpoint.go` (`maxBatchSize = 500`), job totals, `apps/web/app/jobs/[id]/page.tsx` |
+
+**What happens**
+
+Observed on the 20,000-row probe:
+
+| Time | `processed` | `total` |
+|------|-------------|---------|
+| 0–100 s | 0 | 0 |
+| 110 s | 500 | 500 |
+| 200 s | 1,000 | 1,000 |
+| 300 s | 1,500 | 1,500 |
+| 400 s | 2,000 | 2,000 |
+
+- **Progress moves in 500-row jumps about every 100 s.** Counts are only
+  updated when a whole ingest chunk (500 rows) is committed, so for the first
+  ~100 s the page shows 0 records, 0 succeeded, "No records have been read
+  yet".
+- **The size of the job is never known.** `total` grows with `processed`
+  (it counts what has been read so far, not the file), so the page cannot show
+  "2,000 of 20,000", a percentage, or an ETA. ETA stays "Unavailable".
+- **The throughput card says "no progress samples yet"** while the job is
+  clearly running.
+- **The record list does not scale:** the page polls
+  `/jobs/{id}/rows?limit=2000` every 10 s and shows that list, so for large
+  jobs it shows an arbitrary first 2,000 rows and refetches them continually.
+
+**Expected**
+
+From the moment a job starts, the operator sees:
+
+- the total record count (known from preflight or a fast count at ingest);
+- live processed / succeeded / failed counts that move smoothly, not in
+  500-row jumps;
+- percentage complete, current throughput and an ETA;
+- recent failures as they happen, without waiting for the end;
+- a paginated or summarized record view that stays fast at millions of rows.
+
+**Acceptance sketch**
+
+1. Start a 20,000-row job: within 10 s the page shows "x of 20,000" and a
+   rising count.
+2. Throughput and ETA appear within 30 s and are within 20% of the actual
+   finish time.
+3. A failing row is visible on the page within 10 s of failing.
+4. The job page stays responsive for a 1,000,000-row job.
+
+---
+
+### DEF-009 — Default throughput is about 5 records/second (one row at a time)
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S1 (large migrations take days) |
+| **Found** | 2026-10-24, same 20,000-row probe. The fake destination recorded 2,096 requests exactly 0.2 s apart (median gap 0.200 s, max 0.7 s). |
+| **Area** | `apps/orchestrator-go/internal/workflows/parallel_rows.go`, `internal/template/scaling.go`, designer |
+
+**What happens**
+
+By default a job processes **one row at a time**. Each row is several
+Temporal activities in sequence (call, persist outcome, …), which costs about
+0.2 s, giving about **5 records/second** regardless of how fast the
+destination is. The destination rate limit (50 req/s default) is never the
+bottleneck. At this rate:
+
+| Records | Time |
+|---------|------|
+| 20,000 | ~67 minutes |
+| 1,000,000 | ~2.3 days |
+
+Parallel rows already exist in the engine: a template can declare
+`"execution": {"rows": "independent", "maxParallelRows": N}`. But they are
+off by default, the designer has no control for them, and nothing tells the
+user that their job is running sequentially.
+
+**Expected**
+
+Templates whose rows do not depend on each other run in parallel by default,
+or the designer offers the setting with a clear explanation. Throughput is
+then bounded by the destination quota, not by per-row orchestration overhead.
+The job page shows when a job runs sequentially and why.
+
+**Acceptance sketch**
+
+1. With parallel rows enabled, the 20,000-row probe reaches the destination
+   quota (about 50 records/s by default) and finishes in under 10 minutes.
+2. A designer can turn row parallelism on and off and set the limit without
+   using the API.
+3. The job page shows the mode (sequential / parallel, limit) in use.
+
+---
+
+### DEF-010 — Pages need scrolling; long lists are not paginated
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` (design proposed) |
+| **Severity** | S2 (key information sits below the fold) |
+| **Found** | 2026-10-24, job page and template designer during the CRS walkthrough |
+| **Area** | `apps/web/app/jobs/[id]/page.tsx` first; then the other list and detail pages |
+
+**What happens**
+
+Pages are long single columns. On the job page the record list sits below the
+cards and grows with the job (it loads up to 2,000 rows), so the operator
+scrolls to find anything. The template designer canvas also runs below the
+fold.
+
+**Expected (product owner requirement)**
+
+Each page fits one screen at common laptop and desktop sizes (1440×900,
+1280×800): no page scroll. Content that can be long is split into pages or
+tabs inside a fixed panel. The key status (progress, counts, ETA, failures)
+is always visible without scrolling.
+
+**Proposed design**
+
+Designs, all 1440×900 with no page scroll, on one canvas:
+https://claude.ai/artifact/Dx7ZYhGWGQbauMVbHPTSKj (private to the owner).
+Pages: running job (also covers DEF-008), Jobs list (DEF-011), Upload a
+file, template designer with transformations and speed settings (DEF-006,
+DEF-009), Exceptions grouped by cause, a read-only Executive overview
+(DEF-002, DEF-003, DEF-004), Activity (DEF-015) and template Versions
+(DEF-016).
+
+- Header row: name, source → destination, who and when, status with mode,
+  Pause / Cancel.
+- Progress band: "12,480 of 20,000 · 62.4%", a progress bar, ETA, current
+  rate, elapsed.
+- Five counters: succeeded, failed, unresolved, in flight, remaining.
+- Main panel: tabs (Records / Activity / Reconciliation). Records has
+  filter chips with counts, search, and 10 rows per page with first, previous,
+  next and last.
+- Side column: records-per-second chart against the quota, latest failures
+  linking to Exceptions, run details.
+
+**Acceptance sketch**
+
+1. At 1440×900 and 1280×800 the job page has no vertical page scroll.
+2. A 1,000,000-row job's records are reachable by page and search, never
+   loaded all at once.
+3. The same rule is applied to the other pages, starting with the template
+   designer and the Overview.
+
+---
+
+### DEF-011 — No view of the jobs running in parallel and how they share a destination
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` (design proposed) |
+| **Severity** | S2 (operators cannot see concurrent load or explain slowdowns) |
+| **Found** | 2026-10-24, product owner review of the designs |
+| **Area** | `apps/web/app/jobs/page.tsx`, quota metrics (P5) |
+
+**What happens**
+
+Several jobs can run at once, and jobs that write to the same destination
+share its rate limit (P5 quota). The Jobs list shows every job in one table
+with a status filter. There is no single place that shows which jobs are
+running right now, their live progress side by side, and how much of each
+destination's limit each one is using. So when one job slows down because
+another started, the operator cannot see why.
+
+**Expected**
+
+The top of the Jobs page shows a **Running now** panel: every running job
+with progress (x of y, %), rate, failures and ETA, plus a per-destination
+capacity bar ("Mock CRS · limit 50/s · 97% used: #48 26/s, #47 22/s").
+History stays below, paginated.
+
+**Acceptance sketch**
+
+1. Start two jobs against the same destination: both appear under Running
+   now within 5 s, and the capacity bar shows each one's share.
+2. When one finishes, the other's share and ETA update.
+3. The panel stays at the top of the Jobs page without scrolling.
+
+---
+
+### DEF-012 — One job cannot use more than one backend instance (~25 records/s ceiling)
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S1 (adding backend pods does not make a large job faster) |
+| **Found** | 2026-10-24, local test with 3 orchestrator worker instances (the compose one plus 2 extra containers on the same Temporal task queue), probe org, fake destination |
+| **Area** | `apps/orchestrator-go/internal/workflows` (MigrationWorkflow, `parallel_rows.go`), `cmd/worker/main.go`, Helm `orchestrator.hpa` |
+
+**What was measured**
+
+| Test | Result |
+|------|--------|
+| 1 job, 20,000 rows, default (sequential) | ~5 records/s (DEF-009) |
+| 1 job, 3,000 rows, `execution.rows: independent`, `maxParallelRows: 32`, 3 workers | 125 s, **~25 records/s** (peak 32/s). Record calls ran on **2 of 3 workers in blocks** (1,000 on one, then 2,000 on another); the third worker did **nothing** |
+| 3 jobs at once, 1,000 rows each, 3 workers | each job ran **entirely on one worker**, one job per worker; 3,000 records in 86 s (~35/s combined) |
+
+**What this means**
+
+- **Scaling the number of jobs works**: separate jobs spread across worker
+  pods, so more pods = more jobs at once (Helm already has an HPA for the
+  orchestrator: 6–N replicas in `values-prod.yaml`).
+- **Scaling one big job does not**: a job's records are processed by the
+  worker that runs that job's workflow, so extra pods sit idle. Within-job
+  parallelism (DEF-009) helps about 5×, but one job tops out at about 25
+  records/s here, below the 50/s destination limit. At that rate 1,000,000
+  records take about 11 hours whatever the cluster size.
+- Likely cause (not yet confirmed in code): the whole job is one Temporal
+  workflow, and its activities run on the worker that holds it (sticky
+  workflow plus eager activity dispatch), so one workflow's event loop is the
+  bottleneck. This matches the open P5 items "chunk preparation" and
+  "multi-pod … measured throughput" (plan doc, P5 progress: not started).
+
+**Expected**
+
+A large job is split into chunks (for example 10,000 records each) that run
+as separate child workflows or activity batches, which any worker can pick
+up. Throughput then grows with the number of pods until the destination
+limit is reached. The job page shows how many workers/chunks are active
+(design: Running job and Jobs pages).
+
+**Acceptance sketch**
+
+1. One 100,000-row job on 1, 2 and 4 workers: throughput roughly doubles each
+   step until the destination quota (shared across pods via Redis) caps it.
+2. Every worker shows record calls for that one job.
+3. Killing a worker mid-job loses no records and creates no duplicates; its
+   chunks are picked up by the others.
+4. Workflow history stays bounded for a 1,000,000-row job.
+
+---
+
+### DEF-013 — No UI to set destination authentication or store its token; OAuth2 not supported
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S1 (most real destination APIs need a token; today that needs curl and JSON) |
+| **Found** | 2026-10-30, product owner question "what if some APIs need an authorization token?" |
+| **Area** | `apps/web/app/templates/[id]/page.tsx` (designer), settings pages, `apps/api/src/routes` (`/secrets`), USER_HANDBOOK §9 |
+
+**How it works today (engine)**
+
+- A template step's destination can declare
+  `"auth": {"type": "bearer" | "basic" | "api_key", "secretRef": "<name>", "headerName": "…"}`.
+- The token is a **destination secret** stored encrypted (AES-GCM) per
+  organization: `PUT /secrets/<name>` with `{"value": "…"}`, list names with
+  `GET /secrets`, revoke with `DELETE /secrets/<name>`. Nobody can read a
+  value back.
+- The secret is read on every call, so rotation applies to the next request
+  even in a running job. A missing or revoked secret fails the record with
+  "not available" and sends nothing.
+- Release bundles never carry secret values. The harness covers this with
+  its `destination-auth` scenario.
+
+**What is missing**
+
+- **No screen** to create, rotate or revoke destination secrets. It is only
+  possible through the API with curl.
+- **No auth setting in the designer**: a designer cannot choose "Bearer
+  token / Basic / API key" or pick a secret on a destination.
+- **OAuth2 client credentials** (`oauth2_client`, token fetched and refreshed
+  from a token URL) is in the schema but not implemented. Templates that use
+  it are rejected when saved. Many enterprise APIs (Salesforce, Dynamics,
+  Oracle Hospitality OHIP, Amadeus) need it.
+- No "Test connection" to check that a token works before a job runs.
+
+**Expected**
+
+- Settings → **Destination credentials**: add, rotate and revoke named
+  secrets (value write-only), showing last rotated, who rotated it, and which
+  templates use it.
+- Designer → Destination: **Authentication** picker (None, Bearer, Basic,
+  API key with header name, OAuth2 client credentials) plus a secret
+  dropdown, and **Test connection**.
+- OAuth2 client credentials: token URL, client id, client secret (as a
+  secret) and scope; token cached and refreshed before expiry; a 401 causes
+  one refresh and retry.
+
+**Acceptance sketch**
+
+1. Without curl, a user stores a token, selects Bearer on a destination,
+   tests the connection and runs a job against a token-protected
+   destination.
+2. Rotating the secret mid-job applies to the next call; revoking it fails
+   the next records with a clear message.
+3. An OAuth2 destination runs a long job across a token expiry without
+   failures.
+
+---
+
+### DEF-014 — Saving in the designer drops destination auth, idempotency header and quota
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` (found in code; not yet reproduced in the browser) |
+| **Severity** | S1 (silently removes authentication and duplicate protection) |
+| **Found** | 2026-10-30, reading `deriveStepJson` while answering the auth question |
+| **Area** | `apps/web/app/templates/[id]/page.tsx` (`deriveStepJson`) |
+
+**What happens**
+
+When the designer saves a version, it rebuilds each step's destination from
+scratch, from the fields shown on screen only:
+
+```ts
+const destination: Destination = { type: "http", method: step.method, url: step.url };
+// + pathParams, queryParams, headers taken from the canvas
+```
+
+Destination settings that the designer does not show (`auth`,
+`idempotencyHeader`, `quota`, and anything else set through the API or a
+release bundle) are not carried over. So a template that had
+`"auth": {"type": "bearer", "secretRef": "crs_token"}` loses it the first
+time someone moves a field in the designer and clicks **Save version**.
+Every call of the next job is then sent without a token (401s), or, worse,
+without its idempotency header, which removes the protection against
+duplicate records on retries.
+
+**Expected**
+
+Saving keeps every destination setting the designer does not edit
+(merge onto the loaded destination, not rebuild). Settings the designer can
+show (auth after DEF-013) are edited explicitly. A save that would remove a
+setting says so before saving.
+
+**Acceptance sketch**
+
+1. Create a template with `auth`, `idempotencyHeader` and `quota` through
+   the API, open it in the designer, move one field, save: all three are
+   still present in the new version.
+2. A designer round-trip (load, save without changes) produces an
+   identical destination block.
+
+---
+
+### DEF-015 — Audit trail is recorded but cannot be viewed, shows no changes, and has gaps
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (compliance and cutover sign-off need "who did what, when, and what changed") |
+| **Found** | 2026-10-30, product owner question; checked the `audit_log` table on the local stack and the API code |
+| **Area** | `apps/api/src/security/audit.rs`, `audit_log` table, routes, web |
+
+**What exists**
+
+The API writes an `audit_log` row (organization, actor, entity, id, action,
+before/after JSON, time) for most changes: job start, cancel, retry and
+retry-failed; template create, new version, publish and delete; schedules;
+plans and plan runs; campaigns; packages; connectors; destination secrets
+(names only); source corrections and correction retries; exception assign,
+resolve and reopen; reconciliation; notification channels and settings;
+OpenAPI specs; LLM config; release export, import, approve and activate.
+Jobs also store `created_by`. Example from this stack: `job 4 create` and
+`job 4 cancel` by user 2 at 14:54 and 15:01 on 24 Oct.
+
+**What is wrong or missing**
+
+- **No way to see it**: there is no audit API endpoint and no screen. It is
+  only readable with SQL.
+- **"What was updated" is not shown**: a template `create_version` stores the
+  whole new version as `after_json` with no `before_json`, so nobody can see
+  which fields or mappings changed without comparing two versions by hand.
+- **Actor is a bare user id** (`"2"`), not a name or email, and is not kept
+  if the user is later deleted.
+- **Gaps**: job **pause and resume** are not audited; logins and failed
+  logins are not recorded; file uploads are not recorded; users created with
+  the `migration-admin` CLI are not audited.
+- **Not tamper-evident**: rows can be updated or deleted by anyone with
+  database access; there is no retention setting or export.
+
+**Expected**
+
+- An **Activity / Audit** page (admin, and per object: job, template,
+  release) listing who, what, when, filterable by person, object and date,
+  paginated (no scroll, DEF-010), with CSV export.
+- Template and plan changes shown as a **readable diff** ("mapping
+  `last_name → profile.lastName`: added Upper case").
+- Actor recorded as name + email at the time of the action.
+- Pause/resume, logins (success and failure), uploads and CLI user
+  management audited.
+- Append-only storage (no update/delete grants for the app role, or a hash
+  chain), with a retention setting.
+
+**Acceptance sketch**
+
+1. An operator pauses and resumes a job; the job's Activity tab shows both
+   with name and time.
+2. A designer changes one mapping and publishes; the template's history
+   shows that exact change.
+3. An auditor exports last month's activity for a campaign as CSV without
+   SQL access.
+
+---
+
+### DEF-016 — No way to choose an older template version, set it active, or re-run a job
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` (design proposed) |
+| **Severity** | S2 (no rollback when a new version is wrong; re-runs need a re-upload) |
+| **Found** | 2026-10-30, product owner question "can I set the template to version 1 and rerun the job?" |
+| **Area** | `apps/api/src/routes/templates.rs` (list query), `apps/api/src/admission.rs`, `apps/web/app/jobs/new/page.tsx`, template pages |
+
+**How it works today**
+
+- Every saved version is its own row (`template_key` + `version`) and is
+  never edited after publishing. Publishing v4 does **not** unpublish v1–v3.
+- A job pins the exact template id and version it started with
+  (`rule_template_id`, `rule_template_version`).
+- The API accepts **any published version** for a new job
+  (`admit_template` only requires `published`), so a v1 run is possible
+  with curl if you know v1's template id. An unpublished old version can be
+  published later.
+
+**What is missing**
+
+- **No "active version"**: "latest published wins" implicitly. There is no
+  way to say "use v1 again" (rollback) and have uploads, schedules and plans
+  follow it.
+- **Start a job only offers the newest published version** of each template
+  (`GET /rule-templates?published=true` returns one row per template, the
+  latest), so older versions cannot be chosen in the UI.
+- **No "Run again"**: to re-run a file with the same or another version, the
+  user has to upload the file again. There is no button on a job, and no
+  warning that re-sending creates duplicates unless the destination honours
+  idempotency keys.
+- **No version history screen** showing what changed between versions and
+  which jobs used each one.
+
+**Expected**
+
+- Each template has an explicit **active version**, changed with
+  "Make vN active" (reason required, recorded in Activity). Uploads,
+  schedules and plans use the active version. Running jobs keep theirs.
+- A **Versions** tab: all versions with status (draft, published, active),
+  author, a readable change summary, and the jobs that used each one.
+- **Run again with vN**: pick a file from an earlier job (or upload), test
+  or full run, with a duplicate warning.
+
+**Acceptance sketch**
+
+1. With v1–v4 published, a designer makes v1 active; the next upload and the
+   next scheduled run use v1; a job already running on v4 finishes on v4.
+2. From job #48 (v3), "Run again with v1" starts a new job on the same file
+   without uploading it again; Activity records who did it.
+3. The Versions tab shows v3's changes from v2 and the jobs that ran on v3.

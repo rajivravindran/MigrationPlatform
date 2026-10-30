@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Template designer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">DEVELOPMENT</span>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">AD</span>
+      admin · Designer
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+        <a href="#" style="{{ n.style }}">{{ n.label }}</a>
+      </sc-for>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 16px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+
+      <div style="display: flex; align-items: center; gap: 12px; flex-shrink: 0">
+        <div>
+          <div style="font-size: 12px; color: #64748b"><a href="#">Templates</a> › CRS Guest Migration</div>
+          <div style="display: flex; align-items: baseline; gap: 10px">
+            <h1 style="margin: 0; font-size: 24px; font-weight: 600">CRS Guest Migration</h1>
+            <span style="font-size: 12px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 999px; padding: 2px 8px">Draft v4 · unsaved</span>
+          </div>
+        </div>
+        <div style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+          <span style="font-size: 12px; color: #475569; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 10px; background: #ffffff">Sample: crs_guests.csv · record <strong>1</strong> of 8</span>
+          <button type="button" aria-label="Previous sample record" style="font-size: 13px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">‹</button>
+          <button type="button" aria-label="Next sample record" style="font-size: 13px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">›</button>
+          <button type="button" style="font-size: 13px; padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Save version</button>
+          <button type="button" style="font-size: 13px; font-weight: 600; padding: 8px 14px; border: 1px solid #2a4fbf; border-radius: 6px; background: #2a4fbf; color: #ffffff; cursor: pointer">Publish</button>
+        </div>
+      </div>
+
+      <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 12px">
+
+        <section aria-label="Field pipelines" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+          <div role="tablist" style="display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid #e2e8f0; flex-shrink: 0">
+            <sc-for list="{{ steps }}" as="s" hint-placeholder-count="2">
+              <button type="button" role="tab" onClick="{{ s.pick }}" style="{{ s.style }}">{{ s.label }}</button>
+            </sc-for>
+            <button type="button" style="font-size: 13px; padding: 10px 12px; border: 0; background: transparent; color: #2a4fbf; cursor: pointer">+ Call</button>
+            <span style="margin-left: auto; font-size: 12px; color: #64748b">POST Mock CRS /v1/guests</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 170px minmax(0, 1fr) 190px; gap: 12px; padding: 6px 16px; font-size: 12px; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; flex-shrink: 0">
+            <span>From the file</span><span>Transformations, in order · value after each step</span><span>Sent to CRS as</span>
+          </div>
+
+          <div style="flex: 1; min-height: 0; display: flex; flex-direction: column">
+            <sc-for list="{{ rows }}" as="r" hint-placeholder-count="8">
+              <div style="{{ r.rowStyle }}">
+                <button type="button" onClick="{{ r.pickRow }}" style="text-align: left; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; padding: 5px 8px; cursor: pointer; min-width: 0">
+                  <span style="display: block; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 12px; font-weight: 600">{{ r.source }}</span>
+                  <span style="display: block; font-size: 12px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.sample }}</span>
+                </button>
+                <div style="display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: nowrap; overflow: hidden">
+                  <sc-for list="{{ r.steps }}" as="t" hint-placeholder-count="2">
+                    <span style="color: #94a3b8; font-size: 14px" aria-hidden="true">→</span>
+                    <button type="button" onClick="{{ t.pick }}" style="{{ t.style }}">
+                      <span style="display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600"><span style="{{ t.tagStyle }}">{{ t.tag }}</span>{{ t.name }}</span>
+                      <span style="display: block; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 11.5px; color: #047857; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px">{{ t.out }}</span>
+                    </button>
+                  </sc-for>
+                  <span style="color: #94a3b8; font-size: 14px" aria-hidden="true">→</span>
+                  <button type="button" onClick="{{ r.addStep }}" aria-label="Add a transformation" style="font-size: 12px; padding: 6px 10px; border: 1px dashed #94a3b8; border-radius: 8px; background: #ffffff; color: #475569; cursor: pointer; white-space: nowrap">+ Step</button>
+                </div>
+                <div style="border: 1px solid #c7d7fb; border-radius: 8px; background: #eef5ff; padding: 5px 8px; min-width: 0">
+                  <span style="display: block; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 12px; font-weight: 600; color: #22409f">{{ r.dest }}</span>
+                  <span style="display: block; font-size: 12px; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.final }}</span>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+
+          <div style="flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-top: 1px solid #e2e8f0; font-size: 12px; color: #475569">
+            <button type="button" style="font-size: 13px; padding: 6px 12px; border: 1px dashed #94a3b8; border-radius: 6px; background: #ffffff; cursor: pointer">+ Map a field</button>
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #eef5ff; border: 1px solid #c7d7fb"></span>Built-in</span>
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #f5f3ff; border: 1px solid #c4b5fd"></span>Python</span>
+            <span style="margin-left: auto; color: #047857; font-weight: 600">All 8 sample records pass</span>
+          </div>
+        </section>
+
+        <section aria-label="Step settings and library" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+          <div role="tablist" style="display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid #e2e8f0; flex-shrink: 0">
+            <sc-for list="{{ panels }}" as="p" hint-placeholder-count="2">
+              <button type="button" role="tab" onClick="{{ p.pick }}" style="{{ p.style }}">{{ p.label }}</button>
+            </sc-for>
+          </div>
+
+          <sc-if value="{{ showEditor }}" hint-placeholder-val="{{ true }}">
+            <div style="flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <span style="{{ sel.tagStyle }}">{{ sel.tag }}</span>
+                <span style="font-size: 15px; font-weight: 600">{{ sel.name }}</span>
+                <span style="margin-left: auto; font-size: 12px; color: #64748b">{{ sel.field }}</span>
+              </div>
+              <div style="font-size: 12.5px; color: #475569">{{ sel.about }}</div>
+
+              <sc-if value="{{ sel.isPython }}" hint-placeholder-val="{{ true }}">
+                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #475569">
+                  <span>From <strong style="color: #0f172a">{{ sel.lib }}</strong></span>
+                  <label style="display: flex; align-items: center; gap: 4px; margin-left: auto">Version
+                    <select style="font-family: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>{{ sel.version }}</option><option>latest</option></select>
+                  </label>
+                </div>
+                <pre style="margin: 0; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 11.5px; line-height: 1.5; background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 10px 12px; white-space: pre; overflow: hidden">{{ sel.code }}</pre>
+              </sc-if>
+
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <div style="font-size: 12px; font-weight: 600; color: #334155">{{ sel.paramsTitle }}</div>
+                <sc-for list="{{ sel.params }}" as="a" hint-placeholder-count="1">
+                  <label style="display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 12.5px; color: #475569">{{ a.label }}
+                    <input value="{{ a.value }}" style="font-family: 'JetBrains Mono', Menlo, monospace; font-size: 12.5px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px">
+                  </label>
+                </sc-for>
+              </div>
+
+              <div>
+                <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 2px"><span>Tested on your sample file</span><span style="{{ sel.resultStyle }}">{{ sel.result }}</span></div>
+                <table style="width: 100%; border-collapse: collapse; font-size: 12px">
+                  <tbody>
+                    <sc-for list="{{ sel.tests }}" as="x" hint-placeholder-count="3">
+                      <tr style="border-top: 1px solid #f1f5f9">
+                        <td style="padding: 5px 6px 5px 0; font-family: 'JetBrains Mono', Menlo, monospace; color: #64748b">{{ x.before }}</td>
+                        <td style="padding: 5px 4px; color: #94a3b8" aria-hidden="true">→</td>
+                        <td style="{{ x.afterStyle }}">{{ x.after }}</td>
+                      </tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </div>
+
+              <div style="margin-top: auto; display: flex; gap: 8px">
+                <sc-if value="{{ sel.isPython }}" hint-placeholder-val="{{ true }}">
+                  <button type="button" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Edit code</button>
+                </sc-if>
+                <button type="button" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Move earlier</button>
+                <button type="button" style="margin-left: auto; font-size: 13px; padding: 7px 12px; border: 1px solid #fecdd3; border-radius: 6px; background: #ffffff; color: #be123c; cursor: pointer">Remove step</button>
+              </div>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ showLibrary }}" hint-placeholder-val="{{ false }}">
+            <div style="flex: 1; min-height: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px">
+              <div style="font-size: 12.5px; color: #475569">Adding a step to <strong style="color: #0f172a; font-family: 'JetBrains Mono', Menlo, monospace">{{ selField }}</strong>. Click one to add it.</div>
+              <input type="search" aria-label="Search transformations" placeholder="Search: phone, date, country…" style="font-family: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px">
+              <div style="display: flex; gap: 8px">
+                <button type="button" style="flex: 1; font-size: 13px; font-weight: 600; padding: 8px 10px; border: 1px solid #7c3aed; border-radius: 6px; background: #f5f3ff; color: #5b21b6; cursor: pointer">Import .py file</button>
+                <button type="button" style="flex: 1; font-size: 13px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Write a new function</button>
+              </div>
+              <sc-for list="{{ library }}" as="g" hint-placeholder-count="3">
+                <div>
+                  <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 600; color: #334155; margin: 2px 0 4px"><span>{{ g.title }}</span><span style="font-weight: 400; color: #64748b">{{ g.meta }}</span></div>
+                  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+                    <sc-for list="{{ g.items }}" as="i" hint-placeholder-count="4">
+                      <button type="button" style="{{ i.style }}">
+                        <span style="display: block; font-size: 12.5px; font-weight: 600">{{ i.name }}</span>
+                        <span style="display: block; font-size: 11.5px; color: #64748b">{{ i.hint }}</span>
+                      </button>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { call: 0, row: 4, step: 0, panel: 'editor' };
+  }
+  renderVals() {
+    const B = (name, out, params, about, tests) => ({ kind: 'builtin', name, out, params: params || [], about, tests });
+    const P = (name, out, params, about, tests, lib, version, code) => ({ kind: 'python', name, out, params, about, tests, lib, version, code });
+    const T = (before, after, bad) => ({ before, after, bad: !!bad });
+    const PHONE_CODE = [
+      'def normalize_phone(value, row, default_country="PT"):',
+      '    """Phone number in E.164, e.g. +351912345678."""',
+      '    digits = re.sub(r"[^0-9+]", "", value or "")',
+      '    if digits.startswith("00"):',
+      '        digits = "+" + digits[2:]',
+      '    if not digits.startswith("+"):',
+      '        cc = row.get("country") or default_country',
+      '        digits = DIAL_CODES[cc] + digits.lstrip("0")',
+      '    return digits'
+    ].join('\n');
+    const NAME_CODE = [
+      'def full_name(value, row, order="first last"):',
+      '    """Display name built from the name columns."""',
+      '    first = (row.get("first_name") or "").strip().title()',
+      '    last = (row.get("last_name") or "").strip().title()',
+      '    parts = [first, last] if order == "first last" else [last, first]',
+      '    return " ".join(p for p in parts if p)'
+    ].join('\n');
+    const CALLS = [
+      { name: 'createGuest', rows: [
+        { source: 'guest_id', sample: 'G1001', dest: 'external_id', steps: [] },
+        { source: 'first_name', sample: '" ana "', dest: 'profile.firstName', steps: [
+          B('Trim spaces', '"ana"', [{ label: 'Characters', value: 'spaces' }], 'Removes spaces at the start and end.', [T('" ana "', '"ana"'), T('"Kenji"', '"Kenji"'), T('"  priya"', '"priya"')]),
+          B('Title case', 'Ana', [], 'First letter of each word upper case, the rest lower case.', [T('ana', 'Ana'), T('KENJI', 'Kenji'), T("o'brien", "O'Brien")])
+        ] },
+        { source: 'last_name', sample: 'Silva', dest: 'profile.lastName', steps: [
+          B('Upper case', 'SILVA', [], 'Every letter upper case.', [T('Silva', 'SILVA'), T("O'Brien", "O'BRIEN"), T('Tanaka', 'TANAKA')])
+        ] },
+        { source: 'first_name, last_name', sample: 'ana · Silva', dest: 'profile.displayName', steps: [
+          P('full_name', 'Ana Silva', [{ label: 'order', value: 'first last' }], 'Builds a display name from both name columns.', [T('ana · Silva', 'Ana Silva'), T('KENJI · Tanaka', 'Kenji Tanaka'), T('liam · o\'brien', "Liam O'Brien")], 'Hotel data helpers', 'v1.2', NAME_CODE)
+        ] },
+        { source: 'phone', sample: '+351 912 345 678', dest: 'contact.phone', steps: [
+          P('normalize_phone', '+351912345678', [{ label: 'default_country', value: 'PT' }], 'Turns any phone format into E.164, using the row’s country when the number has no country code.', [T('+351 912 345 678', '+351912345678'), T('090-1234-5678 (JP)', '+819012345678'), T('n/a', 'error: no digits', true)], 'Hotel data helpers', 'v1.2', PHONE_CODE)
+        ] },
+        { source: 'email', sample: ' Ana.Silva@Example.com', dest: 'contact.email', steps: [
+          B('Trim spaces', 'Ana.Silva@Example.com', [{ label: 'Characters', value: 'spaces' }], 'Removes spaces at the start and end.', [T('" Ana.Silva@Example.com"', 'Ana.Silva@Example.com'), T('kenji@x.jp', 'kenji@x.jp'), T('priya@x.in ', 'priya@x.in')]),
+          B('Lower case', 'ana.silva@example.com', [], 'Every letter lower case.', [T('Ana.Silva@Example.com', 'ana.silva@example.com'), T('KENJI@X.JP', 'kenji@x.jp'), T('priya@x.in', 'priya@x.in')])
+        ] },
+        { source: 'country', sample: 'Portugal', dest: 'address.countryCode', steps: [
+          B('Look up code', 'PT', [{ label: 'Table', value: 'Countries → ISO 3166 (built-in)' }, { label: 'If not found', value: 'fail the record' }], 'Replaces a country name with its two-letter ISO code.', [T('Portugal', 'PT'), T('Japan', 'JP'), T('Atlantis', 'not found → record fails', true)])
+        ] },
+        { source: 'loyalty_tier', sample: 'GOLD', dest: 'loyalty.tier', steps: [
+          B('Map values', 'Gold', [{ label: 'Pairs', value: 'GOLD=Gold, PLATINUM=Platinum, NONE=(empty)' }], 'Replaces each listed value with another.', [T('GOLD', 'Gold'), T('PLATINUM', 'Platinum'), T('NONE', '(empty)')])
+        ] }
+      ] },
+      { name: 'createReservation', rows: [
+        { source: 'guest_id', sample: 'G1001', dest: 'external_id', steps: [] },
+        { source: 'createGuest → id', sample: 'gues_000001', dest: 'guestId', steps: [] },
+        { source: 'arrival_date', sample: '2026-11-14', dest: 'stay.arrival', steps: [
+          B('Format date', '14/11/2026', [{ label: 'From', value: 'YYYY-MM-DD' }, { label: 'To', value: 'DD/MM/YYYY' }], 'Reads a date in one format and writes it in another.', [T('2026-11-14', '14/11/2026'), T('2026-11-20', '20/11/2026'), T('14 Nov', 'error: not YYYY-MM-DD', true)])
+        ] },
+        { source: 'departure_date', sample: '2026-11-17', dest: 'stay.departure', steps: [
+          B('Format date', '17/11/2026', [{ label: 'From', value: 'YYYY-MM-DD' }, { label: 'To', value: 'DD/MM/YYYY' }], 'Reads a date in one format and writes it in another.', [T('2026-11-17', '17/11/2026'), T('2026-11-22', '22/11/2026'), T('2026-12-05', '05/12/2026')])
+        ] },
+        { source: 'room_type', sample: 'DLX-KING', dest: 'stay.roomType', steps: [
+          B('Map values', 'Deluxe King', [{ label: 'Pairs', value: 'DLX-KING=Deluxe King, STE-JR=Junior Suite, …' }], 'Replaces each listed value with another.', [T('DLX-KING', 'Deluxe King'), T('STE-JR', 'Junior Suite'), T('STD-TWIN', 'Standard Twin')])
+        ] },
+        { source: 'adults', sample: '"2"', dest: 'stay.adults', steps: [
+          B('Convert to number', '2', [{ label: 'Type', value: 'whole number' }], 'Turns text into a number.', [T('"2"', '2'), T('"1"', '1'), T('"two"', 'error: not a number', true)])
+        ] }
+      ] }
+    ];
+
+    const call = CALLS[this.state.call];
+    const rowIdx = Math.min(this.state.row, call.rows.length - 1);
+    const tagStyle = (k) => 'font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; padding: 1px 5px; border-radius: 4px; ' + (k === 'python' ? 'background: #ede9fe; color: #5b21b6' : 'background: #dbe6fd; color: #22409f');
+    const stepStyle = (k, on) => 'text-align: left; min-width: 0; max-width: 200px; padding: 5px 8px; border-radius: 8px; cursor: pointer; ' +
+      (k === 'python' ? 'background: #f5f3ff; border: 1px solid #c4b5fd' : 'background: #f7f9ff; border: 1px solid #c7d7fb') +
+      (on ? '; outline: 2px solid #2a4fbf; outline-offset: 1px' : '');
+    const rows = call.rows.map((r, i) => ({
+      source: r.source, sample: r.sample, dest: r.dest,
+      final: r.steps.length ? r.steps[r.steps.length - 1].out : r.sample,
+      rowStyle: 'display: grid; grid-template-columns: 170px minmax(0, 1fr) 190px; gap: 12px; align-items: center; padding: 7px 16px; border-bottom: 1px solid #f1f5f9; background: ' + (i === rowIdx ? '#f8faff' : '#ffffff'),
+      pickRow: () => this.setState({ row: i, step: 0, panel: call.rows[i].steps.length ? 'editor' : 'library' }),
+      addStep: () => this.setState({ row: i, panel: 'library' }),
+      steps: r.steps.map((s, j) => ({
+        name: s.name, out: s.out, tag: s.kind === 'python' ? 'PY' : 'FX', tagStyle: tagStyle(s.kind),
+        style: stepStyle(s.kind, i === rowIdx && j === this.state.step && this.state.panel === 'editor'),
+        pick: () => this.setState({ row: i, step: j, panel: 'editor' })
+      }))
+    }));
+
+    const row = call.rows[rowIdx];
+    const st = row.steps[Math.min(this.state.step, Math.max(0, row.steps.length - 1))];
+    const sel = st ? {
+      name: st.name, tag: st.kind === 'python' ? 'PY' : 'FX', tagStyle: tagStyle(st.kind), isPython: st.kind === 'python',
+      field: row.source + ' → ' + row.dest, about: st.about, lib: st.lib || '', version: st.version || '', code: st.code || '',
+      paramsTitle: st.params.length ? (st.kind === 'python' ? 'Settings (from the function’s parameters)' : 'Settings') : 'No settings',
+      params: st.params,
+      tests: st.tests.map((x) => ({ before: x.before, after: x.after, afterStyle: 'padding: 5px 0; font-family: \'JetBrains Mono\', Menlo, monospace; color: ' + (x.bad ? '#be123c' : '#047857') })),
+      result: st.tests.some((x) => x.bad) ? '7 of 8 records pass · 1 error' : '8 of 8 records pass',
+      resultStyle: 'font-weight: 600; color: ' + (st.tests.some((x) => x.bad) ? '#be123c' : '#047857')
+    } : { name: '', tag: '', tagStyle: '', isPython: false, field: '', about: '', lib: '', version: '', code: '', paramsTitle: '', params: [], tests: [], result: '', resultStyle: '' };
+
+    const item = (name, hint, k) => ({ name, hint, style: 'text-align: left; padding: 6px 8px; border-radius: 8px; cursor: pointer; ' + (k === 'python' ? 'background: #f5f3ff; border: 1px solid #c4b5fd' : 'background: #f7f9ff; border: 1px solid #c7d7fb') });
+    const library = [
+      { title: 'Python · Hotel data helpers', meta: 'v1.2 · shared by your team · used in 4 templates', items: [
+        item('normalize_phone', 'any format → E.164', 'python'), item('full_name', 'first + last → display', 'python'),
+        item('iso_country', 'name or code → ISO', 'python'), item('split_address', 'one line → street, city', 'python')
+      ] },
+      { title: 'Python · Finance helpers', meta: 'v0.9 · imported from finance_utils.py', items: [
+        item('to_minor_units', '12.50 → 1250', 'python'), item('fx_convert', 'amount + currency → EUR', 'python')
+      ] },
+      { title: 'Built-in', meta: 'no code needed', items: [
+        item('Trim spaces', 'remove outer spaces', 'builtin'), item('Upper / lower / title case', 'change letter case', 'builtin'),
+        item('Format date', '2026-11-14 → 14/11/2026', 'builtin'), item('Map values', 'GOLD → Gold', 'builtin'),
+        item('Join fields', 'first + last name', 'builtin'), item('Default if empty', 'fill blanks', 'builtin')
+      ] }
+    ];
+
+    const tabStyle = (on) => 'font-size: 14px; padding: 10px 12px; border: 0; background: transparent; cursor: pointer; margin-bottom: -1px; border-bottom: 2px solid ' + (on ? '#2a4fbf; color: #0f172a; font-weight: 600' : 'transparent; color: #64748b');
+    const steps = CALLS.map((c, i) => ({ label: (i + 1) + ' · ' + c.name, style: tabStyle(this.state.call === i), pick: () => this.setState({ call: i, row: 0, step: 0, panel: 'library' }) }));
+    const panels = [['editor', 'Step settings'], ['library', 'Add a transformation']].map(([id, label]) => ({ label, style: tabStyle(this.state.panel === id), pick: () => this.setState({ panel: id }) }));
+    const navStyle = (on) => 'display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; ' + (on ? 'background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb' : 'color: #334155; border: 1px solid transparent');
+    const nav = ['Overview', 'Templates', 'Python library', 'Jobs', 'Sources', 'Releases'].map((label) => ({ label, style: navStyle(label === 'Templates') }));
+
+    return {
+      nav, steps, rows, panels, sel, library,
+      selField: row.source + ' → ' + row.dest,
+      showEditor: this.state.panel === 'editor' && !!st,
+      showLibrary: this.state.panel === 'library' || !st
+    };
+  }
+}
+</script>
+</body>
+</html>

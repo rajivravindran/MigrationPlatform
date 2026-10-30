@@ -1,0 +1,98 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Designer.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Designer · Template with transformations",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Exceptions.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Operator · Exceptions grouped by cause",
+      "w": 1440,
+      "x": 3040,
+      "y": 1020
+    },
+    "Executive.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Executive · Campaign overview (read-only)",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Operator · Running migration",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Migrations.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Operator · Jobs (running in parallel + history)",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Activity.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Admin · Activity (audit trail)",
+      "w": 1440,
+      "x": 0,
+      "y": 2040
+    },
+    "Versions.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Designer · Template versions (make active, run again)",
+      "w": 1440,
+      "x": 1520,
+      "y": 2040
+    },
+    "Start.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Operator · Upload a file (from Jobs)",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-10-24T15:30:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "note-bqlgek": {
+      "text": "Didnt like this page at all why should a template be shown. the job tab sould only show teh jobs that were run or running and a button to manually upload a csv or xml or json or .tar.gz to process and based on scenario a drop to select the template",
+      "w": 240,
+      "x": 730,
+      "y": 1048
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Executive.dc.html",
+    "Migrations.dc.html",
+    "Start.dc.html",
+    "Designer.dc.html",
+    "Exceptions.dc.html",
+    "Activity.dc.html",
+    "Versions.dc.html"
+  ],
+  "pages": [],
+  "title": "Migration monitor — no-scroll layout"
+}

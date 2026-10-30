@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Activity</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">PRODUCTION</span>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">AD</span>
+      admin · Administrator
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+        <a href="#" style="{{ n.style }}">{{ n.label }}</a>
+      </sc-for>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+
+      <div style="display: flex; align-items: flex-end; gap: 16px; flex-shrink: 0">
+        <div>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 600">Activity</h1>
+          <div style="font-size: 13px; color: #475569">Who did what, and what changed. Append-only · kept 7 years · every job, template and release has its own Activity tab too.</div>
+        </div>
+        <button type="button" style="margin-left: auto; font-size: 13px; padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Export CSV</button>
+      </div>
+
+      <div style="flex-shrink: 0; display: flex; align-items: center; gap: 10px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; font-size: 13px; color: #475569">
+        <label style="display: flex; align-items: center; gap: 6px">Who
+          <select style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>Everyone</option><option>admin</option><option>Dana Designer</option><option>Riya Ops</option></select>
+        </label>
+        <label style="display: flex; align-items: center; gap: 6px">Item
+          <select style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>All items</option><option>Jobs</option><option>Templates</option><option>Credentials</option><option>Releases</option><option>Sign-ins</option></select>
+        </label>
+        <label style="display: flex; align-items: center; gap: 6px">When
+          <select style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>Today</option><option>Last 7 days</option><option>Last 30 days</option><option>Custom…</option></select>
+        </label>
+        <div style="display: flex; gap: 6px; margin-left: 6px">
+          <sc-for list="{{ chips }}" as="c" hint-placeholder-count="4">
+            <button type="button" onClick="{{ c.pick }}" style="{{ c.style }}">{{ c.label }}</button>
+          </sc-for>
+        </div>
+        <input type="search" aria-label="Search activity" placeholder="Search: job #48, crs_token…" style="margin-left: auto; font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; width: 220px">
+      </div>
+
+      <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 12px">
+
+        <section aria-label="Activity list" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+            <thead>
+              <tr style="text-align: left; color: #64748b; font-size: 12px; background: #f8fafc">
+                <th style="padding: 8px 16px; font-weight: 600">When</th>
+                <th style="padding: 8px 12px; font-weight: 600">Who</th>
+                <th style="padding: 8px 12px; font-weight: 600">What happened</th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{ rows }}" as="r" hint-placeholder-count="11">
+                <tr onClick="{{ r.pick }}" style="{{ r.rowStyle }}">
+                  <td style="padding: 8px 16px; color: #475569; white-space: nowrap; font-variant-numeric: tabular-nums">{{ r.when }}</td>
+                  <td style="padding: 8px 12px; white-space: nowrap"><div>{{ r.who }}</div><div style="font-size: 11.5px; color: #64748b">{{ r.role }}</div></td>
+                  <td style="padding: 8px 12px"><span style="{{ r.tagStyle }}">{{ r.tag }}</span> {{ r.text }}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+          <div style="margin-top: auto; flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-top: 1px solid #e2e8f0; font-size: 13px; color: #475569">
+            <span>Showing 1–11 of 2,418 today</span>
+            <div style="margin-left: auto; display: flex; align-items: center; gap: 6px">
+              <button type="button" style="font-size: 13px; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Previous</button>
+              <span style="padding: 0 6px">Page 1 of 220</span>
+              <button type="button" style="font-size: 13px; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Next</button>
+            </div>
+          </div>
+        </section>
+
+        <section aria-label="Details" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden">
+          <div style="display: flex; align-items: center; gap: 8px"><span style="{{ sel.tagStyle }}">{{ sel.tag }}</span><span style="font-size: 15px; font-weight: 600">{{ sel.title }}</span></div>
+          <div style="display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 12.5px">
+            <span style="color: #64748b">Who</span><span>{{ sel.whoFull }}</span>
+            <span style="color: #64748b">When</span><span>{{ sel.whenFull }}</span>
+            <span style="color: #64748b">Item</span><a href="#">{{ sel.item }}</a>
+            <span style="color: #64748b">From</span><span>{{ sel.from }}</span>
+          </div>
+          <div style="font-size: 12px; font-weight: 600; color: #334155; border-top: 1px solid #f1f5f9; padding-top: 10px">{{ sel.changesTitle }}</div>
+          <sc-for list="{{ sel.changes }}" as="c" hint-placeholder-count="3">
+            <div style="font-size: 12.5px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px">
+              <div style="font-weight: 600; margin-bottom: 4px">{{ c.what }}</div>
+              <div style="display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 2px 8px; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 11.5px">
+                <span style="color: #be123c">before</span><span style="color: #be123c; background: #fff1f2; padding: 0 4px; border-radius: 3px">{{ c.before }}</span>
+                <span style="color: #047857">after</span><span style="color: #047857; background: #ecfdf5; padding: 0 4px; border-radius: 3px">{{ c.after }}</span>
+              </div>
+            </div>
+          </sc-for>
+          <div style="margin-top: auto; font-size: 11.5px; color: #64748b">Entry #{{ sel.id }} · chained to the previous entry (tamper-evident)</div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { sel: 1, filter: 'all' };
+  }
+  renderVals() {
+    const TAG = {
+      Job: 'background: #eef5ff; color: #22409f',
+      Template: 'background: #f5f3ff; color: #5b21b6',
+      Credential: 'background: #fffbeb; color: #b45309',
+      Release: 'background: #ecfdf5; color: #047857',
+      'Sign-in': 'background: #f1f5f9; color: #334155',
+      Exception: 'background: #fff1f2; color: #be123c'
+    };
+    const tagStyle = (t) => 'font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; margin-right: 4px; ' + TAG[t];
+    const C = (what, before, after) => ({ what, before, after });
+    const E = [
+      { id: 24187, when: '15:01', who: 'admin', role: 'Administrator', tag: 'Job', text: 'Cancelled job #46 Loyalty accounts at 37,800 of 180,000 records', item: 'Job #46', from: 'Web · 10.0.4.21',
+        changes: [C('Status', 'running', 'cancelled'), C('Reason given', '—', 'Wrong file version uploaded')] },
+      { id: 24186, when: '14:58', who: 'Dana Designer', role: 'Designer', tag: 'Template', text: 'Published CRS Guest Migration v3 (3 mapping changes)', item: 'CRS Guest Migration v3', from: 'Web · 10.0.4.33',
+        changes: [C('last_name → profile.lastName', 'no transformation', 'Upper case'), C('phone → contact.phone', 'no transformation', 'normalize_phone (Hotel data helpers v1.2), default_country = "PT"'), C('Speed', 'one record at a time', '16 records in parallel')] },
+      { id: 24185, when: '14:56', who: 'Riya Ops', role: 'Operator', tag: 'Exception', text: 'Retried 98 records “429 · rate limited” in jobs #47, #48', item: 'Exceptions · 429 group', from: 'Web · 10.0.4.40',
+        changes: [C('98 records', 'failed', 'queued for retry'), C('Reason given', '—', 'Destination recovered after 14:57 slowdown')] },
+      { id: 24184, when: '14:54', who: 'admin', role: 'Administrator', tag: 'Job', text: 'Started job #48 CRS Guest Migration v3 on crs_guests_full.csv (20,000 records)', item: 'Job #48', from: 'Web · 10.0.4.21',
+        changes: [C('Template', '—', 'CRS Guest Migration v3 (active version)'), C('File', '—', 'crs_guests_full.csv · sha256 9f2c…e41a'), C('Run type', '—', 'Full run · campaign CRS cutover — wave 1')] },
+      { id: 24183, when: '14:20', who: 'admin', role: 'Administrator', tag: 'Credential', text: 'Rotated destination credential crs_token (used by 3 templates)', item: 'Credential crs_token', from: 'Web · 10.0.4.21',
+        changes: [C('Value', 'set 2026-09-30 (hidden)', 'new value (hidden)'), C('Type', 'Bearer', 'Bearer')] },
+      { id: 24182, when: '13:40', who: 'admin', role: 'Administrator', tag: 'Job', text: 'Paused job #46 Loyalty accounts', item: 'Job #46', from: 'Web · 10.0.4.21',
+        changes: [C('Status', 'running', 'paused')] },
+      { id: 24181, when: '13:02', who: 'Jo Approver', role: 'Approver', tag: 'Release', text: 'Approved release R-12 for Production (2 templates, 1 plan)', item: 'Release R-12', from: 'Web · 10.0.9.5',
+        changes: [C('Approval', 'pending', 'approved'), C('Bundle digest', '—', 'sha256 41be…9c07')] },
+      { id: 24180, when: '11:15', who: 'Dana Designer', role: 'Designer', tag: 'Template', text: 'Made CRS Reservations v4 the active version (was v5)', item: 'CRS Reservations', from: 'Web · 10.0.4.33',
+        changes: [C('Active version', 'v5', 'v4'), C('Reason given', '—', 'v5 sends roomType codes CRS rejects; rolling back')] },
+      { id: 24179, when: '09:12', who: 'Riya Ops', role: 'Operator', tag: 'Sign-in', text: 'Signed in', item: 'riya.ops@example.com', from: 'Web · 10.0.4.40',
+        changes: [C('Method', '—', 'password')] },
+      { id: 24178, when: '09:11', who: 'unknown', role: '—', tag: 'Sign-in', text: 'Failed sign-in for riya.ops@example.com (wrong password)', item: 'riya.ops@example.com', from: 'Web · 10.0.4.40',
+        changes: [C('Result', '—', 'rejected · attempt 1 of 5')] },
+      { id: 24177, when: '08:02', who: 'admin', role: 'Administrator', tag: 'Job', text: 'Uploaded loyalty.csv (180,000 records) and started job #46', item: 'Job #46', from: 'Web · 10.0.4.21',
+        changes: [C('File', '—', 'loyalty.csv · 14.2 MB · sha256 c01d…77b2')] }
+    ];
+    const f = this.state.filter;
+    const map = { jobs: 'Job', templates: 'Template', access: ['Credential', 'Sign-in'] };
+    const list = E.filter((e) => f === 'all' || (Array.isArray(map[f]) ? map[f].indexOf(e.tag) >= 0 : e.tag === map[f]));
+    const selIdx = Math.max(0, list.findIndex((e) => e.id === (E[this.state.sel] || E[0]).id));
+    const sel0 = list[selIdx] || list[0];
+    const rows = list.map((e) => ({
+      when: e.when, who: e.who, role: e.role, tag: e.tag, text: e.text, tagStyle: tagStyle(e.tag),
+      rowStyle: 'cursor: pointer; border-top: 1px solid #f1f5f9; background: ' + (e === sel0 ? '#f5f8ff' : '#ffffff'),
+      pick: () => this.setState({ sel: E.indexOf(e) })
+    }));
+    const sel = Object.assign({}, sel0, {
+      tagStyle: tagStyle(sel0.tag), title: sel0.text,
+      whoFull: sel0.who === 'unknown' ? 'unknown user' : sel0.who + ' (' + sel0.role + ')',
+      whenFull: 'Today ' + sel0.when + ':07 UTC',
+      changesTitle: 'What changed'
+    });
+    const chipStyle = (on) => 'font-size: 12.5px; padding: 3px 10px; border-radius: 999px; cursor: pointer; border: 1px solid ' + (on ? '#2a4fbf; background: #eef5ff; color: #22409f; font-weight: 600' : '#e2e8f0; background: #ffffff; color: #475569');
+    const chips = [['all', 'All'], ['jobs', 'Jobs'], ['templates', 'Templates'], ['access', 'Access']].map(([id, label]) => ({ label, style: chipStyle(f === id), pick: () => this.setState({ filter: id }) }));
+    const navStyle = (on) => 'display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; ' + (on ? 'background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb' : 'color: #334155; border: 1px solid transparent');
+    const nav = ['Overview', 'Connections', 'Credentials', 'Templates', 'Releases', 'Activity', 'Settings'].map((label) => ({ label, style: navStyle(label === 'Activity') }));
+    return { nav, chips, rows, sel };
+  }
+}
+</script>
+</body>
+</html>
