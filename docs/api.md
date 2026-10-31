@@ -430,7 +430,80 @@ unchanged):
 | GET    | `/sla-targets`                  | admin/editor/operator | List per-template targets. |
 | PUT    | `/sla-targets/{template_key}`   | admin/editor        | `{ "target_minutes": 1..43200 }`; applies to every version of the template. |
 | DELETE | `/sla-targets/{template_key}`   | admin/editor        | Remove the target. |
-| GET    | `/reports/executive`            | viewer+             | Organization totals from canonical row outcomes (planned, read, processed, failed, unresolved, reconciled, `reconciled_pct` only when every job's size is known), summed committed rows/sec over running jobs, combined ETA (`available` only when every running job has one), hourly committed rows for 24 h, SLA/stall risk, blocked packages and plan runs, notification delivery health. `?campaign_id=` limits jobs, packages and plan runs to one campaign; notification health stays organization-wide. |
+| GET    | `/reports/executive`            | viewer+             | Executive summary, see below. |
+
+### Executive summary (`GET /reports/executive`)
+
+Query: `campaign_id` (limits jobs, packages and plan runs to one campaign;
+notification health stays organization-wide), `objects_page` (1-based,
+default 1), `objects_page_size` (default 8, at most 50), `tz` (IANA zone for
+day and hour buckets; unknown or missing zones fall back to `UTC`).
+
+Totals come from canonical row outcomes (`totals_json`, one outcome per
+source row, so retries never inflate them):
+
+- `rows.planned`: expected rows of every job (a finished job counts its read
+  total); `rows.jobs_without_known_size` jobs are not included, and
+  `*_pct` fields are `null` while any job's size is unknown.
+- `rows.migrated` (= `rows.processed`): rows accepted by the destination;
+  `rows.migrated_pct` of planned.
+- `rows.reconciled`: rows with a `matched` verdict in each job's **current,
+  completed** reconciliation run (`jobs.reconciliation_revision` > 0 and that
+  run's status `completed`; DEF-004). Jobs never reconciled contribute 0;
+  `rows.not_yet_reconciled` = migrated − reconciled. `rows.reconciled_pct`
+  of planned. `rows.completed_clean` keeps the old figure (rows of jobs that
+  finished `succeeded`) under its own name.
+- `rows.failed`, `rows.unresolved`, `rows.needs_attention` (their sum).
+- `jobs`: `total`, `active`, `running`, `paused`, `succeeded`, `failed`,
+  `cancelled`, `reconciled` (jobs with a current completed reconciliation).
+- `forecast`: `{status, completes_at, reason?}`. `complete` (nothing active
+  or waiting; `completes_at` is the last finish), `available` (every running
+  job has an ETA and nothing is queued or waiting), `uncertain` or
+  `unavailable`.
+- `eta`, `throughput.committed_rows_per_sec`, `risk` (SLA and stalls),
+  `packages`, `plan_runs`, `notifications`: as before.
+- `throughput.hourly_committed_rows`: `[{hour, rows}]` for the last 24 h,
+  hours with rows only. `throughput.daily_committed_rows`: exactly 7
+  `[{day: "YYYY-MM-DD", rows, today}]`, oldest first, in `time_zone`.
+  Both come from progress samples (DEF-005): a job's first sample counts
+  from zero when the job started inside the window (from its last earlier
+  sample otherwise), and a finished job adds its final count at
+  `finished_at`, so a job that ended between samples, or before the first,
+  is still counted, never twice.
+- `objects`: what is being migrated, one item per business object
+  (template key), paged: `{items, total, page, page_size}`. Item:
+
+```json
+{
+  "template_key": "rt_guests", "template_id": 12, "name": "CRS guests",
+  "source_pattern": "pms_guests_*.csv", "last_file": "pms_guests_03.csv",
+  "destination_host": "crs.example.com",
+  "jobs": 3, "running_jobs": 1,
+  "planned": 420000, "planned_known": true,
+  "migrated": 300000, "reconciled": 250000, "failed": 12, "unresolved": 0,
+  "migrated_pct": 71.4, "reconciled_pct": 59.5,
+  "status": "running",
+  "finished_at": null,
+  "eta": {"status": "available", "completes_at": "2026-11-12T18:00:00Z"},
+  "waiting_runs": 0, "waiting_reason": null, "next_run_at": null
+}
+```
+
+  `template_id` is the latest version's id; `name` its name;
+  `destination_host` the host of its first destination URL. `source_pattern`
+  is a plan step's file pattern for the template, `last_file` the newest
+  job's file. `status`: `running` (a job is running), `waiting` (queued or
+  paused jobs, or plan runs waiting for prerequisites), `failed` /
+  `cancelled` / `complete` (the newest job's outcome), `scheduled` (only an
+  enabled schedule, included for all campaigns or the default campaign).
+  Running objects sort first, then failed, waiting, scheduled, cancelled,
+  complete.
+- `attention`: `{failed_rows, unresolved_rows, total, items, destination_outages}`;
+  each item `{kind: plan_step|package|records|job, tone: fail|warn, title,
+  detail, href, id?}`, at most 6 (blocked or failed plan steps first, then
+  failed/partial/quarantined packages, records awaiting correction, stalled
+  or at-risk jobs). `destination_outages` is `null`: not derived yet.
+- `time_zone`: the zone the buckets use.
 
 ## Notifications (BL-006 / R14)
 
