@@ -170,15 +170,59 @@ then uploads the results files. See [§11](#how-a-job-reaches-its-final-status).
 
 ## 4. Screens and roles
 
+The sidebar depends on the **workspace** you pick at the bottom of the
+sidebar (your role decides which workspaces you can open). Runs are called
+**Jobs** everywhere: the sidebar item **Jobs**, the **Upload a file** button,
+and **Job #N** on detail pages. Every workspace that shows Templates also
+shows Jobs, so a template you just published is one click from a run.
+
+| Workspace | Sidebar |
+|-----------|---------|
+| Operator, Coordinator | Overview · Plans · Jobs · Exceptions · Packages · Schedules |
+| Designer | Overview · Templates · Python library · Jobs · Sources · Releases |
+| Executive (read-only) | Overview · Campaigns |
+| Administrator | Overview · Connections · Credentials · Templates · Jobs · Releases · Activity · Settings |
+
 | Screen | What you do |
 |--------|-------------|
-| **Overview** | Counts + recent jobs; “set up first migration” checklist |
-| **Templates** | Create, edit mapping, publish a version |
-| **Connectors** | Salesforce / S3 prefix / SFTP / custom HTTP credentials |
-| **Schedules** | Cron + connector → recurring or watched-folder runs |
-| **Jobs** | One-off runs: start, inspect rows, retry, download results |
-| **Batches** | Multi-file archive runs (manifest + stages) |
-| **Settings** | Optional AI mapping provider; license status / start trial |
+| **Overview** | What needs you now in this workspace: counts and recent jobs, paged to the screen |
+| **Templates** | Create, edit mapping, publish a version; **Run** opens Upload a file with the template chosen |
+| **Jobs** | Running jobs first, then history; **Upload a file** starts one |
+| **Packages** | Multi-file archive runs (manifest + stages, `/batches`) |
+| **Plans** | Dependency trees designed up front; files run against their steps |
+| **Connections / Sources** | Salesforce / S3 prefix / SFTP / custom HTTP source connections |
+| **Schedules** | Cron + connection → recurring or watched-folder runs |
+| **Campaigns** | Executive: progress of each campaign; open one to see its overview |
+| **Settings** | Optional AI mapping provider; license status / start trial; notifications |
+
+Pages fit one screen at 1280×800 and larger: long lists are split into pages
+(Previous / Next at the bottom of the panel) or tabs instead of scrolling the
+page. On a phone the page scrolls normally.
+
+### Executive overview
+
+The Executive workspace is **read-only status**; the top bar shows a
+**Read-only view** pill and no page offers a button that changes data. The
+overview, for the campaign chosen in the top bar, shows:
+
+- **Records planned**, **Migrated** (accepted by the destination),
+  **Reconciled**, **Needs attention** (failed + unresolved records) and the
+  **Forecast finish**.
+- **Reconciled** counts only records a reconciliation confirmed: the
+  `matched` rows of each job's current, completed reconciliation run (see
+  11a). A job that finished cleanly but was never reconciled counts as
+  migrated, *not yet reconciled*, so the figure stays at 0% until someone
+  runs a reconciliation.
+- **What is being migrated**: one row per business object (template), with
+  its source file or file pattern, destination host, planned records,
+  migrated and reconciled percentages, status (Complete, Running, Waiting,
+  Scheduled, Failed) and when it finished or its ETA. Open a row to see that
+  template's jobs.
+- **Needs attention**: blocked or failed plan steps and packages with their
+  reason, records awaiting correction and stalled or at-risk jobs.
+- **Records migrated per day** for the last 7 days (or per hour for the last
+  24 hours). Every committed record is counted in the hour it was committed,
+  including jobs that finish between two progress samples.
 
 ### Roles
 
@@ -187,9 +231,10 @@ then uploads the results files. See [§11](#how-a-job-reaches-its-final-status).
 | `admin` | Everything, including users and license trial |
 | `editor` | Templates, connectors, start jobs |
 | `operator` | Run/pause/retry jobs; not template design |
-| `viewer` | Read-only |
+| `viewer` | Read-only: the Executive workspace only, with no action buttons |
 
-The seed user is `admin`.
+Buttons for actions your role cannot take are hidden (the API refuses them
+anyway). The seed user is `admin`.
 
 ---
 
@@ -881,7 +926,7 @@ prefix with `glob: *` or `*.zip`. Watched prefixes outside your
 organization's `orgs/<org id>/` namespace are refused.
 
 Bad archives go to `{prefix}/failed/yyyy/mm/dd/` and show as
-**quarantined** on **Batches**.
+**quarantined** on **Packages**.
 
 ---
 

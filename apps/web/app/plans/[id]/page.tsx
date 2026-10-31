@@ -7,10 +7,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { StageGraph, StageLegend, type GraphNode } from "@/components/dependency/StageGraph";
-import { Chip, type ChipTone } from "@/components/ops";
-import { Breadcrumbs, Button, Card, ErrorState, FormField, Input, LoadingState, PageHeader, Select, formatDateTime } from "@/components/ui";
+import { FitPage, Pager, Panel } from "@/components/layout";
+import { Chip, Tabs, type ChipTone } from "@/components/ops";
+import { Breadcrumbs, Button, ErrorState, FormField, Input, LoadingState, PageHeader, Select, formatDateTime, pageOf, useFitRows } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
-import { layoutStages, type StageState } from "@/lib/package-graph";
+import { type StageState } from "@/lib/package-graph";
+import { useCan } from "@/lib/can";
 import {
   fileKind,
   matchStep,
@@ -24,6 +26,8 @@ import {
 import { environmentLabel } from "@/lib/campaign";
 
 type Template = { id: number; template_key: string; name: string; version: number; schema_json?: { source?: { type?: string } } };
+
+type PlanTab = "progress" | "files" | "run" | "archives";
 
 const LIVE_STATES: StageState[] = ["pending", "waiting", "blocked", "running", "completed", "failed", "cancelled"];
 
@@ -51,6 +55,10 @@ export default function PlanPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["plans", id] }),
     onError: (e) => toast.error(e instanceof Error ? e.message : String(e))
   });
+  const canPlan = useCan("manage_plans");
+  const canRun = useCan("start_job");
+  const [tab, setTab] = useState<PlanTab>("progress");
+  const { ref: graphRef, size: graphHeight } = useFitRows(1, 360);
 
   if (isLoading) return <LoadingState label="Loading plan" />;
   if (error || !data) return <ErrorState title="Plan not found" error={error} />;
@@ -79,82 +87,111 @@ export default function PlanPage() {
   const done = counts.completed ?? 0;
   const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
   const positions = Object.fromEntries(steps.filter((s) => s.position).map((s) => [s.step_key, s.position!]));
-  const maxY = Math.max(0, ...Array.from(layoutStages(nodes).values(), (p) => p.y), ...Object.values(positions).map((p) => p.y));
+  const tabs: { id: PlanTab; label: string; count?: number }[] = [
+    { id: "progress", label: "Progress" },
+    { id: "files", label: "Files", count: data.runs.length },
+    ...(canRun ? [{ id: "run" as const, label: "Run a file" }] : []),
+    ...(data.intakes.length ? [{ id: "archives" as const, label: "Archives received", count: data.intakes.length }] : [])
+  ];
+  const view: PlanTab = tabs.some((t) => t.id === tab) ? tab : "progress";
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={plan.name}
-        eyebrow={<Breadcrumbs items={[{ label: "Plans", href: "/plans" }, { label: plan.name }]} />}
-        description={
-          <>
-            {plan.description ? <span className="block">{plan.description}</span> : null}
-            <span className="block text-sm" data-testid="plan-scope">
-              Campaign <span className="text-slate-800">{plan.campaign_name ?? "not recorded"}</span> · {environmentLabel(plan.environment)} · plan key{" "}
-              <code className="font-mono text-xs">{plan.plan_key}</code> (for manifest v2 <code className="font-mono text-xs">plan</code> references)
-            </span>
-          </>
-        }
-        actions={
-          <>
-            {data.versions.length > 1 ? (
-              <Select aria-label="Version" value={plan.id} onChange={(e) => router.push(`/plans/${e.target.value}`)} className="min-h-9 w-auto py-1">
-                {data.versions.map((v) => (
-                  <option key={v.id} value={v.id}>Version {v.version}{v.status === "draft" ? " (draft)" : ""}</option>
-                ))}
-              </Select>
-            ) : (
-              <Chip tone="neutral" icon={false}>Version {plan.version}</Chip>
-            )}
-            <Chip tone={plan.status === "published" ? "ok" : "warn"}>{plan.status}</Chip>
-            {plan.status === "draft" ? (
-              <Link href={`/plans/${plan.id}/edit`}><Button>Edit draft</Button></Link>
-            ) : (
-              <Button variant="secondary" onClick={() => revise.mutate()} disabled={revise.isPending}>Revise plan</Button>
-            )}
-          </>
-        }
-      />
-
-      <section aria-labelledby="progress-heading" className="space-y-3">
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h2 id="progress-heading" className="text-lg font-medium">Progress</h2>
-          <span className="text-sm text-slate-500">{done} of {steps.length} steps completed ({pct}%) · across every version of this plan, in its campaign and environment, at the dependency version each step requires</span>
+    <FitPage
+      header={
+        <PageHeader
+          title={plan.name}
+          eyebrow={<Breadcrumbs items={[{ label: "Plans", href: "/plans" }, { label: plan.name }]} />}
+          description={
+            <>
+              {plan.description ? <span className="block truncate">{plan.description}</span> : null}
+              <span className="block text-sm" data-testid="plan-scope">
+                Campaign <span className="text-slate-800">{plan.campaign_name ?? "not recorded"}</span> · {environmentLabel(plan.environment)} · plan key{" "}
+                <code className="font-mono text-xs">{plan.plan_key}</code> (for manifest v2 <code className="font-mono text-xs">plan</code> references)
+              </span>
+            </>
+          }
+          actions={
+            <>
+              {data.versions.length > 1 ? (
+                <Select aria-label="Version" value={plan.id} onChange={(e) => router.push(`/plans/${e.target.value}`)} className="min-h-9 w-auto py-1">
+                  {data.versions.map((v) => (
+                    <option key={v.id} value={v.id}>Version {v.version}{v.status === "draft" ? " (draft)" : ""}</option>
+                  ))}
+                </Select>
+              ) : (
+                <Chip tone="neutral" icon={false}>Version {plan.version}</Chip>
+              )}
+              <Chip tone={plan.status === "published" ? "ok" : "warn"}>{plan.status}</Chip>
+              {canPlan ? (
+                plan.status === "draft" ? (
+                  <Link href={`/plans/${plan.id}/edit`}><Button>Edit draft</Button></Link>
+                ) : (
+                  <Button variant="secondary" onClick={() => revise.mutate()} disabled={revise.isPending}>Revise plan</Button>
+                )
+              ) : null}
+            </>
+          }
+        />
+      }
+    >
+      <Panel className="flex-1" bodyClassName="flex flex-col">
+        <div className="shrink-0 px-4 pt-2">
+          <Tabs idBase="plan" value={view} onChange={setTab} tabs={tabs} />
         </div>
-        <div className="h-1.5 overflow-hidden rounded bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Steps completed">
-          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
-        </div>
-        <StageLegend counts={counts} states={LIVE_STATES} />
-        <StageGraph nodes={nodes} layoutKey={`plan-${plan.plan_key}`} initialPositions={positions} height={Math.min(620, Math.max(300, maxY + 260))} />
-        <p className="text-xs text-slate-500">
-          Waiting: a file arrived and is held for the steps it depends on. Blocked: one of those steps failed its completion rule; it starts automatically once that step is re-run successfully. Select a step to open its latest migration.
-        </p>
-      </section>
+        {view === "progress" ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="text-sm text-slate-600">{done} of {steps.length} steps completed ({pct}%) · across every version of this plan, in its campaign and environment</span>
+              <div className="h-1.5 min-w-[160px] flex-1 overflow-hidden rounded bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Steps completed">
+                <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+            <div className="shrink-0">
+              <StageLegend counts={counts} states={LIVE_STATES} />
+            </div>
+            <div ref={graphRef} className="min-h-[260px] flex-1 md:min-h-0">
+              <StageGraph nodes={nodes} layoutKey={`plan-${plan.plan_key}`} initialPositions={positions} height={Math.max(220, graphHeight - 4)} />
+            </div>
+            <p className="shrink-0 text-xs text-slate-500">
+              Waiting: a file arrived and is held for the steps it depends on. Blocked: one of those steps failed its completion rule; it starts automatically once that step is re-run successfully. Select a step to open its latest job.
+            </p>
+          </div>
+        ) : null}
+        {view === "files" ? <RunsTable runs={data.runs} onCancel={canRun ? (runId) => cancel.mutate(runId) : undefined} cancelling={cancel.isPending} /> : null}
+        {view === "run" ? (
+          plan.status === "published" ? (
+            <RunPanel detail={data} templates={published} onStarted={() => { qc.invalidateQueries({ queryKey: ["plans", id] }); setTab("files"); }} />
+          ) : (
+            <p className="p-4 text-sm text-slate-600">Publish this plan to run files against it.</p>
+          )
+        ) : null}
+        {view === "archives" ? <IntakeList intakes={data.intakes} /> : null}
+      </Panel>
+    </FitPage>
+  );
+}
 
-      {plan.status === "published" ? (
-        <RunPanel detail={data} templates={published} onStarted={() => qc.invalidateQueries({ queryKey: ["plans", id] })} />
-      ) : (
-        <Card className="text-sm text-slate-600">Publish this plan to run files against it.</Card>
-      )}
-
-      <RunsTable runs={data.runs} onCancel={(runId) => cancel.mutate(runId)} cancelling={cancel.isPending} />
-
-      {data.intakes.length ? (
-        <section aria-labelledby="intakes-heading" className="space-y-2">
-          <h2 id="intakes-heading" className="text-lg font-medium">Archives received</h2>
-          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
-            {data.intakes.map((i) => (
-              <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
-                <span className="font-mono text-[13px] text-slate-950">{i.filename ?? `intake #${i.id}`}</span>
-                <Chip tone={i.status === "failed" ? "fail" : i.status === "dispatched" ? "ok" : "info"}>{i.status === "dispatched" ? `${i.runs} files routed` : i.status}</Chip>
-                {i.error_message ? <span className="text-rose-700">{i.error_message}</span> : null}
-                <span className="ml-auto text-xs text-slate-500">{formatDateTime(i.created_at)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-    </div>
+function IntakeList({ intakes }: { intakes: PlanDetail["intakes"] }) {
+  const { ref, size } = useFitRows(49, 8);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(intakes.length / size));
+  const current = Math.min(page, pages);
+  return (
+    <>
+      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+        <ul className="divide-y divide-slate-200">
+          {pageOf(intakes, current, size).map((i) => (
+            <li key={i.id} className="flex h-[48px] items-center gap-3 px-4 text-sm">
+              <span className="truncate font-mono text-[13px] text-slate-950">{i.filename ?? `intake #${i.id}`}</span>
+              <Chip tone={i.status === "failed" ? "fail" : i.status === "dispatched" ? "ok" : "info"}>{i.status === "dispatched" ? `${i.runs} files routed` : i.status}</Chip>
+              {i.error_message ? <span className="truncate text-rose-700" title={i.error_message}>{i.error_message}</span> : null}
+              <span className="ml-auto shrink-0 text-xs text-slate-500">{formatDateTime(i.created_at)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {intakes.length > size ? <Pager page={current} pageSize={size} total={intakes.length} onPage={setPage} /> : null}
+    </>
   );
 }
 
@@ -239,9 +276,8 @@ function RunPanel({ detail, templates, onStarted }: { detail: PlanDetail; templa
   });
 
   return (
-    <Card className="space-y-4">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       <div>
-        <h2 className="text-lg font-medium">Run a file</h2>
         <p className="text-sm text-slate-500">
           A single CSV, JSON or XML file feeds one step. A .tar.gz or .zip feeds several: its manifest.json names the template for each file, and you can adjust the step and template below. Each file waits until the steps it depends on have completed.
         </p>
@@ -318,7 +354,7 @@ function RunPanel({ detail, templates, onStarted }: { detail: PlanDetail; templa
       <div>
         <Button onClick={() => start.mutate()} disabled={!file || start.isPending}>{start.isPending ? "Starting…" : "Run"}</Button>
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -326,57 +362,65 @@ function RunPanel({ detail, templates, onStarted }: { detail: PlanDetail; templa
 
 const RUN_TONE: Record<string, ChipTone> = { waiting: "neutral", running: "info", completed: "ok", failed: "fail", cancelled: "warn" };
 
-function RunsTable({ runs, onCancel, cancelling }: { runs: PlanRun[]; onCancel: (id: number) => void; cancelling: boolean }) {
+function RunsTable({ runs, onCancel, cancelling }: { runs: PlanRun[]; onCancel?: (id: number) => void; cancelling: boolean }) {
+  const { ref, size: fit } = useFitRows(53, 8);
+  const size = Math.max(3, fit - 1);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(runs.length / size));
+  const current = Math.min(page, pages);
+  if (runs.length === 0) return <p className="p-4 text-sm text-slate-500">No files have run against this plan yet.</p>;
   return (
-    <section aria-labelledby="runs-heading" className="space-y-2">
-      <h2 id="runs-heading" className="text-lg font-medium">Files</h2>
-      {runs.length === 0 ? (
-        <Card className="text-sm text-slate-500">No files have run against this plan yet.</Card>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="w-full min-w-[900px] text-sm">
-            <caption className="sr-only">Files run against this plan, newest first</caption>
-            <thead className="bg-slate-50 text-slate-600">
-              <tr>
-                <th className="px-3 py-2 text-left">File</th>
-                <th className="px-3 py-2 text-left">Step</th>
-                <th className="px-3 py-2 text-left">Template</th>
-                <th className="px-3 py-2 text-left">Status</th>
-                <th className="px-3 py-2 text-left">Records</th>
-                <th className="px-3 py-2 text-left">Why</th>
-                <th className="px-3 py-2 text-left">Received</th>
-                <th className="px-3 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((r) => {
-                const t = r.job_totals;
-                const label = r.status === "waiting" && r.blocked ? "blocked" : r.status;
-                return (
-                  <tr key={r.id} className="border-t border-slate-100 align-top">
-                    <td className="px-3 py-2 font-mono text-xs">{r.filename ?? "—"}{r.intake_id ? <span className="block text-[11px] text-slate-500">from archive</span> : null}</td>
-                    <td className="px-3 py-2">{r.step_key ?? "—"}{r.plan_version ? <span className="block text-[11px] text-slate-500">v{r.plan_version}</span> : null}</td>
-                    <td className="px-3 py-2">{r.template_name ?? "—"}</td>
-                    <td className="px-3 py-2"><Chip tone={label === "blocked" ? "warn" : RUN_TONE[r.status] ?? "neutral"}>{label}</Chip></td>
-                    <td className="px-3 py-2 text-slate-600">
-                      {t?.total ? `${t.processed ?? 0}/${t.total}` : "—"}
-                      {r.failed_pct != null && r.failed_pct > 0 ? <span className="block text-[11px] text-rose-700">{Number(r.failed_pct.toFixed(2))}% failed</span> : null}
-                    </td>
-                    <td className="max-w-sm px-3 py-2 text-xs text-slate-600">{r.reason ?? "—"}</td>
-                    <td className="px-3 py-2 text-xs text-slate-500">{formatDateTime(r.created_at)}</td>
-                    <td className="px-3 py-2 text-right">
-                      {r.job_id ? <Link className="text-brand-700 hover:underline" href={`/jobs/${r.job_id}`}>Migration #{r.job_id}</Link> : null}
-                      {r.status === "waiting" || r.status === "running" ? (
-                        <Button size="sm" variant="ghost" className="ml-2" onClick={() => onCancel(r.id)} disabled={cancelling}>Cancel</Button>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+    <>
+      <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full min-w-[900px] table-fixed text-sm">
+          <caption className="sr-only">Files run against this plan, newest first</caption>
+          <thead className="bg-slate-50 text-left text-slate-600">
+            <tr className="h-[37px]">
+              <th className="px-3">File</th>
+              <th className="w-[12%] px-3">Step</th>
+              <th className="w-[14%] px-3">Template</th>
+              <th className="w-[10%] px-3">Status</th>
+              <th className="w-[9%] px-3">Records</th>
+              <th className="w-[20%] px-3">Why</th>
+              <th className="w-[12%] px-3">Received</th>
+              <th className="w-[150px] px-3" />
+            </tr>
+          </thead>
+          <tbody>
+            {pageOf(runs, current, size).map((r) => {
+              const t = r.job_totals;
+              const label = r.status === "waiting" && r.blocked ? "blocked" : r.status;
+              return (
+                <tr key={r.id} className="h-[53px] border-t border-slate-100">
+                  <td className="px-3 font-mono text-xs">
+                    <span className="block truncate" title={r.filename ?? undefined}>{r.filename ?? "—"}</span>
+                    {r.intake_id ? <span className="block text-[11px] text-slate-500">from archive</span> : null}
+                  </td>
+                  <td className="px-3">
+                    <span className="block truncate">{r.step_key ?? "—"}</span>
+                    {r.plan_version ? <span className="block text-[11px] text-slate-500">v{r.plan_version}</span> : null}
+                  </td>
+                  <td className="truncate px-3">{r.template_name ?? "—"}</td>
+                  <td className="px-3"><Chip tone={label === "blocked" ? "warn" : RUN_TONE[r.status] ?? "neutral"}>{label}</Chip></td>
+                  <td className="px-3 text-slate-600">
+                    {t?.total ? `${t.processed ?? 0}/${t.total}` : "—"}
+                    {r.failed_pct != null && r.failed_pct > 0 ? <span className="block text-[11px] text-rose-700">{Number(r.failed_pct.toFixed(2))}% failed</span> : null}
+                  </td>
+                  <td className="px-3 text-xs text-slate-600"><span className="line-clamp-2" title={r.reason ?? undefined}>{r.reason ?? "—"}</span></td>
+                  <td className="truncate px-3 text-xs text-slate-500">{formatDateTime(r.created_at)}</td>
+                  <td className="px-3 text-right">
+                    {r.job_id ? <Link className="text-brand-700 hover:underline" href={`/jobs/${r.job_id}`}>Job #{r.job_id}</Link> : null}
+                    {onCancel && (r.status === "waiting" || r.status === "running") ? (
+                      <Button size="sm" variant="ghost" className="ml-2" onClick={() => onCancel(r.id)} disabled={cancelling}>Cancel</Button>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {runs.length > size ? <Pager page={current} pageSize={size} total={runs.length} onPage={setPage} /> : null}
+    </>
   );
 }

@@ -1,9 +1,16 @@
 "use client";
 
 import { PlanEditor } from "@/components/plans/PlanEditor";
-import { Breadcrumbs, PageHeader } from "@/components/ui";
+import { Breadcrumbs, EmptyState, PageHeader } from "@/components/ui";
+import { useMe } from "@/lib/auth";
+import { useCan } from "@/lib/can";
 
 export default function NewPlanPage() {
+  const me = useMe();
+  const canPlan = useCan("manage_plans");
+  if (me.data && !canPlan) {
+    return <EmptyState title="You can't design plans here" hint="Designing a plan needs the operator, editor or admin role, outside the read-only Executive workspace." />;
+  }
   return (
     <div className="space-y-6">
       <PageHeader

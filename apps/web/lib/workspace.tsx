@@ -37,12 +37,12 @@ export const WORKSPACES: Record<
   executive: {
     label: "Executive",
     who: "Executive",
-    lead: "Planned, processed and reconciled totals; what is blocked and why."
+    lead: "What is being migrated, migrated and reconciled totals, what is blocked and the forecast. Read-only."
   },
   admin: {
     label: "Administrator",
     who: "Administrator",
-    lead: "Connections, access, limits and installation health."
+    lead: "Connections, credentials, access, limits and installation health."
   }
 };
 
@@ -62,16 +62,40 @@ export function workspacesFor(role: Me["role"] | undefined): Workspace[] {
   }
 }
 
-export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "releases" | "settings" | "exceptions" };
+export type NavItem = {
+  href: string;
+  label: string;
+  icon:
+    | "overview"
+    | "jobs"
+    | "packages"
+    | "campaigns"
+    | "plans"
+    | "templates"
+    | "python"
+    | "connectors"
+    | "credentials"
+    | "schedules"
+    | "releases"
+    | "activity"
+    | "settings"
+    | "exceptions";
+};
 
-/** Sidebar areas per workspace, most-used first. */
+/**
+ * Sidebar areas per workspace, most-used first (DEF-001, approved designs
+ * 2026-10-30). Runs are called "Jobs" everywhere, and every workspace that
+ * shows Templates also shows Jobs, so a template can be run in one click.
+ * The Executive workspace offers only read-only status views (DEF-002).
+ */
 export function navFor(ws: Workspace): NavItem[] {
   switch (ws) {
     case "operator":
+    case "coordinator":
       return [
         { href: "/", label: "Overview", icon: "overview" },
-        { href: "/plans", label: "Plans", icon: "campaigns" },
-        { href: "/jobs", label: "Migrations", icon: "migrations" },
+        { href: "/plans", label: "Plans", icon: "plans" },
+        { href: "/jobs", label: "Jobs", icon: "jobs" },
         { href: "/exceptions", label: "Exceptions", icon: "exceptions" },
         { href: "/batches", label: "Packages", icon: "packages" },
         { href: "/schedules", label: "Schedules", icon: "schedules" }
@@ -80,36 +104,40 @@ export function navFor(ws: Workspace): NavItem[] {
       return [
         { href: "/", label: "Overview", icon: "overview" },
         { href: "/templates", label: "Templates", icon: "templates" },
-        { href: "/jobs", label: "Test runs", icon: "migrations" },
+        { href: "/python-library", label: "Python library", icon: "python" },
+        { href: "/jobs", label: "Jobs", icon: "jobs" },
         { href: "/connectors", label: "Sources", icon: "connectors" },
         { href: "/releases", label: "Releases", icon: "releases" }
-      ];
-    case "coordinator":
-      return [
-        { href: "/", label: "Overview", icon: "overview" },
-        { href: "/plans", label: "Plans", icon: "campaigns" },
-        { href: "/batches", label: "Packages", icon: "packages" },
-        { href: "/jobs", label: "Migrations", icon: "migrations" },
-        { href: "/exceptions", label: "Exceptions", icon: "exceptions" },
-        { href: "/schedules", label: "Schedules", icon: "schedules" }
       ];
     case "executive":
       return [
         { href: "/", label: "Overview", icon: "overview" },
-        { href: "/plans", label: "Plans", icon: "campaigns" },
-        { href: "/batches", label: "Packages", icon: "packages" },
-        { href: "/jobs", label: "Migrations", icon: "migrations" }
+        { href: "/campaigns", label: "Campaigns", icon: "campaigns" }
       ];
     case "admin":
       return [
         { href: "/", label: "Overview", icon: "overview" },
-        { href: "/connectors", label: "Connectors", icon: "connectors" },
+        { href: "/connectors", label: "Connections", icon: "connectors" },
+        { href: "/settings/credentials", label: "Credentials", icon: "credentials" },
         { href: "/templates", label: "Templates", icon: "templates" },
-        { href: "/schedules", label: "Schedules", icon: "schedules" },
+        { href: "/jobs", label: "Jobs", icon: "jobs" },
         { href: "/releases", label: "Releases", icon: "releases" },
+        { href: "/activity", label: "Activity", icon: "activity" },
         { href: "/settings", label: "Settings", icon: "settings" }
       ];
   }
+}
+
+/** The nav item a path belongs to: the longest matching href wins, so
+ * /settings/credentials highlights Credentials, not Settings. */
+export function activeNavHref(items: NavItem[], pathname: string | null): string | undefined {
+  const path = pathname ?? "/";
+  let best: string | undefined;
+  for (const item of items) {
+    const hit = item.href === "/" ? path === "/" : path === item.href || path.startsWith(item.href + "/");
+    if (hit && (!best || item.href.length > best.length)) best = item.href;
+  }
+  return best;
 }
 
 const KEY = "migration.workspace";
