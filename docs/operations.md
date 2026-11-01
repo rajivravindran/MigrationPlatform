@@ -200,6 +200,29 @@ through Redis. During a Redis outage each worker falls back to
 `DESTINATION_RATE_WORKERS`); keep it at the maximum replica count and watch
 `destination_quota_degraded`. `DESTINATION_QUOTA_MODE=off` restores the
 interim per-process budget.
+
+### Row chunks: one job across every replica
+
+Since WS5 (DEF-009, DEF-012) the rows of a job run in `ProcessRowChunk`
+activities on the `migration-row-chunks` task queue, which every
+orchestrator replica polls, instead of one activity per call inside the
+job's workflow. Adding replicas makes one large job faster until the
+destination quota caps it; a sequential template (no
+`execution.rows: independent`) still runs one chunk at a time, in order, on
+one worker at a time, but without the per-row Temporal round trips.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ROW_CHUNKS` | `on` | `off` keeps rows inside the workflow (per-row activities). Takes effect for runs started after the change; runs in flight finish the way they started. |
+| `ROW_CHUNKS_MAX_ACTIVE` | `8` | Chunks (500-row batches) of one job in flight at once for independent-row templates (1–64). |
+| `ROW_CHUNKS_PER_WORKER` | `16` | Chunk activities one replica runs at once (its slots on the chunk queue). Control-plane activities keep `ACTIVITY_CONCURRENCY` on the `migration` queue. |
+| `ROW_CHUNK_ROW_SLOTS` | `256` | Rows one replica processes at once across its chunks (0: only each chunk's `maxParallelRows`). |
+
+A replica that dies mid-chunk is noticed by the chunk's 10 s heartbeat
+timeout; the chunk is retried on another replica, which counts the rows
+the lost attempt recorded and sends nothing twice (operation ledger).
+Watch `row_chunks_total{outcome}`, `row_chunk_rows_total{how}` and
+`row_chunk_rows_in_flight` per pod to see how a job's work spreads.
 - `job_rows` hot columns are indexed; cold audit data is pruned after 180d.
 - Set `storage.retention.daysInput=30` and `daysResults=90` in values.yaml.
 

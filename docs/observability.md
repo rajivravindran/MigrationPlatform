@@ -42,6 +42,9 @@ services; the API keeps this off its public `8080` listener):
 | Orchestrator     | `destination_quota_backoffs_total`                      | Counter    |
 | Orchestrator     | `destination_quota_redis_errors_total`                  | Counter    |
 | Orchestrator     | `destination_quota_degraded`                            | Gauge      |
+| Orchestrator     | `row_chunks_total{outcome}`                             | Counter    |
+| Orchestrator     | `row_chunk_rows_total{how}`                             | Counter    |
+| Orchestrator     | `row_chunk_rows_in_flight`                              | Gauge      |
 | Transform worker | `migration_transform_batch_latency_seconds`             | Histogram  |
 | Transform worker | `migration_transform_sandbox_kills_total{reason}`       | Counter    |
 | All              | `process_*`, `go_*`, `tokio_*`                          | Std        |

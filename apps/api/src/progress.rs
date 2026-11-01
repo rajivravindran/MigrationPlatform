@@ -509,8 +509,10 @@ pub struct SampleStats {
 }
 
 /// Record one progress sample for every running job and refresh
-/// `job_progress`. Row counts are recomputed only when the job's outcome
-/// revision moved since the last sample. Only one replica samples at a time.
+/// `job_progress`. Row counts come from `jobs.totals_json`, which the
+/// `job_rows` trigger keeps exact per row (migration 0027), so a tick never
+/// scans `job_rows`; they are re-read only when the job's outcome revision
+/// moved since the last sample. Only one replica samples at a time.
 pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<SampleStats> {
     let mut tx = db.begin().await?;
     let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
@@ -524,17 +526,23 @@ pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<Sample
             ..Default::default()
         });
     }
-    // (id, status, outcome_revision, sampled revision, committed, settled)
-    type ActiveJob = (i64, String, i64, Option<i64>, Option<i64>, Option<i64>);
+    // (id, status, outcome_revision, sampled revision, committed, settled,
+    //  live committed, live settled)
+    type ActiveJob = (i64, String, i64, Option<i64>, Option<i64>, Option<i64>, i64, i64);
     let jobs: Vec<ActiveJob> = sqlx::query_as(
-        "SELECT j.id, j.status::text, j.outcome_revision, p.outcome_revision, p.committed_rows, p.settled_rows
+        "SELECT j.id, j.status::text, j.outcome_revision, p.outcome_revision, p.committed_rows, p.settled_rows,
+                notify_json_count(j.totals_json->'processed'),
+                notify_json_count(j.totals_json->'processed') + notify_json_count(j.totals_json->'failed')
+                  + notify_json_count(j.totals_json->'unresolved')
          FROM jobs j LEFT JOIN job_progress p ON p.job_id = j.id
          WHERE j.status IN ('running', 'paused')",
     )
     .fetch_all(&mut *tx)
     .await?;
     let mut stats = SampleStats::default();
-    for (job_id, status, revision, seen_revision, committed_prev, settled_prev) in jobs {
+    for (job_id, status, revision, seen_revision, committed_prev, settled_prev, live_committed, live_settled) in
+        jobs
+    {
         if status == "paused" {
             // A paused job is not stalled: restart the stall clock.
             sqlx::query(
@@ -553,14 +561,7 @@ pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<Sample
             (Some(seen), Some(c), Some(s)) if seen == revision => (c, s),
             _ => {
                 stats.counted += 1;
-                sqlx::query_as::<_, (i64, i64)>(
-                    "SELECT count(*) FILTER (WHERE status = 'succeeded'),
-                            count(*) FILTER (WHERE status IN ('succeeded', 'failed', 'unresolved'))
-                     FROM job_rows WHERE job_id = $1",
-                )
-                .bind(job_id)
-                .fetch_one(&mut *tx)
-                .await?
+                (live_committed, live_settled)
             }
         };
         sqlx::query(

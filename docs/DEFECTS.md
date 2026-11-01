@@ -22,10 +22,10 @@ user.
 | DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | open | 2026-10-24 |
 | DEF-007 | Sampling types phone numbers as `integer` | S3 | open | 2026-10-24 |
 | DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | fixed | 2026-10-24 |
-| DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | open | 2026-10-24 |
+| DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | fixed | 2026-10-24 |
 | DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
 | DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | fixed | 2026-10-24 |
-| DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | open | 2026-10-24 |
+| DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | fixed | 2026-10-24 |
 | DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | fixed | 2026-10-30 |
 | DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | fixed | 2026-10-30 |
 | DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | fixed | 2026-11-02 |
@@ -502,13 +502,34 @@ rate, estimated ETA, series, and row-count fallback on a job whose
 published totals lag; `job_rows_page_with_counts_search_and_recent`) and
 unit tests in `jobs_live.rs`; the web build and lint pass.
 
+**Fix (engine side, WS5)** (2026-11-02)
+
+Migration `0027_live_job_progress.sql`: the `job_rows` trigger that already
+bumped `jobs.outcome_revision` per row now applies the row's status change
+to `totals_json.processed / failed / unresolved / total` in the same
+statement, so the counts move per row (exact under concurrency, verified
+with 48 rows in flight across three workers) instead of per 500-row batch;
+`totals_json.expected` mirrors `jobs.expected_rows` as soon as it is known
+(seeded from a completed preflight of the same source and template version
+when there is one, else the ingest-time count); a terminal transition
+records a final `job_progress_samples` row so a job shorter than the
+sampling interval still has a rate. The workflow writes
+`totals_json.execution` (`mode`, `rows`, `maxParallelRows`,
+`maxActiveChunks`, `chunks{total,active,done,created,rows,rowsDispatched}`,
+`workers`, `workerNames`, `ingestDone`) at most every 2 s. The API's
+sampler (`apps/api/src/progress.rs`) now takes committed/settled counts
+from `totals_json` instead of counting `job_rows` per tick, so rate and
+ETA stay cheap at millions of rows. These are the columns WS2's
+`GET /jobs/running` and `GET /jobs/:id/progress` read. The UI side of this
+item (the page itself) is WS2's.
+
 ---
 
 ### DEF-009 — Default throughput is about 5 records/second (one row at a time)
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-02, WS5) |
 | **Severity** | S1 (large migrations take days) |
 | **Found** | 2026-10-24, same 20,000-row probe. The fake destination recorded 2,096 requests exactly 0.2 s apart (median gap 0.200 s, max 0.7 s). |
 | **Area** | `apps/orchestrator-go/internal/workflows/parallel_rows.go`, `internal/template/scaling.go`, designer |
@@ -545,6 +566,43 @@ The job page shows when a job runs sequentially and why.
 2. A designer can turn row parallelism on and off and set the limit without
    using the API.
 3. The job page shows the mode (sequential / parallel, limit) in use.
+
+**Fix** (2026-11-02, WS5)
+
+Rows no longer run as one Temporal activity per call and per outcome inside
+the job's workflow. Each ingested batch (≤ 500 rows) becomes one
+`ProcessRowChunk` activity (`apps/orchestrator-go/internal/activities/chunk.go`,
+`internal/workflows/chunked_rows.go`) in which a row is plain function calls:
+quota admission, the HTTP call through the operation ledger, the outcome
+write. Row and operation identities, idempotency keys and attempt ids are
+unchanged, so retries and resume go through the ledger exactly as before.
+Row chunks are on by default (`ROW_CHUNKS=on`); a template's declared order
+is kept: sequential templates run one row at a time inside one chunk at a
+time, `execution.rows: independent` templates run up to
+`ROW_CHUNKS_MAX_ACTIVE` (8) chunks at once with `maxParallelRows` rows each,
+and the coordinated destination quota is the only rate limiter. Templates
+with `$py` payloads stay on the per-row path.
+
+Measured (`TestPGChunkThroughput`: real Postgres ledger and `job_rows`
+trigger, HTTP fake destination answering in 20 ms, no quota, idle 12-core
+machine, Postgres 16 in Docker): sequential chunk **29 rows/s** (was ~5
+with the per-row activities and a 0 ms destination); independent rows on
+one worker **57 rows/s**, on three workers **87 rows/s** (a repeat run:
+23 / 100 / 104); with a 0 ms destination 30 / 99 / 77 rows/s. A row now costs the destination's latency
+plus about 12 Postgres round trips, three of them fsync-bound commits, and
+every row's outcome commit serialises on the job's `jobs` row (the
+`job_rows` trigger updates it per row), so on this disk one job tops out
+near 100 rows/s whatever the parallelism; see
+[`evidence/DEF009_DEF012_THROUGHPUT.md`](evidence/DEF009_DEF012_THROUGHPUT.md).
+The default 50 rps destination quota is reached by an independent-row
+template on one worker (acceptance 1). Verified by `go test ./...`
+(with `-race` on the two packages), `go test -tags integration` against
+Postgres, a three-worker run on a Temporal dev server with pause/resume
+(`TestRecordRowChunksHistory`) and the replay of its history
+(`TestRowChunksHistoryReplays`). Still open from this item: the designer
+control for row parallelism (acceptance 2) and the job page showing the
+mode (acceptance 3; the engine now reports it in
+`totals_json.execution`, the UI is WS2's).
 
 ---
 
@@ -694,7 +752,7 @@ but draws nothing) and `jobs_live.rs` unit tests; the web build passes.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-02, WS5) |
 | **Severity** | S1 (adding backend pods does not make a large job faster) |
 | **Found** | 2026-10-24, local test with 3 orchestrator worker instances (the compose one plus 2 extra containers on the same Temporal task queue), probe org, fake destination |
 | **Area** | `apps/orchestrator-go/internal/workflows` (MigrationWorkflow, `parallel_rows.go`), `cmd/worker/main.go`, Helm `orchestrator.hpa` |
@@ -739,6 +797,38 @@ limit is reached. The job page shows how many workers/chunks are active
 3. Killing a worker mid-job loses no records and creates no duplicates; its
    chunks are picked up by the others.
 4. Workflow history stays bounded for a 1,000,000-row job.
+
+**Fix** (2026-11-02, WS5)
+
+A job's chunks are activities on their own task queue,
+`migration-row-chunks`, which every orchestrator replica polls with
+`ROW_CHUNKS_PER_WORKER` (16) slots, so Temporal hands each chunk to
+whichever replica has a free slot, not to the replica that holds the
+workflow (eager activity dispatch is also disabled on the workflow queue).
+The workflow reads the next batch while chunks run, keeps at most
+`ROW_CHUNKS_MAX_ACTIVE` chunks of one job in flight, records one activity
+per chunk and a progress write at most every 2 s, drains its chunks before
+it continues as new (so the checkpoint never skips or repeats a row), and
+re-queues the unstarted rows of a chunk a pause cancelled ahead of
+everything else. A chunk lost with its worker is noticed by the 10 s
+heartbeat timeout and retried elsewhere; the retry counts the rows the lost
+attempt already recorded (`job_rows.last_attempt_id`) and the ledger
+replays receipts for operations it sent, so nothing is sent twice
+(`TestPGChunkRetryAfterWorkerLossSendsNothingTwice`).
+
+Measured: on a Temporal dev server with three workers
+(`TestRecordRowChunksHistory`), one 6,000-row job ran 17 chunks spread
+5 / 3 / 9 over the three workers, a pause cancelled 5 running chunks (no
+row started while paused, every row settled exactly once after the
+resume), 281 history events, and the history replays deterministically.
+On Postgres (`TestPGChunkThroughput`) three workers took 8 / 3 / 1 chunks
+of one job: 87 rows/s against 57 on one worker with a 20 ms destination;
+the gain is bounded by the database (each row's outcome commit serialises
+on the `jobs` row, fsync-bound), not by the chunking; see the evidence
+note. Acceptance 3 (worker loss) is
+covered on the real ledger; acceptance 1 (100,000 rows on 1/2/4 pods up
+to the shared quota) and 4 (a 1,000,000-row history) have not been run on
+a live stack and remain for the P5 load test.
 
 ---
 

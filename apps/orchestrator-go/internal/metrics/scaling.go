@@ -57,9 +57,30 @@ var (
 	})
 )
 
+// Row chunk metrics (DEF-012). A chunk is one ProcessRowChunk activity;
+// every worker that executes chunks exports these, so per-pod scraping shows
+// how one job's work spreads across workers.
+var (
+	ChunkActivities = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "row_chunks_total",
+		Help: "ProcessRowChunk activities finished on this worker, by outcome (completed, stopped, failed).",
+	}, []string{"outcome"})
+
+	ChunkRows = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "row_chunk_rows_total",
+		Help: "Rows settled by ProcessRowChunk on this worker, by how (processed; resumed = settled by an earlier attempt).",
+	}, []string{"how"})
+
+	ChunkRowsInFlight = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "row_chunk_rows_in_flight",
+		Help: "Rows this worker is processing inside chunk activities.",
+	})
+)
+
 func init() {
 	prometheus.MustRegister(RowsCommitted, DestinationRequests, QuotaWait, QuotaThrottled,
-		QuotaWaitExceeded, QuotaBackoffs, QuotaRedisErrors, QuotaDegraded)
+		QuotaWaitExceeded, QuotaBackoffs, QuotaRedisErrors, QuotaDegraded,
+		ChunkActivities, ChunkRows, ChunkRowsInFlight)
 }
 
 // StatusClass maps an HTTP status to a low-cardinality class label.

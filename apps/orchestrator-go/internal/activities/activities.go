@@ -45,6 +45,12 @@ type Deps struct {
 	// LicenseCheckURL is the API's authenticated runtime authorization endpoint.
 	LicenseCheckURL string
 	BridgeToken     string
+	// Chunking is the row-chunk setting handed to workflows with the
+	// template (nil: rows are processed by the workflow itself).
+	Chunking *RowChunking
+	// ChunkRowSlots bounds the rows this worker processes at once across
+	// all its chunk activities (0 = only the per-chunk limit).
+	ChunkRowSlots int
 	// AllowPrivateDestinations mirrors ALLOW_PRIVATE_DESTINATIONS: it also
 	// permits http:// OAuth2 token URLs (development only).
 	AllowPrivateDestinations bool
@@ -57,6 +63,10 @@ type Activities struct {
 	ledger    operationLedger
 	secrets   secretResolver
 	jobOrgs   *jobOrgCache
+	// chunkFx overrides the side effects of ProcessRowChunk (tests).
+	chunkFx    chunkEffects
+	chunkSleep func(context.Context, time.Duration) error
+	rowSlots   chan struct{}
 	// tokens is the OAuth2 client-credentials token cache shared by every
 	// call of this worker; see oauth().
 	tokens     *oauth2cc.Client
@@ -64,7 +74,7 @@ type Activities struct {
 }
 
 func NewActivities(d Deps) *Activities {
-	return &Activities{
+	a := &Activities{
 		d:         d,
 		sftpSlots: make(chan struct{}, 8),
 		sources:   newSourceAuthorizer(d.DB, d.SecretsMasterKey),
@@ -72,6 +82,10 @@ func NewActivities(d Deps) *Activities {
 		secrets:   pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
 		jobOrgs:   newJobOrgCache(pgJobOrg(d.DB)),
 	}
+	if d.ChunkRowSlots > 0 {
+		a.rowSlots = make(chan struct{}, d.ChunkRowSlots)
+	}
+	return a
 }
 
 func (a *Activities) acquireSFTP(ctx context.Context) (func(), error) {
@@ -116,6 +130,20 @@ type LoadTemplateOutput struct {
 	Template template.RuleTemplate `json:"template"`
 	// Version is the rule_templates.version row that was loaded.
 	Version int32 `json:"version,omitempty"`
+	// Chunking is the deployment's row-chunk setting (ROW_CHUNKS*). It
+	// travels with the template so the workflow reads it from history, and
+	// a worker built before chunks leaves it nil (rows stay in the
+	// workflow).
+	Chunking *RowChunking `json:"chunking,omitempty"`
+}
+
+// RowChunking says whether and how widely a run processes rows in
+// ProcessRowChunk activities (DEF-012).
+type RowChunking struct {
+	Enabled bool `json:"enabled"`
+	// MaxActiveChunks bounds the chunks of one run in flight at once for
+	// templates with independent rows (sequential templates use one).
+	MaxActiveChunks int `json:"maxActiveChunks,omitempty"`
 }
 
 func (a *Activities) LoadTemplate(ctx context.Context, in LoadTemplateInput) (LoadTemplateOutput, error) {
@@ -140,7 +168,7 @@ func (a *Activities) LoadTemplate(ctx context.Context, in LoadTemplateInput) (Lo
 	if err := json.Unmarshal(raw, &tpl); err != nil {
 		return LoadTemplateOutput{}, fmt.Errorf("parse template: %w", err)
 	}
-	return LoadTemplateOutput{Template: tpl, Version: version}, nil
+	return LoadTemplateOutput{Template: tpl, Version: version, Chunking: a.d.Chunking}, nil
 }
 
 // ---------------- BootstrapScheduledJob ----------------
@@ -604,11 +632,27 @@ type PublishProgressInput struct {
 	Pending    int64 `json:"pending"`
 	ETASeconds int64 `json:"etaSeconds"`
 	LastRow    int64 `json:"lastRow"`
+	// Execution, when set, is recorded as totals_json.execution (DEF-008).
+	Execution *ExecutionProgress `json:"execution,omitempty"`
+	// SkipRecount leaves the row counts to the job_rows trigger (migration
+	// 0027) instead of recounting job_rows: chunked runs publish while other
+	// chunks are still writing rows.
+	SkipRecount bool `json:"skipRecount,omitempty"`
 }
 
 func (a *Activities) PublishProgress(ctx context.Context, in PublishProgressInput) error {
-	if err := a.d.Redis.PublishProgress(ctx, in.JobID, in); err != nil {
-		return err
+	if a.d.Redis != nil {
+		if err := a.d.Redis.PublishProgress(ctx, in.JobID, in); err != nil {
+			return err
+		}
+	}
+	if in.Execution != nil {
+		if err := a.recordExecution(ctx, in.JobID, *in.Execution); err != nil {
+			return err
+		}
+	}
+	if in.SkipRecount {
+		return nil
 	}
 	return a.syncJobTotals(ctx, in.JobID)
 }
@@ -650,8 +694,9 @@ func (a *Activities) syncJobTotals(ctx context.Context, jobID int64) error {
 	if err != nil {
 		return err
 	}
+	// Merge: totals_json also carries expected and execution (DEF-008).
 	_, err = a.d.DB.Exec(ctx, `
-        UPDATE jobs SET totals_json = $1, updated_at = now()
+        UPDATE jobs SET totals_json = totals_json || $1::jsonb, updated_at = now()
         WHERE id = $2 AND status = 'running'::job_status`,
 		totals, jobID)
 	return err

@@ -64,3 +64,22 @@ func TestParallelRowsHistoryReplays(t *testing.T) {
 	require.Greater(t, maxPerTask, 1, "the recorded history must contain overlapping row dispatch")
 	require.LessOrEqual(t, maxPerTask, 3, "never more than maxParallelRows calls scheduled together")
 }
+
+// ws5_row_chunks.json was recorded on a Temporal dev server with three
+// workers (record_row_chunks_test.go): 6,000 independent rows in 500-row
+// chunks, up to 8 chunks in flight, a pause that cancelled running chunks
+// and a resume. Replaying it proves the chunk runner's coroutines (dispatch,
+// completion, re-queue after a stop, the progress publisher) are
+// deterministic and that the version marker gates the path.
+func TestRowChunksHistoryReplays(t *testing.T) {
+	const f = "testdata/ws5_row_chunks.json"
+	raw, err := os.ReadFile(f)
+	require.NoError(t, err)
+	marker := base64.StdEncoding.EncodeToString([]byte(`"` + rowChunksChange + `"`))
+	require.Contains(t, string(raw), marker, "the recorded run must carry the row-chunks version marker")
+	require.Contains(t, string(raw), "ProcessRowChunk")
+
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflow(MigrationWorkflow)
+	require.NoError(t, replayer.ReplayWorkflowHistoryFromJSONFile(nil, f), f)
+}

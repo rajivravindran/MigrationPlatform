@@ -183,6 +183,9 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 		return nil, fmt.Errorf("register pause query: %w", err)
 	}
 
+	// onPause stops work already handed out (row chunks); nil otherwise.
+	var onPause func()
+
 	// Background goroutine listening for pause/resume.
 	workflow.Go(ctx, func(gCtx workflow.Context) {
 		for gCtx.Err() == nil {
@@ -193,6 +196,9 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 				paused = true
 				pauseState = PauseState{Paused: true, LastCommandID: cmd.CommandID}
 				log.Info("workflow paused", "commandId", cmd.CommandID)
+				if onPause != nil {
+					onPause()
+				}
 			})
 			sel.AddReceive(resumeCh, func(c workflow.ReceiveChannel, _ bool) {
 				var cmd ControlCommand
@@ -240,10 +246,39 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 	applyFileOptions(&source, tplOut.Template.Source)
 	// Consulted only for templates that declare independent rows.
 	parallelRows := rowParallelism(ctx, tplOut.Template)
+	// Row chunks (DEF-012): consulted only when the deployment enables them.
+	var chunks *chunkRunner
+	if plan := rowChunkPlan(ctx, tplOut, checkpointed); plan != nil {
+		chunks = newChunkRunner(ctx, in.JobID, tplOut.Template, *plan, result, cp.Chunks,
+			func() bool { return paused }, func() { pauseState.Acknowledged = true })
+		onPause = chunks.stopDispatch
+	} else if workflow.GetVersion(ctx, executionProgressChange, workflow.DefaultVersion, executionProgressVersion) >= executionProgressVersion {
+		// Say how the job runs before its first batch finishes (DEF-008).
+		var batches int64
+		if cp.Chunks != nil {
+			batches = cp.Chunks.Done
+		}
+		_ = workflow.ExecuteActivity(ctx, "PublishProgress", activities.PublishProgressInput{
+			JobID: in.JobID, Processed: result.Processed, Failed: result.Failed + result.Unresolved,
+			LastRow: cp.NextRowIndex, SkipRecount: true,
+			Execution: workflowExecution(tplOut.Template, parallelRows, batches, 0, cp.NextRowIndex, false),
+		}).Get(ctx, nil)
+	}
+	// fail stops the run; chunks in flight finish their rows first.
+	fail := func(err error) (*MigrationWorkflowResult, error) {
+		if chunks != nil {
+			return result, chunks.abort(err)
+		}
+		return result, err
+	}
 
 	for {
 		// Cooperative pause: spin with a short sleep while paused.
-		if err := waitWhilePaused(); err != nil {
+		if chunks != nil {
+			if err := chunks.pauseGate(); err != nil {
+				return fail(err)
+			}
+		} else if err := waitWhilePaused(); err != nil {
 			return result, err
 		}
 		startEvents, startBytes := info.GetCurrentHistoryLength(), info.GetCurrentHistorySize()
@@ -259,6 +294,15 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 				LastRows: rowsThisBatch, Suggested: info.GetContinueAsNewSuggested(),
 			})
 			if plan.ContinueAsNew {
+				if chunks != nil {
+					// Hand over only settled rows: every chunk dispatched by
+					// this run finishes before the checkpoint moves on.
+					if err := chunks.drain(); err != nil {
+						return chunks.abort(err)
+					}
+					cp.Processed, cp.Failed, cp.Unresolved = result.Processed, result.Failed, result.Unresolved
+					cp.Chunks = chunks.checkpoint()
+				}
 				return continueMigrationAsNew(ctx, in, cp, tplOut.Version)
 			}
 			batchSize = plan.BatchSize
@@ -282,14 +326,14 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 			ExpectedSourceVersion: cp.SourceVersion,
 		}).Get(ctx, &ingest)
 		if err != nil {
-			return result, fmt.Errorf("ingest: %w", err)
+			return fail(fmt.Errorf("ingest: %w", err))
 		}
 
 		if ingest.Pending {
 			pendingPolls++
 			cp.Offset = ingest.NewOffset
 			if err := workflow.Sleep(ctx, pendingBackoff(pendingPolls)); err != nil {
-				return result, err
+				return fail(err)
 			}
 			if err := continueAsNew(); err != nil {
 				return nil, err
@@ -299,17 +343,26 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 		pendingPolls = 0
 		if checkpointed {
 			if err := checkRowContinuity(cp.NextRowIndex, ingest.Rows, ingest.NewOffset, ingest.Done); err != nil {
-				return result, err
+				return fail(err)
 			}
 		}
 
 		rows, err := preprocessRows(ctx, tplOut.Template, ingest.Rows)
 		if err != nil {
-			return result, fmt.Errorf("preprocess: %w", err)
+			return fail(fmt.Errorf("preprocess: %w", err))
 		}
 		rowsThisBatch = len(rows)
 
-		if parallelRows > 1 {
+		if chunks != nil {
+			// The rows run in a chunk activity on any worker; the next
+			// batch is read while it runs.
+			if ingest.Done {
+				chunks.ingestDone = true
+			}
+			if err := chunks.dispatch(rows); err != nil {
+				return fail(err)
+			}
+		} else if parallelRows > 1 {
 			// The pause gate runs before every row is dispatched; rows
 			// already in flight finish.
 			if err := processIndependentRows(ctx, in.JobID, tplOut.Template, rows, parallelRows, result,
@@ -335,13 +388,17 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 			cp.SourceVersion = ingest.SourceVersion
 		}
 
-		// Publish aggregate progress once per batch.
-		_ = workflow.ExecuteActivity(ctx, "PublishProgress", activities.PublishProgressInput{
-			JobID: in.JobID, Processed: result.Processed, Failed: result.Failed + result.Unresolved,
-			Pending: 0, LastRow: cp.NextRowIndex,
-		}).Get(ctx, nil)
-
 		batchIdx++
+		if chunks == nil {
+			// Publish aggregate progress once per batch.
+			batches := batchesSoFar(&cp)
+			_ = workflow.ExecuteActivity(ctx, "PublishProgress", activities.PublishProgressInput{
+				JobID: in.JobID, Processed: result.Processed, Failed: result.Failed + result.Unresolved,
+				Pending: 0, LastRow: cp.NextRowIndex,
+				Execution: workflowExecution(tplOut.Template, parallelRows, batches, len(rows), cp.NextRowIndex, ingest.Done),
+			}).Get(ctx, nil)
+		}
+
 		if ingest.Done {
 			break
 		}
@@ -354,7 +411,43 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 		}
 	}
 
+	if chunks != nil {
+		if err := chunks.drain(); err != nil {
+			return fail(err)
+		}
+		chunks.finish()
+	}
 	return result, nil
+}
+
+// batchesSoFar counts, across runs, the batches a run that keeps rows in
+// the workflow has processed (reported as chunks, DEF-008).
+func batchesSoFar(cp *Checkpoint) int64 {
+	if cp.Chunks == nil {
+		cp.Chunks = &ChunkCheckpoint{}
+	}
+	cp.Chunks.Created++
+	cp.Chunks.Done++
+	cp.Chunks.RowsDispatched = cp.NextRowIndex
+	return cp.Chunks.Done
+}
+
+// workflowExecution is totals_json.execution for a run whose rows are
+// processed by the workflow itself.
+func workflowExecution(tpl template.RuleTemplate, parallel int, batches int64, lastRows int, rowsRead int64, done bool) *activities.ExecutionProgress {
+	rows := template.RowsSequential
+	if tpl.RowParallelism() > 1 {
+		rows = template.RowsIndependent
+	}
+	active := int64(1)
+	if done {
+		active = 0
+	}
+	return &activities.ExecutionProgress{
+		Rows: rows, MaxParallelRows: parallel, Mode: activities.ExecutionWorkflow, MaxActiveChunks: 1,
+		Chunks:     activities.ChunkProgress{Created: batches, Done: batches, Active: active, Rows: lastRows, RowsDispatched: rowsRead},
+		IngestDone: done,
+	}
 }
 
 // continueMigrationAsNew hands the checkpoint to a fresh run. The template

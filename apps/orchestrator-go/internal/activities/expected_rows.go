@@ -59,6 +59,32 @@ func countRows(ctx context.Context, conn connectors.SourceConnector, budget time
 	}
 }
 
+// preflightRecords returns the record count of the newest completed
+// preflight of this source version under the job's template version, when
+// that preflight read the whole file without a parse stop.
+func (a *Activities) preflightRecords(ctx context.Context, jobID, sourceID int64, sourceVersion string) (int64, bool) {
+	if sourceVersion == "" || sourceID == 0 {
+		return 0, false
+	}
+	var n int64
+	err := a.d.DB.QueryRow(ctx, `
+        SELECT (p.summary->>'records')::bigint
+        FROM preflight_runs p JOIN jobs j ON j.id = $1
+        WHERE p.org_id = j.org_id AND p.source_id = $2 AND p.status = 'completed'
+          AND p.rule_template_id = j.rule_template_id
+          AND (j.rule_template_version IS NULL OR j.rule_template_version = 0
+               OR p.rule_template_version = j.rule_template_version)
+          AND p.summary->>'source_version' = $3
+          AND p.summary ? 'records'
+          AND NOT COALESCE((p.summary->>'parse_stopped')::boolean, false)
+          AND COALESCE((p.summary->>'ingest_stops_at_row')::bigint, 0) = 0
+        ORDER BY p.created_at DESC LIMIT 1`, jobID, sourceID, sourceVersion).Scan(&n)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
 // noteExpectedRows records the denominator after an Ingest batch.
 func (a *Activities) noteExpectedRows(ctx context.Context, in IngestInput, kind string, conn connectors.SourceConnector, start connectors.Offset, out IngestOutput) {
 	if a.d.DB == nil || in.JobID == 0 {
@@ -80,6 +106,16 @@ func (a *Activities) noteExpectedRows(ctx context.Context, in IngestInput, kind 
 	}
 	var known bool
 	if err := a.d.DB.QueryRow(ctx, `SELECT expected_rows IS NOT NULL FROM jobs WHERE id = $1`, in.JobID).Scan(&known); err != nil || known {
+		return
+	}
+	// A completed full-file preflight of this exact source version and
+	// template version already counted the records (DEF-008).
+	if n, ok := a.preflightRecords(ctx, in.JobID, in.SourceID, out.SourceVersion); ok {
+		if _, err := a.d.DB.Exec(ctx, `
+            UPDATE jobs SET expected_rows = $2, expected_rows_basis = 'source_count'
+            WHERE id = $1 AND expected_rows IS NULL`, in.JobID, n); err != nil {
+			log.Warn("recording expected rows failed", "jobId", in.JobID, "error", err)
+		}
 		return
 	}
 	n, ok := countRows(ctx, conn, countBudget, countMaxRows, func(n int64) { activity.RecordHeartbeat(ctx, n) })

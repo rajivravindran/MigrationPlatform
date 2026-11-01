@@ -64,6 +64,16 @@ orchestrator:
     targetCPUUtilizationPercentage: 70
   env:
     ACTIVITY_CONCURRENCY: "128"
+    # Row chunks (DEF-009 / DEF-012): each 500-row ingest batch runs as one
+    # ProcessRowChunk activity on the migration-row-chunks queue, which
+    # every replica polls, so one job's rows spread over the whole
+    # deployment. ROW_CHUNKS_MAX_ACTIVE bounds the chunks of one job in
+    # flight (independent-row templates); ROW_CHUNKS_PER_WORKER is a
+    # replica's chunk slots; ROW_CHUNK_ROW_SLOTS its rows in flight.
+    ROW_CHUNKS: "on"
+    ROW_CHUNKS_MAX_ACTIVE: "8"
+    ROW_CHUNKS_PER_WORKER: "16"
+    ROW_CHUNK_ROW_SLOTS: "256"
     # Destination rate budget per host for the whole deployment, divided
     # statically across DESTINATION_RATE_WORKERS processes. Keep
     # DESTINATION_RATE_WORKERS equal to hpa.maxReplicas: the per-process

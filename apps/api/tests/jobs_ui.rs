@@ -208,8 +208,10 @@ async fn running_jobs_capacity_progress_and_activity() {
     let b = job(&h, &h.a, t1, "running", "more.csv", json!({"processed": 300, "total": 300})).await;
     let c = job(&h, &h.a, t2, "paused", "loyalty.csv", json!({"processed": 3})).await;
     job(&h, &h.a, t1, "succeeded", "done.csv", json!({"processed": 9})).await;
-    // Totals last published at the chunk boundary; rows have moved on since.
-    let e = job(&h, &h.a, t2, "running", "loyalty2.csv", json!({"processed": 1, "total": 1})).await;
+    // With the engine's per-row totals trigger (migration 0027, WS5) the
+    // counts in totals_json follow every row write, so a job's totals
+    // start empty and the rows below build them.
+    let e = job(&h, &h.a, t2, "running", "loyalty2.csv", json!({})).await;
     for i in 0..5 {
         row(&h, e, i, if i == 3 { "failed" } else { "succeeded" }, None, json!({})).await;
     }
@@ -238,15 +240,37 @@ async fn running_jobs_capacity_progress_and_activity() {
     let jb = r["items"].as_array().unwrap().iter().find(|j| j["id"] == b).unwrap();
     assert_eq!(jb["expected"], Value::Null);
     assert_eq!(jb["eta_seconds"], Value::Null);
-    // Without the engine's per-row totals trigger (migration 0027, another
-    // worktree) an active job's counts come from its rows, so they move per
-    // row rather than per 500-row chunk (DEF-008).
+    // The per-row totals trigger keeps totals_json live, so counts come
+    // straight from it (counts_source "totals") and move per row (DEF-008).
     let je = r["items"].as_array().unwrap().iter().find(|j| j["id"] == e).unwrap();
+    assert_eq!(je["counts_source"], "totals");
+    assert_eq!((je["processed"].as_i64(), je["failed"].as_i64()), (Some(4), Some(1)));
+    assert_eq!((je["read"].as_i64(), je["in_flight"].as_i64()), (Some(6), Some(1)));
+    assert_eq!(ja["counts_source"], "totals");
+    assert_eq!(ja["processed"], 1180);
+
+    // Without the trigger (an API deployed ahead of migration 0027) an
+    // active job's counts come from its rows instead, so the page still
+    // moves per row rather than per 500-row chunk.
+    sqlx::query("DROP TRIGGER jobs_keep_progress_facts ON jobs")
+        .execute(&h.db)
+        .await
+        .unwrap();
+    let (_, r2) = h.call(&h.a, "GET", "/jobs/running", None).await;
+    let je = r2["items"].as_array().unwrap().iter().find(|j| j["id"] == e).unwrap();
     assert_eq!(je["counts_source"], "job_rows");
     assert_eq!((je["processed"].as_i64(), je["failed"].as_i64()), (Some(4), Some(1)));
     assert_eq!((je["read"].as_i64(), je["in_flight"].as_i64()), (Some(6), Some(1)));
-    assert_eq!(ja["counts_source"], "job_rows", "rows never lag behind published totals");
-    assert_eq!(ja["processed"], 1180, "published totals stand when no row is newer");
+    let ja2 = r2["items"].as_array().unwrap().iter().find(|j| j["id"] == a).unwrap();
+    assert_eq!(ja2["counts_source"], "job_rows", "rows never lag behind published totals");
+    assert_eq!(ja2["processed"], 1180, "published totals stand when no row is newer");
+    sqlx::query(
+        "CREATE TRIGGER jobs_keep_progress_facts BEFORE UPDATE OF totals_json, expected_rows ON jobs
+         FOR EACH ROW EXECUTE FUNCTION jobs_keep_progress_facts()",
+    )
+    .execute(&h.db)
+    .await
+    .unwrap();
     let combined = r["combined_rps"].as_f64().unwrap();
     assert!((29.0..32.0).contains(&combined), "{combined}");
 
