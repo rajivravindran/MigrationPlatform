@@ -409,7 +409,7 @@ async fn pause_and_resume_appear_on_the_jobs_activity_with_the_state_change() {
 
     // Any role that can see the job can read its activity.
     let viewer = h.user(&h.a, "viewer@org-a.test", "viewer").await;
-    let feed = ok(&h, &viewer, "GET", &format!("/jobs/{job}/audit"), None).await;
+    let feed = ok(&h, &viewer, "GET", &format!("/jobs/{job}/activity"), None).await;
     assert_eq!(feed["total"], 2);
     let resume = &feed["items"][0];
     assert_eq!(resume["summary"], format!("Resumed job #{job}"));
@@ -423,7 +423,7 @@ async fn pause_and_resume_appear_on_the_jobs_activity_with_the_state_change() {
         json!({"what": "Status", "before": "running", "after": "paused"})
     );
     let (code, _) = h
-        .call(&h.b, "GET", &format!("/jobs/{job}/audit"), None)
+        .call(&h.b, "GET", &format!("/jobs/{job}/activity"), None)
         .await;
     assert_eq!(
         code,
@@ -916,7 +916,7 @@ async fn run_again_reuses_the_source_in_a_new_audited_job() {
         &h,
         &viewer,
         "GET",
-        &format!("/jobs/{first_id}/audit"),
+        &format!("/jobs/{first_id}/activity"),
         None,
     )
     .await;

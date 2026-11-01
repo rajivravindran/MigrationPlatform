@@ -34,11 +34,7 @@ pub fn router() -> Router<AppState> {
         .route("/activity/export.csv", get(export_csv))
         .route("/activity/actors", get(list_actors))
         .route("/activity/verify", get(verify))
-        // The job page's Activity tab reads `GET /jobs/:id/activity` from
-        // `jobs_live` (audit rows, lifecycle and reconciliation events in
-        // words); the audit trail's own job feed, with before/after
-        // changes, lives beside it.
-        .route("/jobs/:id/audit", get(job_activity))
+        .route("/jobs/:id/activity", get(job_activity))
         .route("/rule-templates/:id/activity", get(template_activity))
         .route("/releases/:id/activity", get(release_activity))
 }

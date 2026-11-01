@@ -300,7 +300,7 @@ async fn running_jobs_capacity_progress_and_activity() {
     migration_api::security::audit::record_audit(&h.db, h.a.id, &user, "job", Some(a.to_string()), "create", None, None)
         .await
         .unwrap();
-    let (_, act) = h.call(&h.a, "GET", &format!("/jobs/{a}/activity?page=1&page_size=10"), None).await;
+    let (_, act) = h.call(&h.a, "GET", &format!("/jobs/{a}/timeline?page=1&page_size=10"), None).await;
     let texts: Vec<&str> = act["items"].as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap()).collect();
     assert!(texts.contains(&"Job created by admin@org-a.test"), "{texts:?}");
     assert!(texts.contains(&"Job started"), "{texts:?}");

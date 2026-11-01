@@ -1081,7 +1081,7 @@ Jobs also store `created_by`. Example from this stack: `job 4 create` and
 - **API**: `GET /activity` (admin; `actor`, `entity`, `entity_id`, `action`,
   `from`, `to`, `q`, `campaign_id`, `page`, `page_size`),
   `GET /activity/export.csv` (streamed), `GET /activity/actors`,
-  `GET /activity/verify`, and per item `GET /jobs/{id}/audit`,
+  `GET /activity/verify`, and per item `GET /jobs/{id}/activity`,
   `/rule-templates/{id}/activity`, `/releases/{id}/activity` (anyone who
   can see the item).
 - **Web**: `/activity` per `Activity.dc.html` (Who / Item / Campaign / When

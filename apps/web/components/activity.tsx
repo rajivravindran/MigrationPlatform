@@ -214,7 +214,7 @@ export function ActivityDetail({ item }: { item: ActivityItem | undefined }) {
 function feedPath(entity: "job" | "template" | "release", entityId: number | string) {
   switch (entity) {
     case "job":
-      return `/jobs/${entityId}/audit`;
+      return `/jobs/${entityId}/activity`;
     case "template":
       return `/rule-templates/${entityId}/activity`;
     case "release":
