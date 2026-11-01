@@ -1,0 +1,60 @@
+{
+  "id": "rt_golden_oauth2",
+  "version": 1,
+  "name": "Golden OAuth2 client-credentials fixture",
+  "source": {
+    "type": "csv",
+    "schema": [
+      {"name": "email", "type": "string"},
+      {"name": "first_name", "type": "string"}
+    ],
+    "options": {"delimiter": ",", "header": true}
+  },
+  "preprocess": [],
+  "steps": [
+    {
+      "name": "createContact",
+      "mapping": {
+        "payload": {
+          "email": {"$from": "email"},
+          "firstName": {"$from": "first_name"}
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://api.example.com/v1/contacts",
+        "auth": {
+          "type": "oauth2_client",
+          "tokenUrl": "https://login.example.com/oauth/token",
+          "clientId": "migration-platform",
+          "secretRef": "crm_client_secret",
+          "scope": "contacts.write",
+          "audience": "https://api.example.com",
+          "clientAuth": "post"
+        },
+        "idempotencyHeader": "Idempotency-Key"
+      }
+    },
+    {
+      "name": "tagContact",
+      "mapping": {
+        "payload": {
+          "contactId": {"$fromResponse": "createContact", "path": "$.id"}
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://api.example.com/v1/tags",
+        "auth": {
+          "type": "oauth2_client",
+          "tokenUrl": "https://login.example.com/oauth/token",
+          "clientId": "migration-platform",
+          "secretRef": "crm_client_secret"
+        }
+      }
+    }
+  ],
+  "retry": {"maxAttempts": 3, "backoff": "exponential", "initialIntervalMs": 200}
+}

@@ -25,6 +25,9 @@ const (
 	// ErrTypeSecretUnavailable: auth.secretRef is missing, revoked or not
 	// the job's organization's. Non-retryable; nothing was sent.
 	ErrTypeSecretUnavailable = "DestinationSecretUnavailable"
+	// ErrTypeOAuthToken: the OAuth2 token request failed. Retryable for
+	// transport errors, 408, 429 and 5xx; nothing was sent.
+	ErrTypeOAuthToken = "DestinationOAuthTokenFailed"
 )
 
 // Operation states.

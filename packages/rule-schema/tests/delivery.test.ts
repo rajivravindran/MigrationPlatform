@@ -52,4 +52,7 @@ test("zod and the JSON Schema agree on delivery and auth enums", () => {
   const jsonAuth = defs.destination.properties.auth.properties;
   expect(auth.type.options).toEqual(jsonAuth.type.enum);
   expect(new RegExp(jsonAuth.secretRef.pattern).test("crm.token_v2")).toBe(true);
+  expect(Object.keys(auth).sort()).toEqual(Object.keys(jsonAuth).sort());
+  expect(auth.clientAuth.unwrap().options).toEqual(jsonAuth.clientAuth.enum);
+  expect(defs.destination.properties.auth.then.required).toEqual(["tokenUrl", "clientId", "secretRef"]);
 });

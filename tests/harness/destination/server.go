@@ -26,6 +26,16 @@ type Config struct {
 	UniqueBusinessKey bool   `json:"unique_business_key"`
 	RequiredToken     string `json:"required_token,omitempty"`
 	IdempotencyHeader string `json:"idempotency_header"`
+	// OAuth2 client credentials (oauth.go). A non-empty OAuthClientID turns
+	// on POST /oauth/token and makes destination routes require a token it
+	// issued (RequiredToken is then ignored).
+	OAuthClientID     string `json:"oauth_client_id,omitempty"`
+	OAuthClientSecret string `json:"oauth_client_secret,omitempty"`
+	// OAuthExpiresIn is the token lifetime in seconds (default 3600).
+	OAuthExpiresIn int `json:"oauth_expires_in,omitempty"`
+	// OAuthTokenMaxUses > 0 expires a token after that many accepted
+	// requests: a deterministic expiry in the middle of a job.
+	OAuthTokenMaxUses int `json:"oauth_token_max_uses,omitempty"`
 }
 
 // Receipt is one durable write accepted by the destination.
@@ -116,13 +126,18 @@ type Server struct {
 	byIdem     map[string]int // tenant|key -> receipts index
 	byBizKey   map[string]int // tenant|entity|external_id -> first receipts index
 	attemptSeq int64
+
+	tokens        map[string]*issuedToken
+	issued        []string
+	tokenRequests []TokenRequest
+	tokenSeq      int64
 }
 
 func NewServer(ledgerPath string, cfg Config) (*Server, error) {
 	if cfg.IdempotencyHeader == "" {
 		cfg.IdempotencyHeader = "Idempotency-Key"
 	}
-	s := &Server{cfg: cfg, ledgerPath: ledgerPath}
+	s := &Server{cfg: cfg, ledgerPath: ledgerPath, tokens: map[string]*issuedToken{}}
 	if err := s.openLedger(false); err != nil {
 		return nil, err
 	}
@@ -227,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/{entity}", s.handleCreate)
 	mux.HandleFunc("GET /v1/{entity}", s.handleLookup)
 	mux.HandleFunc("GET /v1/{entity}/{id}", s.handleGet)
+	mux.HandleFunc("POST /oauth/token", s.handleToken)
 
 	mux.HandleFunc("GET /_admin/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -239,6 +255,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /_admin/config", s.handleGetConfig)
 	mux.HandleFunc("PUT /_admin/config", s.handlePutConfig)
 	mux.HandleFunc("POST /_admin/reset", s.handleReset)
+	mux.HandleFunc("GET /_admin/oauth", s.handleOAuthState)
+	mux.HandleFunc("POST /_admin/oauth/revoke", s.handleOAuthRevoke)
 	return mux
 }
 
@@ -251,8 +269,11 @@ func tenantOf(r *http.Request) string {
 
 func (s *Server) authorized(r *http.Request) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.oauthEnabled() {
+		return s.bearerValid(r)
+	}
 	tok := s.cfg.RequiredToken
-	s.mu.Unlock()
 	return tok == "" || r.Header.Get("Authorization") == "Bearer "+tok
 }
 
@@ -539,6 +560,9 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, _ *http.Request) {
 	if cfg.RequiredToken != "" {
 		cfg.RequiredToken = "set"
 	}
+	if cfg.OAuthClientSecret != "" {
+		cfg.OAuthClientSecret = "set"
+	}
 	writeJSON(w, http.StatusOK, cfg)
 }
 
@@ -557,7 +581,8 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// handleReset truncates the ledger and clears attempts and faults. Config is
+// handleReset truncates the ledger and clears attempts, faults and OAuth2
+// tokens. Config is
 // kept unless the caller also PUTs a new one.
 func (s *Server) handleReset(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
@@ -569,6 +594,10 @@ func (s *Server) handleReset(w http.ResponseWriter, _ *http.Request) {
 	s.attempts = nil
 	s.attemptSeq = 0
 	s.faults = nil
+	s.tokens = map[string]*issuedToken{}
+	s.issued = nil
+	s.tokenRequests = nil
+	s.tokenSeq = 0
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

@@ -20,6 +20,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/migration-platform/orchestrator/internal/metrics"
+	"github.com/migration-platform/orchestrator/internal/oauth2cc"
 	"github.com/migration-platform/orchestrator/internal/security"
 	"github.com/migration-platform/orchestrator/internal/template"
 )
@@ -62,11 +63,33 @@ type CallEndpointInput struct {
 }
 
 // DestinationAuth references an organization secret; it never holds one.
+// For oauth2_client, SecretRef names the client secret and the other
+// fields (none of them a credential) describe the token request.
 type DestinationAuth struct {
 	Type       string `json:"type"`
 	SecretRef  string `json:"secretRef,omitempty"`
 	HeaderName string `json:"headerName,omitempty"`
+	TokenURL   string `json:"tokenUrl,omitempty"`
+	ClientID   string `json:"clientId,omitempty"`
+	Scope      string `json:"scope,omitempty"`
+	Audience   string `json:"audience,omitempty"`
+	ClientAuth string `json:"clientAuth,omitempty"`
 }
+
+// AuthFromTemplate copies a template's destination auth into the activity
+// input. Fields that are unset stay empty, so inputs of templates without
+// OAuth2 are unchanged.
+func AuthFromTemplate(a *template.Auth) *DestinationAuth {
+	if a == nil {
+		return nil
+	}
+	return &DestinationAuth{
+		Type: a.Type, SecretRef: a.SecretRef, HeaderName: a.HeaderName,
+		TokenURL: a.TokenURL, ClientID: a.ClientID, Scope: a.Scope, Audience: a.Audience, ClientAuth: a.ClientAuth,
+	}
+}
+
+func (d *DestinationAuth) isOAuth2() bool { return d != nil && d.Type == AuthOAuth2Client }
 
 // RenderedLookup is the per-row request that finds an applied effect.
 type RenderedLookup struct {
@@ -153,7 +176,11 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 	case decideLookupThenSend:
 		found, status, body, err := a.lookupEffect(ctx, in.Lookup, authHeaders)
 		if err != nil {
-			msg := "lookup before re-send failed: " + err.Error()
+			if status == http.StatusUnauthorized {
+				// The next attempt fetches a new OAuth2 token.
+				a.invalidateToken(ctx, secretScope{JobID: in.JobID}, in.Auth, authHeaders)
+			}
+			msg := "lookup before re-send failed: " + redactAuth(err.Error(), authHeaders)
 			if ferr := finish(finishInput{Outcome: outcomeUnknown, State: opUnknown, Error: msg}); ferr != nil {
 				return CallEndpointOutput{Error: msg}, ferr
 			}
@@ -181,10 +208,37 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 	}
 
 	res := a.send(ctx, in, authHeaders)
+	res.scrub(authHeaders)
+	if res.err == nil && res.status == http.StatusUnauthorized && in.Auth.isOAuth2() {
+		// The token expired or was revoked early. A 401 is a refusal, so
+		// nothing was applied: refresh the token once and send once more.
+		fresh, err := a.refreshAuth(ctx, secretScope{JobID: in.JobID}, in.Auth, authHeaders)
+		if err == nil && admitted != nil {
+			err = a.admit(ctx, *admitted)
+		}
+		if err != nil {
+			out := CallEndpointOutput{Status: res.status, Body: res.body, Error: err.Error(), LatencyMs: time.Since(started).Milliseconds()}
+			var appErr *temporal.ApplicationError
+			if errors.As(err, &appErr) && appErr.NonRetryable() {
+				out.Outcome = CallFailed
+				if ferr := finish(finishInput{Outcome: outcomeResponded, State: opFailed, HTTPStatus: res.status, Error: out.Error}); ferr != nil {
+					return out, ferr
+				}
+				return out, nil
+			}
+			if ferr := finish(finishInput{Outcome: outcomeNotSent, State: opPending, HTTPStatus: res.status, Error: out.Error}); ferr != nil {
+				return out, ferr
+			}
+			return out, err
+		}
+		authHeaders = fresh
+		res = a.send(ctx, in, authHeaders)
+		res.scrub(authHeaders)
+	}
 	out := CallEndpointOutput{Status: res.status, Body: res.body, LatencyMs: time.Since(started).Milliseconds()}
 	switch {
 	case res.err != nil && !res.wrote, res.err == nil && res.status == http.StatusTooManyRequests:
-		out.Error = res.describe()
+		out.Error = redactAuth(res.describe(), authHeaders)
 		if err := finish(finishInput{Outcome: outcomeNotSent, State: opPending, HTTPStatus: res.status, Error: out.Error}); err != nil {
 			return out, err
 		}
@@ -205,7 +259,7 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 		}
 		return out, nil
 	case res.err == nil && res.status >= 400 && res.status < 500 && res.status != http.StatusRequestTimeout:
-		out.Outcome, out.Error = CallFailed, res.describe()
+		out.Outcome, out.Error = CallFailed, redactAuth(res.describe(), authHeaders)
 		if err := finish(finishInput{Outcome: outcomeResponded, State: opFailed, HTTPStatus: res.status, Error: out.Error}); err != nil {
 			return out, err
 		}
@@ -213,7 +267,7 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 	}
 
 	// The destination may have applied the request.
-	out.Error = "outcome unknown: " + res.describe()
+	out.Error = "outcome unknown: " + redactAuth(res.describe(), authHeaders)
 	if mode == template.DeliveryManual {
 		msg := out.Error + "; the destination has no deduplication or lookup policy, so it is not re-sent"
 		if err := finish(finishInput{Outcome: outcomeUnknown, State: opUnresolved, HTTPStatus: res.status, Error: msg}); err != nil {
@@ -267,6 +321,18 @@ type sendResult struct {
 	// that the destination may have acted on the request.
 	wrote bool
 	err   error
+}
+
+// scrub removes credential values a destination echoed back, so they never
+// reach the receipt, the row error or workflow history.
+func (r *sendResult) scrub(authHeaders map[string]string) {
+	if len(authHeaders) == 0 || len(r.raw) == 0 {
+		return
+	}
+	if s := redactAuth(string(r.raw), authHeaders); s != string(r.raw) {
+		r.raw = []byte(s)
+		r.body = safeJSON(r.raw)
+	}
 }
 
 func (r sendResult) describe() string {
@@ -401,10 +467,31 @@ func (a *Activities) lookupEffect(ctx context.Context, l *RenderedLookup, authHe
 	return false, resp.StatusCode, nil, nil
 }
 
-// secretResolver returns a destination secret owned by the job's
+// Destination auth types.
+const (
+	AuthBearer       = "bearer"
+	AuthBasic        = "basic"
+	AuthAPIKey       = "api_key"
+	AuthOAuth2Client = "oauth2_client"
+)
+
+// secretScope names whose secret is wanted: a job's organization (calls)
+// or an organization directly (Test connection).
+type secretScope struct {
+	JobID int64
+	OrgID int64
+}
+
+// resolvedSecret is a decrypted destination secret and its organization.
+type resolvedSecret struct {
+	Value string
+	OrgID int64
+}
+
+// secretResolver returns a destination secret owned by the scope's
 // organization.
 type secretResolver interface {
-	destinationSecret(ctx context.Context, jobID int64, name string) (string, error)
+	destinationSecret(ctx context.Context, scope secretScope, name string) (resolvedSecret, error)
 }
 
 type pgSecretResolver struct {
@@ -412,23 +499,32 @@ type pgSecretResolver struct {
 	masterKey string
 }
 
-func (r pgSecretResolver) destinationSecret(ctx context.Context, jobID int64, name string) (string, error) {
+func (r pgSecretResolver) destinationSecret(ctx context.Context, scope secretScope, name string) (resolvedSecret, error) {
 	var ct, nonce []byte
-	err := r.db.QueryRow(ctx, `
-        SELECT s.ciphertext, s.nonce FROM secrets s JOIN jobs j ON j.org_id = s.org_id
+	var org int64
+	var err error
+	if scope.OrgID > 0 {
+		err = r.db.QueryRow(ctx, `
+        SELECT ciphertext, nonce, org_id FROM secrets
+        WHERE org_id = $1 AND name = $2 AND kind = 'destination' AND revoked_at IS NULL`,
+			scope.OrgID, name).Scan(&ct, &nonce, &org)
+	} else {
+		err = r.db.QueryRow(ctx, `
+        SELECT s.ciphertext, s.nonce, s.org_id FROM secrets s JOIN jobs j ON j.org_id = s.org_id
         WHERE j.id = $1 AND s.name = $2 AND s.kind = 'destination' AND s.revoked_at IS NULL`,
-		jobID, name).Scan(&ct, &nonce)
+			scope.JobID, name).Scan(&ct, &nonce, &org)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", secretUnavailable("secret %q is not available to this job's organization (missing, revoked, or not a destination secret)", name)
+		return resolvedSecret{}, secretUnavailable("secret %q is not available to this job's organization (missing, revoked, or not a destination secret)", name)
 	}
 	if err != nil {
-		return "", fmt.Errorf("load destination secret: %w", err)
+		return resolvedSecret{}, fmt.Errorf("load destination secret: %w", err)
 	}
 	plain, err := security.DecryptSecret(r.masterKey, ct, nonce)
 	if err != nil {
-		return "", secretUnavailable("secret %q cannot be decrypted with the configured master key", name)
+		return resolvedSecret{}, secretUnavailable("secret %q cannot be decrypted with the configured master key", name)
 	}
-	return string(plain), nil
+	return resolvedSecret{Value: string(plain), OrgID: org}, nil
 }
 
 func secretUnavailable(format string, args ...any) error {
@@ -438,34 +534,131 @@ func secretUnavailable(format string, args ...any) error {
 // resolveAuth turns Auth into request headers. The values exist only here
 // and in the outgoing request.
 func (a *Activities) resolveAuth(ctx context.Context, in CallEndpointInput) (map[string]string, error) {
-	if in.Auth == nil || in.Auth.Type == "" {
+	return a.authHeaders(ctx, secretScope{JobID: in.JobID}, in.Auth)
+}
+
+// checkAuth rejects an auth block the runtime cannot use, before any
+// secret is read.
+func checkAuth(auth *DestinationAuth) error {
+	if auth.SecretRef == "" {
+		return secretUnavailable("auth type %q requires secretRef", auth.Type)
+	}
+	switch auth.Type {
+	case AuthBearer, AuthBasic, AuthAPIKey:
+	case AuthOAuth2Client:
+		if auth.TokenURL == "" || auth.ClientID == "" {
+			return secretUnavailable("auth type oauth2_client requires tokenUrl and clientId")
+		}
+	default:
+		return secretUnavailable("auth type %q is not supported (use bearer, basic, api_key or oauth2_client)", auth.Type)
+	}
+	return nil
+}
+
+func (a *Activities) authHeaders(ctx context.Context, scope secretScope, auth *DestinationAuth) (map[string]string, error) {
+	if auth == nil || auth.Type == "" {
 		return nil, nil
 	}
-	if in.Auth.SecretRef == "" {
-		return nil, secretUnavailable("auth type %q requires secretRef", in.Auth.Type)
+	if err := checkAuth(auth); err != nil {
+		return nil, err
 	}
-	switch in.Auth.Type {
-	case "bearer", "basic", "api_key":
-	default:
-		return nil, secretUnavailable("auth type %q is not supported (use bearer, basic or api_key)", in.Auth.Type)
-	}
-	value, err := a.secrets.destinationSecret(ctx, in.JobID, in.Auth.SecretRef)
+	sec, err := a.secrets.destinationSecret(ctx, scope, auth.SecretRef)
 	if err != nil {
 		return nil, err
 	}
-	switch in.Auth.Type {
-	case "bearer":
+	value := sec.Value
+	switch auth.Type {
+	case AuthBearer:
 		return map[string]string{"Authorization": "Bearer " + value}, nil
-	case "basic":
+	case AuthBasic:
 		if !strings.Contains(value, ":") {
-			return nil, secretUnavailable("secret %q for basic auth must be user:password", in.Auth.SecretRef)
+			return nil, secretUnavailable("secret %q for basic auth must be user:password", auth.SecretRef)
 		}
 		return map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(value))}, nil
+	case AuthOAuth2Client:
+		tok, err := a.oauth().Token(ctx, sec.OrgID, oauthConfig(auth, value))
+		if err != nil {
+			return nil, oauthFailure(err)
+		}
+		return map[string]string{"Authorization": "Bearer " + tok.AccessToken}, nil
 	default:
-		header := in.Auth.HeaderName
+		header := auth.HeaderName
 		if header == "" {
 			header = "X-API-Key"
 		}
 		return map[string]string{header: value}, nil
 	}
+}
+
+// refreshAuth handles a 401 from an OAuth2 destination: it drops the token
+// that was refused (unless another call already replaced it) and returns
+// headers with a current token.
+func (a *Activities) refreshAuth(ctx context.Context, scope secretScope, auth *DestinationAuth, used map[string]string) (map[string]string, error) {
+	a.invalidateToken(ctx, scope, auth, used)
+	return a.authHeaders(ctx, scope, auth)
+}
+
+// invalidateToken drops the cached OAuth2 token carried by used.
+func (a *Activities) invalidateToken(ctx context.Context, scope secretScope, auth *DestinationAuth, used map[string]string) {
+	if !auth.isOAuth2() {
+		return
+	}
+	sec, err := a.secrets.destinationSecret(ctx, scope, auth.SecretRef)
+	if err != nil {
+		return
+	}
+	a.oauth().Invalidate(ctx, sec.OrgID, oauthConfig(auth, sec.Value), strings.TrimPrefix(used["Authorization"], "Bearer "))
+}
+
+func oauthConfig(auth *DestinationAuth, clientSecret string) oauth2cc.Config {
+	return oauth2cc.Config{
+		TokenURL: auth.TokenURL, ClientID: auth.ClientID, ClientSecret: clientSecret,
+		Scope: auth.Scope, Audience: auth.Audience, ClientAuth: auth.ClientAuth,
+	}
+}
+
+// oauthFailure types a token request failure: retryable for transport
+// errors, 408, 429 and 5xx; otherwise the row fails with the message.
+// Either way nothing was sent to the destination.
+func oauthFailure(err error) error {
+	var oerr *oauth2cc.Error
+	if !errors.As(err, &oerr) {
+		return err
+	}
+	if oerr.Retryable {
+		return temporal.NewApplicationError(oerr.Error(), ErrTypeOAuthToken)
+	}
+	return temporal.NewNonRetryableApplicationError(oerr.Error(), ErrTypeOAuthToken, nil)
+}
+
+// oauth returns the worker's shared OAuth2 token cache.
+func (a *Activities) oauth() *oauth2cc.Client {
+	a.tokensOnce.Do(func() {
+		if a.tokens == nil {
+			a.tokens = &oauth2cc.Client{
+				HTTP: a.d.HTTP, AllowHTTP: a.d.AllowPrivateDestinations,
+				OnRequest: func(status int, err error) {
+					class := "transport"
+					if err == nil {
+						class = metrics.StatusClass(status)
+					}
+					metrics.DestinationRequests.WithLabelValues("oauth_token", class).Inc()
+				},
+			}
+		}
+	})
+	return a.tokens
+}
+
+// redactAuth removes credential values from a message that may quote a
+// destination response.
+func redactAuth(msg string, headers map[string]string) string {
+	for _, v := range headers {
+		for _, part := range []string{v, strings.TrimPrefix(v, "Bearer "), strings.TrimPrefix(v, "Basic ")} {
+			if len(part) >= 6 {
+				msg = strings.ReplaceAll(msg, part, "[redacted]")
+			}
+		}
+	}
+	return msg
 }

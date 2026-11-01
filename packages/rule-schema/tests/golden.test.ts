@@ -75,6 +75,32 @@ test("rejects $fromResponse without JSONPath prefix", () => {
   expect(() => RuleTemplateSchema.parse(bad)).toThrow();
 });
 
+const goldenOAuth2 = JSON.parse(
+  readFileSync(resolve(__dirname, "../fixtures/golden_oauth2.json"), "utf-8")
+);
+
+test("oauth2 client-credentials fixture parses + round-trips", () => {
+  const parsed = RuleTemplateSchema.parse(goldenOAuth2);
+  const auth = templateSteps(parsed)[0].destination.auth;
+  expect(auth).toMatchObject({
+    type: "oauth2_client",
+    tokenUrl: "https://login.example.com/oauth/token",
+    clientId: "migration-platform",
+    secretRef: "crm_client_secret",
+    clientAuth: "post"
+  });
+  const again = RuleTemplateSchema.parse(JSON.parse(JSON.stringify(parsed)));
+  expect(again).toEqual(parsed);
+});
+
+test("oauth2_client requires tokenUrl, clientId and secretRef", () => {
+  for (const field of ["tokenUrl", "clientId", "secretRef"]) {
+    const bad = JSON.parse(JSON.stringify(goldenOAuth2));
+    delete bad.steps[0].destination.auth[field];
+    expect(() => RuleTemplateSchema.parse(bad)).toThrow(field);
+  }
+});
+
 test("steps take precedence when both shapes are present", () => {
   const both = { ...goldenSteps, destination: goldenUrlTpl.destination, mapping: { payload: {} } };
   const parsed = RuleTemplateSchema.parse(both);

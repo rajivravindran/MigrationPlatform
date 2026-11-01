@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -24,6 +25,11 @@ func main() {
 		UniqueBusinessKey: envOr("DEST_UNIQUE_BUSINESS_KEY", "off") == "on",
 		RequiredToken:     os.Getenv("DEST_REQUIRED_TOKEN"),
 		IdempotencyHeader: envOr("DEST_IDEMPOTENCY_HEADER", "Idempotency-Key"),
+		OAuthClientID:     os.Getenv("DEST_OAUTH_CLIENT_ID"),
+		OAuthClientSecret: os.Getenv("DEST_OAUTH_CLIENT_SECRET"),
+	}
+	if v, err := strconv.Atoi(os.Getenv("DEST_OAUTH_EXPIRES_IN")); err == nil {
+		cfg.OAuthExpiresIn = v
 	}
 
 	srv, err := NewServer(ledgerPath, cfg)

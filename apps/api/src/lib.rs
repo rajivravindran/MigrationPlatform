@@ -37,6 +37,7 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::exceptions::router())
         .merge(routes::row_corrections::router())
         .merge(routes::secrets::router())
+        .merge(routes::destinations::router())
         .merge(routes::batches::router())
         .merge(routes::schedules::router())
         .merge(routes::plans::router())
