@@ -62,7 +62,7 @@ export function workspacesFor(role: Me["role"] | undefined): Workspace[] {
   }
 }
 
-export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "releases" | "settings" | "exceptions" };
+export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "releases" | "settings" | "exceptions" | "activity" };
 
 /** Sidebar areas per workspace, most-used first. */
 export function navFor(ws: Workspace): NavItem[] {
@@ -107,6 +107,7 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/templates", label: "Templates", icon: "templates" },
         { href: "/schedules", label: "Schedules", icon: "schedules" },
         { href: "/releases", label: "Releases", icon: "releases" },
+        { href: "/activity", label: "Activity", icon: "activity" },
         { href: "/settings", label: "Settings", icon: "settings" }
       ];
   }

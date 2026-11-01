@@ -8,6 +8,7 @@ import {
   ChevronDown,
   FileStack,
   GitFork,
+  History,
   LayoutGrid,
   ListChecks,
   LogOut,
@@ -37,7 +38,8 @@ const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>
   schedules: CalendarClock,
   releases: Tag,
   settings: Settings,
-  exceptions: ListChecks
+  exceptions: ListChecks,
+  activity: History
 };
 
 function Mark() {

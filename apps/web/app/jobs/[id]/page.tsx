@@ -8,10 +8,12 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { ActivityFeed } from "@/components/activity";
 import { Chip, JsonView, Panel, Stat, StatRow, Tabs, Tag, relativeTime } from "@/components/ops";
 import { ReconciliationPanel } from "@/components/reconciliation";
 import { Button, ErrorState, LoadingState, formatDateTime } from "@/components/ui";
 import { CorrectionAttempts, CorrectionPanel } from "@/components/row-correction";
+import { RunAgainDialog } from "@/components/run-again";
 import { apiDownload, apiFetch, eventStream } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 import { migrationIdentity, outcomeLabel, templateNameIndex } from "@/lib/identity";
@@ -431,7 +433,10 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
   // inspector (links from the exception queue).
   const search = useSearchParams();
   const linkedRow = search?.get("row");
-  const [view, setView] = useState<"records" | "reconciliation">(search?.get("tab") === "reconciliation" ? "reconciliation" : "records");
+  const linkedTab = search?.get("tab");
+  const [view, setView] = useState<"records" | "reconciliation" | "activity">(
+    linkedTab === "reconciliation" || linkedTab === "activity" ? linkedTab : "records"
+  );
   const me = useMe();
   const canOperate = ["admin", "editor", "operator"].includes(me.data?.role ?? "");
 
@@ -598,6 +603,7 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
               </>
             ) : null}
             {failed > 0 ? <Button size="sm" onClick={() => retryAll.mutate()}>Retry failed rows</Button> : null}
+            {!active ? <RunAgainDialog jobId={job.id} /> : null}
             {terminal ? (
               <>
                 <Button size="sm" variant="secondary" onClick={() => apiDownload(`/jobs/${job.id}/results`, `migration-${job.id}-results.csv`).catch((err) => toast.error(String(err)))}>
@@ -664,9 +670,16 @@ export default function JobDetailPage({ params }: { params: { id: string } }) {
         onChange={setView}
         tabs={[
           { id: "records", label: "Records" },
-          { id: "reconciliation", label: "Reconciliation" }
+          { id: "reconciliation", label: "Reconciliation" },
+          { id: "activity", label: "Activity" }
         ]}
       />
+
+      {view === "activity" ? (
+        <div role="tabpanel" id="job-view-panel-activity" aria-labelledby="job-view-tab-activity" className="h-[440px]">
+          <ActivityFeed entity="job" entityId={job.id} />
+        </div>
+      ) : null}
 
       {view === "reconciliation" ? (
         <div role="tabpanel" id="job-view-panel-reconciliation" aria-labelledby="job-view-tab-reconciliation">

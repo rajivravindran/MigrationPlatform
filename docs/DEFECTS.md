@@ -28,8 +28,8 @@ user.
 | DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | open | 2026-10-24 |
 | DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | open | 2026-10-30 |
 | DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | open | 2026-10-30 |
-| DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | open | 2026-10-30 |
-| DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | open | 2026-10-30 |
+| DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | fixed | 2026-11-02 |
+| DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | fixed | 2026-11-02 |
 
 ---
 
@@ -677,7 +677,7 @@ setting says so before saving.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-02, WS6) |
 | **Severity** | S2 (compliance and cutover sign-off need "who did what, when, and what changed") |
 | **Found** | 2026-10-30, product owner question; checked the `audit_log` table on the local stack and the API code |
 | **Area** | `apps/api/src/security/audit.rs`, `audit_log` table, routes, web |
@@ -731,13 +731,61 @@ Jobs also store `created_by`. Example from this stack: `job 4 create` and
 3. An auditor exports last month's activity for a campaign as CSV without
    SQL access.
 
+**Fix (2026-11-02, WS6)**
+
+- **Storage** (migration 0029): `audit_log` keeps the actor's name, email
+  and role as they were (filled by an insert trigger from `users` for every
+  writer, so it survives the user being deleted), the client IP, and a
+  readable `summary` + `changes` (`[{what, before, after}]`, computed by the
+  API at write time: `activity::describe`, template diffs in
+  `activity::template_diff`). Older rows and orchestrator rows are described
+  at read time.
+- **Append-only**: triggers reject UPDATE, DELETE and TRUNCATE. **Hash
+  chain** per organization (`seq`, `prev_hash`, `hash` = sha256 of
+  `audit_log_canonical`, head in `audit_chain_heads`, existing rows
+  back-filled); `GET /activity/verify` / `migration-admin audit-verify`.
+- **Retention** (chosen: an explicit, audited job, not automatic):
+  `AUDIT_RETENTION_DAYS` (default 2555 = 7 years); `migration-admin
+  audit-prune` removes the oldest prefix past retention in one transaction and
+  records an `audit_log prune` entry that anchors the remaining chain.
+- **Gaps closed**: sign-in and failed sign-in (email attempted, IP, reason,
+  never the password), uploads (name, size, sha256), CLI `create-user`
+  (create/update), active-version changes (with reason), Run again. Pause and
+  resume were already written on confirmation; they now read "Paused job #N"
+  with `Status: running → paused`.
+- **API**: `GET /activity` (admin; `actor`, `entity`, `entity_id`, `action`,
+  `from`, `to`, `q`, `campaign_id`, `page`, `page_size`),
+  `GET /activity/export.csv` (streamed), `GET /activity/actors`,
+  `GET /activity/verify`, and per item `GET /jobs/{id}/activity`,
+  `/rule-templates/{id}/activity`, `/releases/{id}/activity` (anyone who
+  can see the item).
+- **Web**: `/activity` per `Activity.dc.html` (Who / Item / Campaign / When
+  filters, chips, search, paged list sized to the panel, detail with
+  before/after, Export CSV, Check integrity), in the Administrator sidebar;
+  reusable `ActivityFeed({entity, entityId})` in `components/activity.tsx`
+  used by the job page's **Activity** tab (`/jobs/{id}?tab=activity`), the
+  template's Activity view at `/templates/{id}/activity` (Design / Versions
+  / Activity tabs in the designer header) and the release page. Light and
+  dark themes come from the shared palette tokens; the pages use the
+  `FitPage` / `Panel` / `Pager` frame, so nothing scrolls at 1440×900 or
+  1280×800.
+
+**Evidence** (2026-11-02): `cargo test --test activity -- --ignored` (7
+route-level tests on Postgres: append-only + tamper/gap detection, audited
+prune, sign-in / upload / CLI user entries with IP and no password,
+pause/resume on the job's feed, `/activity` filters + paging + CSV +
+admin-only, template diff summaries and active-version rules, Run again);
+unit tests in `activity::tests` and `activity::template_diff::tests`; the
+whole API route suite (`cargo test --tests -- --ignored`) still passes with
+the append-only `audit_log`; `npm run lint && npm run build`.
+
 ---
 
 ### DEF-016 — No way to choose an older template version, set it active, or re-run a job
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (design proposed) |
+| **Status** | `fixed` (2026-11-02, WS6) |
 | **Severity** | S2 (no rollback when a new version is wrong; re-runs need a re-upload) |
 | **Found** | 2026-10-30, product owner question "can I set the template to version 1 and rerun the job?" |
 | **Area** | `apps/api/src/routes/templates.rs` (list query), `apps/api/src/admission.rs`, `apps/web/app/jobs/new/page.tsx`, template pages |
@@ -785,3 +833,50 @@ Jobs also store `created_by`. Example from this stack: `job 4 create` and
 2. From job #48 (v3), "Run again with v1" starts a new job on the same file
    without uploading it again; Activity records who did it.
 3. The Versions tab shows v3's changes from v2 and the jobs that ran on v3.
+
+**Fix (2026-11-02, WS6)**
+
+- **Active version** (migration 0030): `template_active_versions` (org +
+  `template_key` → version, who, when, reason), back-filled to the latest
+  published version. Publishing a version newer than the active one makes it
+  active (trigger, so the API, imports and release activation all follow);
+  `POST /rule-templates/{id}/activate {reason}` (admin, editor; published
+  only; audited with the reason) makes any published version active.
+  `rule_templates.published_at` is now recorded.
+- **What follows it**: `GET /rule-templates?published=true` returns the
+  active version per template (what Upload uses); plan steps' default
+  templates (API manual runs and the orchestrator's plan routing) and package
+  stages without a pinned version bind the active version
+  (`activities.ActiveFirstOrderSQL`); schedules follow it by default
+  (`schedules.follow_active_version`, true for existing schedules;
+  `StartWatchObjectJob` binds it and the watch workflow starts the child with
+  the job's binding behind the `watch-active-template-version`
+  `GetVersion` gate); release export and activation use / set it. Jobs keep
+  their version. One resolver for other code:
+  `template_versions::active_for_key` / `active_for_template`.
+- **Versions**: `GET /rule-templates/{id}/versions` returns every version
+  with `published`, `active`, author, `published_at`, readable `summary` /
+  `changes` from the previous version and `jobs_count`;
+  `GET /rule-templates/{id}/jobs?scope=version|template` lists the jobs and
+  their files.
+- **Run again**: `POST /jobs/{id}/rerun {rule_template_id?, execution_mode}`
+  creates a new job on the same `source_ref` (no re-upload) in the same
+  campaign, with the job's own or another published version of the same
+  template, audited (`job rerun`, linked from the original job's Activity),
+  and returns the duplicate warning.
+- **Web**: `/templates/{id}/versions` per `Versions.dc.html` (version list
+  with Draft / Published / Active, author, summary, jobs; changes from the
+  previous version; jobs that used it; Make vN active with a reason; Run
+  again with vN using a file from an earlier job, test or full run, duplicate
+  warning); **Run again…** on a finished job's page (`RunAgainDialog` in
+  `components/run-again.tsx`: same file, the job's own or any published
+  version, test or full run, duplicate warning); `TemplateTabs` (Design /
+  Versions / Activity) in the designer header.
+
+**Evidence** (2026-11-02): `cargo test --test activity -- --ignored`
+(`template_versions_record_readable_diffs_and_the_active_version_rules`,
+`run_again_reuses_the_source_in_a_new_audited_job`); Go `go test ./...` and
+`TestPGScheduleJobsFollowTheActiveVersion` (`-tags integration` against
+Postgres): a following schedule binds the active version, a pinned one keeps
+its own, after a rollback the next file uses v1 while a redelivered file
+keeps v2; `npm run lint && npm run build`.

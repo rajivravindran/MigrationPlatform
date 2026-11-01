@@ -34,6 +34,7 @@ import {
   type StepUI,
   type TargetKind
 } from "@/components/mapper/types";
+import { TemplateTabs } from "@/components/template-tabs";
 import { Badge, Breadcrumbs, Button, Card, ErrorState, Input, LoadingState, PageHeader, Textarea } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
 
@@ -709,6 +710,7 @@ function Designer({ template }: { template: Template }) {
         description="Map source fields into one or more ordered destination calls. Save changes as a new draft version, then publish that version for jobs and schedules."
         eyebrow={<Breadcrumbs items={[{ label: "Templates", href: "/templates" }, { label: template.name }]} />}
         actions={<>
+          <TemplateTabs templateId={template.id} current="design" />
           <Badge tone={template.published ? "ok" : "warn"}>{template.published ? "published" : "draft"}</Badge>
           <span className="text-sm text-slate-500">v{template.version}</span>
           <input
