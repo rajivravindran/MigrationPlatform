@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
-from . import builtins, sandbox
+from . import builtins, pipelines, sandbox
 from .template import PreprocessStep, RuleTemplate
 
 
@@ -35,13 +35,21 @@ def build_payload(
     template_dict: dict[str, Any],
     *,
     cancel: threading.Event | None = None,
+    modules: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     payload_template = template_dict.get("mapping", {}).get("payload", {})
-    return _render(payload_template, row, cancel)
+    return _render(payload_template, row, cancel, modules or {})
 
 
-def _render(template: Any, row: dict[str, Any], cancel: threading.Event | None) -> Any:
+def _render(
+    template: Any,
+    row: dict[str, Any],
+    cancel: threading.Event | None,
+    modules: Mapping[str, str],
+) -> Any:
     if isinstance(template, dict):
+        if pipelines.is_pipeline(template):
+            return pipelines.run_pipeline(template, row, modules, cancel=cancel)
         if "$from" in template:
             field = template["$from"]
             return row.get(field)
@@ -50,9 +58,9 @@ def _render(template: Any, row: dict[str, Any], cancel: threading.Event | None) 
             return sandbox.run(code, value=None, row=row, cancel=cancel)
         if "$const" in template:
             return template["$const"]
-        return {k: _render(v, row, cancel) for k, v in template.items()}
+        return {k: _render(v, row, cancel, modules) for k, v in template.items()}
     if isinstance(template, list):
-        return [_render(v, row, cancel) for v in template]
+        return [_render(v, row, cancel, modules) for v in template]
     return template
 
 
@@ -61,20 +69,29 @@ def render_py_expressions(
     row: dict[str, Any],
     *,
     cancel: threading.Event | None = None,
+    modules: Mapping[str, str] | None = None,
 ) -> Any:
-    """Evaluate only the remaining ``$py`` sigils in an already-rendered payload.
+    """Evaluate the remaining ``$py`` sigils and ``$steps`` pipelines in an
+    already-rendered payload.
 
     The Go workflow resolves ``$from``/``$fromResponse``/``$literal`` itself and
     ships the partially-rendered payload here so the sandbox tier only runs
-    Python expressions (with the preprocessed row in scope).
+    Python expressions and field pipelines (with the preprocessed row in
+    scope). A failing pipeline step raises :class:`pipelines.StepError`.
     """
+    mods = modules or {}
     if isinstance(payload, dict):
+        if pipelines.is_pipeline(payload):
+            return pipelines.run_pipeline(payload, row, mods, cancel=cancel)
         if "$py" in payload:
             code = f"result = {payload['$py']}"
             return sandbox.run(code, value=None, row=row, cancel=cancel)
-        return {k: render_py_expressions(v, row, cancel=cancel) for k, v in payload.items()}
+        return {
+            k: render_py_expressions(v, row, cancel=cancel, modules=mods)
+            for k, v in payload.items()
+        }
     if isinstance(payload, list):
-        return [render_py_expressions(v, row, cancel=cancel) for v in payload]
+        return [render_py_expressions(v, row, cancel=cancel, modules=mods) for v in payload]
     return payload
 
 
@@ -111,17 +128,29 @@ def preview_py_expressions(
     row: dict[str, Any],
     *,
     cancel: threading.Event | None = None,
+    modules: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """``render_py_expressions`` that evaluates every ``$py`` sigil and
-    collects failures instead of stopping at the first.
+    ``$steps`` pipeline and collects failures instead of stopping at the first.
 
-    Returns ``{"payload": rendered, "errors": [{"location", "error"}]}``; a
-    failed expression renders as ``None``. Cancellation still propagates.
+    Returns ``{"payload": rendered, "errors": [{"location", "error"}],
+    "traces": [{"location", "input", "steps", "output", "error"}]}``: a failed
+    value renders as ``None``, and each pipeline reports the value after every
+    step. Cancellation still propagates.
     """
     errors: list[dict[str, str]] = []
+    traces: list[dict[str, Any]] = []
+    mods = modules or {}
 
     def walk(node: Any, location: str) -> Any:
         if isinstance(node, dict):
+            if pipelines.is_pipeline(node):
+                trace = pipelines.trace_pipeline(node, row, mods, cancel=cancel)
+                traces.append({"location": location or "$", **trace})
+                if trace["error"]:
+                    errors.append({"location": location or "$", "error": trace["error"]})
+                    return None
+                return trace["output"]
             if "$py" in node:
                 code = f"result = {node['$py']}"
                 try:
@@ -136,7 +165,8 @@ def preview_py_expressions(
             return [walk(v, f"{location}[{i}]") for i, v in enumerate(node)]
         return node
 
-    return {"payload": walk(payload, ""), "errors": errors}
+    rendered = walk(payload, "")
+    return {"payload": rendered, "errors": errors, "traces": traces}
 
 
 def _describe(exc: BaseException) -> str:

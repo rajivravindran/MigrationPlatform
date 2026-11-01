@@ -120,6 +120,7 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/connectors", label: "Connections", icon: "connectors" },
         { href: "/settings/credentials", label: "Credentials", icon: "credentials" },
         { href: "/templates", label: "Templates", icon: "templates" },
+        { href: "/python-library", label: "Python library", icon: "python" },
         { href: "/jobs", label: "Jobs", icon: "jobs" },
         { href: "/releases", label: "Releases", icon: "releases" },
         { href: "/activity", label: "Activity", icon: "activity" },

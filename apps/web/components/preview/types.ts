@@ -3,6 +3,9 @@
 export type Placeholder = { location: string; step: string; path: string; text: string };
 export type FieldError = { kind: "python" | "mapping" | "destination" | string; location: string; error: string };
 
+export type StepTrace = { value?: unknown; error?: string };
+export type FieldTrace = { location: string; input: unknown; steps: StepTrace[]; output: unknown; error?: string };
+
 export type StepPreview = {
   step: string;
   method?: string;
@@ -11,6 +14,8 @@ export type StepPreview = {
   payload: Record<string, unknown> | null;
   placeholders?: Placeholder[];
   errors?: FieldError[];
+  /** Field pipelines ($steps): the value after each step (DEF-006). */
+  traces?: FieldTrace[];
   response?: unknown;
   response_source: "fixture" | "none";
   not_reached?: string;

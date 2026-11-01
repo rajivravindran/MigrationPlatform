@@ -115,6 +115,23 @@ fn validate_destinations(tpl: &RuleTemplate) -> ApiResult<()> {
             if let Err(msg) = validate_auth(auth, crate::notifications::config().allow_private) {
                 return fail(&msg);
             }
+            if auth.auth_type == AuthType::Oauth2Client {
+                let token_url = auth.token_url.as_deref().unwrap_or("");
+                if !(token_url.starts_with("https://") || token_url.starts_with("http://")) {
+                    return fail("auth oauth2_client requires an absolute http(s) tokenUrl");
+                }
+                if auth.client_id.as_deref().unwrap_or("").trim().is_empty() {
+                    return fail("auth oauth2_client requires clientId");
+                }
+            } else if auth.token_url.is_some()
+                || auth.client_id.is_some()
+                || auth.scope.is_some()
+                || auth.audience.is_some()
+            {
+                return fail(
+                    "tokenUrl, clientId, scope and audience are only used with oauth2_client",
+                );
+            }
         }
         if let Some(delivery) = &d.delivery {
             match delivery.mode {
@@ -598,6 +615,49 @@ mod tests {
             .unwrap_err()
             .contains("ALLOW_PRIVATE_DESTINATIONS"));
         assert!(super::validate_auth(&auth, true).is_ok());
+    }
+
+    fn with_payload(payload: Value) -> Value {
+        let mut tpl = template(json!({"type": "http", "method": "POST", "url": "https://x/c"}));
+        tpl["mapping"]["payload"] = payload;
+        tpl
+    }
+
+    #[test]
+    fn accepts_field_pipelines() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../../../../packages/rule-schema/fixtures/golden_field_steps.json"
+        ))
+        .unwrap();
+        validate_template(&golden).expect("golden field-steps fixture is valid");
+        validate_template(&with_payload(json!({
+            "name": {"$from": "id", "$steps": [{"fn": "builtin.trim"}, {"fn": "python", "code": "result = value.title()"}]},
+            "nested": {"both": {"$from": ["id", "id"], "$steps": [{"fn": "builtin.join", "args": {"separator": " "}}]}},
+            "lib": {"$steps": [{"lib": {"module": "helpers", "version": "2", "function": "f"}, "args": {"k": 1}}]},
+            "data": {"$literal": {"$steps": "not a pipeline"}}
+        })))
+        .expect("pipelines are valid");
+    }
+
+    #[test]
+    fn rejects_malformed_field_pipelines() {
+        for node in [
+            json!({"$from": "id", "$steps": [{"fn": "builtin.trim", "lib": {"module": "m", "version": "1", "function": "f"}}]}),
+            json!({"$from": "id", "$steps": [{}]}),
+            json!({"$from": "id", "$steps": [{"fn": "python"}]}),
+            json!({"$from": "id", "$steps": [{"fn": "builtin.trim", "code": "x"}]}),
+            json!({"$from": "id", "$steps": [{"fn": "os.system"}]}),
+            json!({"$from": "id", "$steps": [{"lib": {"module": "m", "version": "latest", "function": "f"}}]}),
+            json!({"$from": "id", "$steps": [{"lib": {"module": "m", "version": "1", "function": "f; import os"}}]}),
+            json!({"$from": "id", "$steps": [], "extra": true}),
+            json!({"$from": [], "$steps": []}),
+            json!({"$from": "id", "$fromResponse": "main", "path": "$.id", "$steps": []}),
+            json!({"$fromResponse": "main", "$steps": []}),
+        ] {
+            let err = validate_template(&with_payload(json!({"x": {"deep": [node.clone()]}})))
+                .expect_err(&format!("{node} should be rejected"));
+            assert!(err.to_string().contains("payload"), "{err}");
+        }
     }
 
     fn with_reconciliation(reconciliation: Value) -> Value {

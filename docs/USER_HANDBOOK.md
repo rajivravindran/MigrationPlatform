@@ -19,6 +19,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 6. [JSON and XML sources](#6-json-and-xml-sources)
 7. [Templates — the mapping contract](#7-templates--the-mapping-contract)
 8. [Preprocess builtins and `$py`](#8-preprocess-builtins-and-py)
+    - 8a. [Field pipelines and the Python library](#8a-field-pipelines-and-the-python-library)
 9. [Destinations, auth, retries, idempotency](#9-destinations-auth-retries-idempotency)
 10. [Multi-step chains](#10-multi-step-chains)
 11. [Jobs — watch, pause, retry, export](#11-jobs--watch-pause-retry-export)
@@ -447,6 +448,7 @@ preflight checks it; a job does not reject rows for it.
 | `{ "$literal": "walk-in" }` | Constant |
 | `{ "$py": "row['country'][:2]" }` | Python, row in scope |
 | `{ "$fromResponse": "createGuest", "path": "$.id" }` | JSONPath into a **previous step** response |
+| `{ "$from": "phone", "$steps": [ … ] }` | A **field pipeline**: the value after each transformation step, see §8a |
 | `"plain string"` | Literal (URLs/headers) |
 
 Nested objects are allowed:
@@ -564,6 +566,78 @@ a bare `return` is a syntax error.
 `$py` in the **payload** is evaluated later, with `row` in scope. Use it
 when a builtin is not enough. Keep snippets small; this is not a place
 for network I/O.
+
+---
+
+## 8a. Field pipelines and the Python library
+
+The designer shows each destination field as a row: the source value on the
+left, the transformations in order with the **value after each step**, and
+what is sent on the right. The values come from the sample file (use ‹ › in
+the header to walk through the records) and the preview re-runs by itself
+after every change; the footer says how many sample records pass.
+
+**Add a step.** Click **+ Step** on a field, then a transformation:
+
+- **Built-in** — Trim spaces, Upper/Lower/Title case, Format date, Map
+  values, Join fields, Default if empty, Convert type, Find and replace, Part
+  of text, Split text, Empty if equal, Hash. Settings (for example Format
+  date *From* and *To*) are in the **Step** panel.
+- **Python from the library** — functions of the `.py` files your
+  organization imported, with their settings taken from the function's
+  parameters.
+- **Write Python here** — a snippet for this field only: `value` is the
+  value so far, `row` the whole record; assign `result`.
+
+The **Step** panel also shows the step tested on your sample (before → after
+for each record, errors in red), and lets you **Move earlier**, **Move
+later** or **Remove** the step. A field can read several source fields
+(Field panel → *Several fields*): the value is a list, which **Join fields**
+turns into one text.
+
+**Import a `.py` file** (designer **Import .py file**, or the **Python
+library** page). Write ordinary functions that take `value` and `row` first;
+every other parameter becomes a setting with its default:
+
+```python
+import re
+
+DIAL_CODES = {"PT": "+351", "JP": "+81"}
+
+
+def normalize_phone(value, row, default_country="PT"):
+    """Phone number in E.164, e.g. +351912345678."""
+    digits = re.sub(r"[^0-9+]", "", value or "")
+    if not digits.startswith("+"):
+        digits = DIAL_CODES[row.get("country") or default_country] + digits.lstrip("0")
+    return digits
+```
+
+Rules: only `re`, `datetime`, `math`, `decimal`, `json` and `string` can be
+imported; no classes, decorators, `global`, names starting with `_`, or
+`eval`/`open`/`print`; only imports, constants and functions at the top
+level. The upload lists every problem with its line. Each import is a new
+**version** that never changes; a template pins the version it uses, so an
+updated module never changes a published template until you pick the new
+version in the Step panel. The **Python library** page shows each module's
+versions, its steps and which templates use it. Releases carry the module
+versions their templates use, and an installation that imports the release
+gets the same code.
+
+In JSON a pipeline is:
+
+```json
+"contact": {"phone": {"$from": "phone", "$steps": [
+  {"fn": "builtin.trim"},
+  {"lib": {"module": "hotel_helpers", "version": "1.2.0", "function": "normalize_phone"},
+   "args": {"default_country": "PT"}}
+]}}
+```
+
+**Sample file types.** Sampling guesses each column's type. Values with a
+leading `+` or `0`, or ten or more digits (phone numbers, zero-padded codes,
+account numbers) are `string`, never `integer`. The Field panel shows the
+guess and lets you change it.
 
 ---
 

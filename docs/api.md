@@ -99,6 +99,51 @@ The `destination.url`, `destination.pathParams`, `destination.queryParams`,
 and `destination.headers` fields support per-row templating — see
 [`docs/url-templating.md`](./url-templating.md).
 
+A body value may be a **field pipeline** (DEF-006): the input plus ordered
+`$steps`, each a built-in, inline Python or a Python library function:
+
+```json
+"contact": {"phone": {"$from": "phone", "$steps": [
+  {"fn": "builtin.trim"},
+  {"fn": "python", "code": "result = value.replace('-', '')"},
+  {"lib": {"module": "hotel_helpers", "version": "1.2.0", "function": "normalize_phone"},
+   "args": {"default_country": "PT"}}
+]}},
+"displayName": {"$from": ["first_name", "last_name"], "$steps": [{"fn": "builtin.join", "args": {"separator": " "}}]}
+```
+
+`$from` names one field or lists several (the value is then a list);
+`$fromResponse` + `path` reads an earlier step's response. A step has
+exactly one of `fn` (`python`, which requires `code`, or `builtin.<name>`)
+or `lib`. Saving does not check that `lib.version` exists in the
+organization's Python library; a missing version makes the step fail as
+"not available" in previews and jobs. Up to 20 steps per field.
+
+## Python library
+
+Plug-and-play transformation functions shared by an organization's
+templates. A module is the text of a `.py` file; each upload stores a new
+**immutable** version. Every top-level `def f(value, row, **settings)`
+(public, two or more positional parameters) becomes a step; parameters after
+`value` and `row` become its settings, with their defaults. Allowed imports:
+`re`, `datetime`, `math`, `decimal`, `json`, `string`; no classes,
+decorators, `global`, names starting with `_`, or `eval`/`open`/… (the same
+sandbox as `$py`).
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| POST | `/python-modules` | admin, editor | Upload `{name, source, version?, filename?, description?}`. The transform worker inspects the source (syntax, sandbox rules, import allowlist); the API's own checks run when the worker cannot be reached and `warnings` says so. `201` with the version; `200` with `unchanged: true` when the same code already exists; `409` when the named version exists with different code; `422` with `error.details.errors` listing every problem. Without `version` the next number is used (`1` → `2`, `1.2` → `1.3`, `1.2.7` → `1.3.0`). |
+| GET | `/python-modules?q=&limit=&offset=` | viewer+ | Modules with their latest version's functions (`[{name, params: [{name, default}], doc}]`), `version_count`, `used_by_count` and `used_by` (latest and published template versions that pin a version). `q` matches module and function names. |
+| GET | `/python-modules/{name}` | viewer+ | All versions (newest first) with functions, imports, who uploaded and the release that brought it, and `used_by`. |
+| GET | `/python-modules/{name}/versions/{version}` | viewer+ | One version with its `source` and `sha256`. |
+
+Templates pin a version in each `lib` step. Release bundles carry every
+module version a selected template uses in `content.pythonModules`
+(`{name, version, source, sha256}`); import refuses a bundle whose version
+exists locally with different code, and activation restores missing
+versions. The orchestrator's `LoadPythonModulesWorkflow` serves module
+sources to the transform worker, scoped by organization (previews) or job.
+
 ## Jobs
 
 | Method | Path                                       | Role     | Purpose |
@@ -794,7 +839,10 @@ in [`sampling.md`](./sampling.md#preview-dry-run).
 
 `fixture_id` loads rows, responses and expectations from a saved fixture;
 non-empty request fields override it. The template must pass the same
-validation as saving a version (`422` otherwise). The response:
+validation as saving a version (`422` otherwise). Field pipelines
+(`$steps`) report a `trace` per field: the input, the value (or error)
+after each step in order — steps after a failing one are not run — and the
+output. The response:
 
 ```json
 {
@@ -810,6 +858,9 @@ validation as saving a version (`422` otherwise). The response:
       "placeholders": [{"location": "tagId", "step": "addTag", "path": "$.id",
                         "text": "<placeholder: response of addTag at $.id>"}],
       "errors": [{"kind": "python|mapping|destination", "location": "score", "error": "…"}],
+      "traces": [{"location": "contact.phone", "input": " 912 345 678",
+                  "steps": [{"value": "912 345 678"}, {"error": "step 2 (hotel_helpers.normalize_phone): …"}],
+                  "output": null, "error": "…"}],
       "response": {}, "response_source": "fixture|none",
       "not_reached": "set when an earlier step fails and stops the chain"
     }]

@@ -113,7 +113,7 @@ async def test_preprocess_batch_runs_python_steps(executor, no_leaked_children):
 
 
 async def test_heartbeats_report_progress_during_batch(executor, monkeypatch):
-    def slow_render(tpl, row, *, cancel=None):
+    def slow_render(tpl, row, *, cancel=None, modules=None):
         time.sleep(0.15)
         return {"i": row["i"]}
 

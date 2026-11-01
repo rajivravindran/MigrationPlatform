@@ -1,0 +1,85 @@
+{
+  "id": "rt_golden_field_steps",
+  "version": 1,
+  "name": "Golden field pipelines fixture",
+  "source": {
+    "type": "csv",
+    "schema": [
+      {"name": "first_name", "type": "string"},
+      {"name": "last_name", "type": "string"},
+      {"name": "phone", "type": "string"},
+      {"name": "country", "type": "string"},
+      {"name": "arrival_date", "type": "string"}
+    ],
+    "options": {"delimiter": ",", "header": true}
+  },
+  "preprocess": [],
+  "steps": [
+    {
+      "name": "createGuest",
+      "mapping": {
+        "payload": {
+          "profile": {
+            "firstName": {"$from": "first_name", "$steps": [
+              {"fn": "builtin.trim"},
+              {"fn": "builtin.title"}
+            ]},
+            "lastName": {"$from": "last_name", "$steps": [
+              {"fn": "builtin.uppercase"}
+            ]},
+            "displayName": {"$from": ["first_name", "last_name"], "$steps": [
+              {"fn": "builtin.join", "args": {"separator": " "}},
+              {"fn": "python", "code": "result = value.title()"}
+            ]}
+          },
+          "contact": {
+            "phone": {"$from": "phone", "$steps": [
+              {"fn": "builtin.trim"},
+              {"lib": {"module": "hotel_helpers", "version": "1.2.0", "function": "normalize_phone"},
+               "args": {"default_country": "PT"}}
+            ]}
+          },
+          "stay": {
+            "arrival": {"$from": "arrival_date", "$steps": [
+              {"fn": "builtin.date_format", "args": {"input": "%Y-%m-%d", "output": "%d/%m/%Y"}}
+            ]}
+          },
+          "source": {"$literal": "crs"}
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://crs.example.com/v1/guests",
+        "auth": {
+          "type": "oauth2_client",
+          "tokenUrl": "https://login.example.com/oauth2/token",
+          "clientId": "migration-client",
+          "secretRef": "crs_client_secret",
+          "scope": "guests.write",
+          "audience": "https://crs.example.com"
+        },
+        "idempotencyHeader": "Idempotency-Key",
+        "quota": {"key": "crs-prod", "requestsPerSecond": 50}
+      }
+    },
+    {
+      "name": "createReservation",
+      "mapping": {
+        "payload": {
+          "guestId": {"$fromResponse": "createGuest", "path": "$.id", "$steps": [
+            {"fn": "builtin.coerce", "args": {"to": "string"}}
+          ]},
+          "arrival": {"$from": "arrival_date"}
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://crs.example.com/v1/reservations",
+        "auth": {"type": "api_key", "secretRef": "crs_key", "headerName": "X-Api-Key"}
+      }
+    }
+  ],
+  "execution": {"rows": "independent", "maxParallelRows": 16}
+}

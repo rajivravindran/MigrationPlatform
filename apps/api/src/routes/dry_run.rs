@@ -131,6 +131,8 @@ pub async fn run_preview(state: &AppState, org: i64, spec: PreviewSpec) -> ApiRe
     let steps = step_names(&spec.template);
 
     let input = json!({
+        // Scopes the Python library modules field pipelines use.
+        "orgId": org,
         "template": spec.template,
         "rows": rows,
         "responses": spec.responses,
@@ -377,6 +379,14 @@ fn extract_steps(template: &Value) -> Vec<StepParts> {
 
 fn resolve(template: &Value, row: &Value, location: &str, ph: &mut Vec<Value>) -> Value {
     if let Some(obj) = template.as_object() {
+        if let Some(steps) = obj.get("$steps").and_then(Value::as_array) {
+            let text = format!(
+                "<placeholder: {} transformation step(s) not evaluated>",
+                steps.len()
+            );
+            ph.push(json!({"location": location, "step": "", "path": "", "text": text}));
+            return Value::String(text);
+        }
         if let Some(field) = obj.get("$from").and_then(Value::as_str) {
             return row.get(field).cloned().unwrap_or(Value::Null);
         }

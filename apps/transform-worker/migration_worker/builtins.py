@@ -38,6 +38,36 @@ def uppercase(value: Any, _args: Mapping[str, Any]) -> str:
     return _as_str(value).upper()
 
 
+_WORD_START = re.compile(r"(^|[\s\-/(])([^\W\d_])")
+_ELISION = re.compile(r"(\b[^\W\d_])'([^\W\d_])")
+
+
+def title(value: Any, _args: Mapping[str, Any]) -> str:
+    """First letter of each word upper case, the rest lower case.
+
+    Words start after spaces, hyphens, slashes and brackets. A letter after
+    an apostrophe is capitalized only after a one-letter prefix, so
+    ``o'brien`` becomes ``O'Brien`` while ``ana's`` stays ``Ana's``.
+    """
+    s = _as_str(value).lower()
+    s = _WORD_START.sub(lambda m: m.group(1) + m.group(2).upper(), s)
+    return _ELISION.sub(lambda m: m.group(1) + "'" + m.group(2).upper(), s)
+
+
+def join(value: Any, args: Mapping[str, Any]) -> str:
+    """Join a list value (a step reading several fields) with a separator.
+
+    Empty and missing parts are skipped unless ``keep_empty`` is set.
+    """
+    parts = value if isinstance(value, list) else [value]
+    parts = [*parts, *(args.get("values") or [])]
+    separator = _as_str(args.get("separator", " "))
+    texts = [_as_str(p) for p in parts]
+    if not args.get("keep_empty"):
+        texts = [t for t in texts if t.strip()]
+    return separator.join(texts)
+
+
 def trim(value: Any, args: Mapping[str, Any]) -> str:
     chars = args.get("chars")
     s = _as_str(value)
@@ -144,6 +174,8 @@ def substring(value: Any, args: Mapping[str, Any]) -> str:
 REGISTRY: dict[str, BuiltinFn] = {
     "builtin.lowercase": lowercase,
     "builtin.uppercase": uppercase,
+    "builtin.title": title,
+    "builtin.join": join,
     "builtin.trim": trim,
     "builtin.regex_replace": regex_replace,
     "builtin.date_format": date_format,

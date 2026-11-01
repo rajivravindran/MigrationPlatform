@@ -156,7 +156,7 @@ func runPreflight(ctx workflow.Context, in PreflightInput) (*preflight.Summary, 
 		for i, r := range ingest.Rows {
 			rows[i] = evalRow{Index: r.Index, Data: r.Data, Responses: in.Responses}
 		}
-		evals, _, err := evaluateRows(ctx, tpl, rows, evalAO)
+		evals, _, err := evaluateRows(ctx, tpl, rows, evalAO, in.OrgID)
 		if err != nil {
 			return nil, err
 		}

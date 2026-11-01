@@ -19,6 +19,7 @@ pub mod notifications;
 pub mod openapi;
 pub mod plans;
 pub mod preflight;
+pub mod python_modules;
 pub mod reconciliation;
 pub mod releases;
 pub mod reports;

@@ -10,9 +10,9 @@ use serde_json::{json, Value};
 use sqlx::{FromRow, PgPool};
 
 use super::bundle::{
-    self, build_bundle, contains_secret_value, resolve_definition, steps_from_bundle,
-    verify_bundle, ExportBindings, FixtureInput, ImportBindings, PlanSource, ProvenanceInput,
-    TemplateSource, VerifyReport,
+    self, build_bundle_with_modules, contains_secret_value, resolve_definition, sha256_tag,
+    steps_from_bundle, verify_bundle, ExportBindings, FixtureInput, ImportBindings, PlanSource,
+    ProvenanceInput, PythonModuleSource, TemplateSource, VerifyReport,
 };
 use crate::config::Config;
 use crate::error::{ApiError, ApiResult};
@@ -486,8 +486,16 @@ pub async fn export_bundle(
         source_environment: Some(environment.as_str().to_string()),
         source_installation: Some(cfg.installation_id.clone()),
     };
-    let bundle = build_bundle(&templates, &plans, &req.fixtures, &bindings, &provenance)
-        .map_err(|p| ApiError::ValidationFailed(p.join("; ")))?;
+    let modules = export_python_modules(db, org, &templates).await?;
+    let bundle = build_bundle_with_modules(
+        &templates,
+        &plans,
+        &req.fixtures,
+        &modules,
+        &bindings,
+        &provenance,
+    )
+    .map_err(|p| ApiError::ValidationFailed(p.join("; ")))?;
     // Defence in depth: no stored credential of this organization may appear
     // anywhere in the bundle, however it got into a definition.
     let secrets = decrypted_secret_values(db, master_key, org).await?;
@@ -601,6 +609,140 @@ pub async fn list_releases(db: &PgPool, org: i64) -> ApiResult<Vec<ReleaseRow>> 
     .await?)
 }
 
+/// The Python library module versions the selected templates use.
+async fn export_python_modules(
+    db: &PgPool,
+    org: i64,
+    templates: &[TemplateSource],
+) -> ApiResult<Vec<PythonModuleSource>> {
+    let mut wanted = std::collections::BTreeSet::new();
+    for t in templates {
+        for u in crate::python_library::library_uses(&t.definition) {
+            wanted.insert((u.module, u.version));
+        }
+    }
+    let mut out = Vec::new();
+    for (name, version) in wanted {
+        let source: Option<String> = sqlx::query_scalar(
+            "SELECT v.source FROM python_module_versions v JOIN python_modules m ON m.id = v.module_id
+             WHERE m.org_id = $1 AND m.name = $2 AND v.version = $3",
+        )
+        .bind(org)
+        .bind(&name)
+        .bind(&version)
+        .fetch_optional(db)
+        .await?;
+        if let Some(source) = source {
+            out.push(PythonModuleSource {
+                name,
+                version,
+                source,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Module versions in the bundle that already exist here with different
+/// code. Versions are immutable, so such a release cannot be imported.
+async fn python_module_conflicts(db: &PgPool, org: i64, content: &Value) -> ApiResult<Vec<String>> {
+    let mut problems = Vec::new();
+    for m in content["pythonModules"].as_array().into_iter().flatten() {
+        let (name, version) = (
+            m["name"].as_str().unwrap_or_default(),
+            m["version"].as_str().unwrap_or_default(),
+        );
+        let local: Option<String> = sqlx::query_scalar(
+            "SELECT v.sha256 FROM python_module_versions v JOIN python_modules m ON m.id = v.module_id
+             WHERE m.org_id = $1 AND m.name = $2 AND v.version = $3",
+        )
+        .bind(org)
+        .bind(name)
+        .bind(version)
+        .fetch_optional(db)
+        .await?;
+        if let Some(local) = local {
+            if Some(format!("sha256:{local}").as_str()) != m["sha256"].as_str() {
+                problems.push(format!(
+                    "Python library module {name}@{version} already exists here with different code; \
+                     versions are immutable, so publish the change as a new version and export again"
+                ));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// Creates the bundle's Python library module versions that do not exist
+/// here yet (same name, version and code). Returns what was restored.
+async fn restore_python_modules(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: i64,
+    actor: &Actor,
+    release_id: i64,
+    content: &Value,
+) -> ApiResult<Vec<Value>> {
+    use sha2::Digest;
+    let mut items = Vec::new();
+    for m in content["pythonModules"].as_array().into_iter().flatten() {
+        let name = m["name"].as_str().unwrap_or_default();
+        let version = m["version"].as_str().unwrap_or_default();
+        let source = m["source"].as_str().unwrap_or_default();
+        let sha = hex::encode(sha2::Sha256::digest(source.as_bytes()));
+        if m["sha256"].as_str() != Some(sha256_tag(source.as_bytes()).as_str()) {
+            return Err(ApiError::ValidationFailed(format!(
+                "Python library module {name}@{version}: checksum does not match its source"
+            )));
+        }
+        let module_id: i64 = sqlx::query_scalar(
+            "INSERT INTO python_modules (org_id, name, created_by) VALUES ($1, $2, $3)
+             ON CONFLICT (org_id, name) DO UPDATE SET updated_at = python_modules.updated_at
+             RETURNING id",
+        )
+        .bind(org)
+        .bind(name)
+        .bind(actor.id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let existing: Option<String> = sqlx::query_scalar(
+            "SELECT sha256 FROM python_module_versions WHERE module_id = $1 AND version = $2",
+        )
+        .bind(module_id)
+        .bind(version)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let created = match existing {
+            Some(local) if local == sha => false,
+            Some(_) => {
+                return Err(ApiError::Conflict(format!(
+                    "Python library module {name}@{version} already exists here with different code"
+                )))
+            }
+            None => {
+                let inspection = crate::python_library::inspect(source);
+                sqlx::query(
+                    "INSERT INTO python_module_versions
+                       (module_id, version, source, sha256, functions, imports, created_by, release_id)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                )
+                .bind(module_id)
+                .bind(version)
+                .bind(source)
+                .bind(&sha)
+                .bind(serde_json::to_value(&inspection.functions)?)
+                .bind(serde_json::to_value(&inspection.imports)?)
+                .bind(actor.id)
+                .bind(release_id)
+                .execute(&mut **tx)
+                .await?;
+                true
+            }
+        };
+        items.push(json!({"name": name, "version": version, "created": created}));
+    }
+    Ok(items)
+}
+
 /// What an import would do here, without storing anything.
 #[derive(Debug, Serialize)]
 pub struct Preview {
@@ -624,6 +766,7 @@ pub async fn preview(db: &PgPool, org: i64, bundle: &Value) -> ApiResult<Preview
                 problems = p;
             }
         }
+        problems.extend(python_module_conflicts(db, org, &bundle["content"]).await?);
         already = sqlx::query_scalar("SELECT id FROM releases WHERE org_id = $1 AND digest = $2")
             .bind(org)
             .bind(bundle["digest"].as_str())
@@ -706,7 +849,12 @@ pub async fn import_bundle(
             reject_import(db, org, actor, bundle, "missing local bindings", &missing).await?,
         );
     }
-    if let Err(problems) = resolve_templates(bundle, &bindings) {
+    let mut problems = match resolve_templates(bundle, &bindings) {
+        Ok(_) => Vec::new(),
+        Err(p) => p,
+    };
+    problems.extend(python_module_conflicts(db, org, &bundle["content"]).await?);
+    if !problems.is_empty() {
         return Err(reject_import(
             db,
             org,
@@ -1008,6 +1156,9 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
     }
     let templates = resolve_templates(&bundle, &bindings)
         .map_err(|p| ApiError::ValidationFailed(p.join("; ")))?;
+    // Library modules first: the templates activated below pin them.
+    let items_modules =
+        restore_python_modules(&mut tx, org, actor, release_id, &bundle["content"]).await?;
 
     let mut items_templates = Vec::new();
     for (key, (name, def)) in &templates {
@@ -1107,7 +1258,10 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
         items_plans.push(json!({"key": key, "id": id, "version": version, "created": created}));
     }
 
-    let items = json!({"templates": items_templates, "plans": items_plans});
+    let mut items = json!({"templates": items_templates, "plans": items_plans});
+    if !items_modules.is_empty() {
+        items["python_modules"] = json!(items_modules);
+    }
     sqlx::query(
         "INSERT INTO release_activations (release_id, activated_by, items) VALUES ($1, $2, $3)",
     )
@@ -1162,6 +1316,9 @@ pub async fn release_detail(db: &PgPool, org: i64, id: i64) -> ApiResult<Value> 
                 .map(|f| json!({"template": f["template"], "name": f["name"], "rows": f["rows"].as_array().map(Vec::len)}))
                 .collect::<Vec<_>>(),
             "transforms": content["transforms"],
+            "python_modules": content["pythonModules"].as_array().into_iter().flatten()
+                .map(|m| json!({"name": m["name"], "version": m["version"], "sha256": m["sha256"]}))
+                .collect::<Vec<_>>(),
             "dependencies": content["dependencies"],
             "bindings": content["bindings"],
             "capabilities": content["capabilities"],

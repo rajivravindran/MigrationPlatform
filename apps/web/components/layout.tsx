@@ -6,7 +6,9 @@ import * as React from "react";
 import { Button } from "@/components/ui";
 
 /**
- * A page that fits the window with no page scroll (DEF-010). The header keeps
+ * A page that fits the window with no page scroll (DEF-010). The height is
+ * the window less the top bar (3.5rem, border included) and the main
+ * padding (3rem, 4rem from lg). The header keeps
  * its height and the body takes the rest; panels inside the body set
  * `min-h-0` and page or tab their own content instead of growing the page.
  * Below the md breakpoint the page flows normally so phones can scroll.
