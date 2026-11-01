@@ -51,18 +51,22 @@ and `destination.headers` fields support per-row templating — see
 
 | Method | Path                                       | Role     | Purpose |
 | ------ | ------------------------------------------ | -------- | ------- |
-| GET    | `/jobs`                                    | viewer+  | List with filters: `status`, `campaign_id`. Each item includes `batch_id`, `campaign_id`, `campaign_name`, `environment`, `execution_mode` and a `source` summary (filename, package vs stage file, size, etag). |
-| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode? }`. Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. |
+| GET    | `/jobs`                                    | viewer+  | List, newest first. Filters: `status` (one status, `running` = pending + running, or `all`), `campaign_id`, `template_id` (id or template key; `template` is an alias), `q` (template name, source file name, or `#id`). `page` and `page_size` (≤ 200) page by offset and return `total`, `page`, `page_size` and `counts` per status (plus `all`, `running`, `active`) under the same filters, for the status chips; without `page`, `limit`/`cursor` paging is unchanged. Each item includes `template_name`, `template_key`, `expected_rows`, `batch_id`, `campaign_id`, `campaign_name`, `environment`, `execution_mode` and a `source` summary (filename, package vs stage file, size, etag). |
+| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode?, limit_records? }`. Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. `limit_records` (1–10,000, uploaded files only) runs the first N records: the API stores them as their own source (`<name> (first N).<ext>`, same format) so the job, its results and retries read exactly those records. |
 | GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign, environment, `execution_mode` and `progress` (throughput, ETA, SLA, stall; see below). |
 | POST   | `/jobs/{id}/pause`                         | operator | Signal Temporal to pause. |
 | POST   | `/jobs/{id}/resume`                        | operator | Resume a paused job. |
 | POST   | `/jobs/{id}/cancel`                        | operator | Cancel; rows in-flight finish. |
-| GET    | `/jobs/{id}/rows`                          | viewer+  | Paginated; `?status=failed&cursor=...`. Includes `payload_json`, `response_json`, `last_error` (single-call request/response). |
+| GET    | `/jobs/{id}/rows`                          | viewer+  | Paginated; `?status=` (a row status, `in_flight` = pending + running, or `all`) `&cursor=...` by row index. With `page`/`page_size` (≤ 200), `q` (row number, or text in the record or its error) or `sort=recent` (latest outcome first) the response is a page: `items`, `total`, `page`, `page_size`, `counts` by status (`all`, `succeeded`, `failed`, `unresolved`, `in_flight`, `skipped`) and `counts_exact` (false above 200,000 rows, when the counts come from the job's running totals). Includes `payload_json`, `response_json`, `last_error` (single-call request/response). |
 | GET    | `/jobs/{id}/rows/{row_index}/steps`        | viewer+  | Per-step trail for multi-step templates: request/response JSON, HTTP status, error. |
 | POST   | `/jobs/{id}/rows/{row_index}/retry`        | operator | Retry a single row. Body `{ "from_start": true }` re-runs succeeded steps too. |
 | POST   | `/jobs/{id}/retry-failed`                  | operator | Enqueue retries for all failed rows. |
 | GET    | `/jobs/{id}/results`                       | viewer+  | Download results CSV (`?failed=true` for failed rows only). Prefers the MinIO object written at finalize; falls back to a live DB export of ops columns. |
 | GET    | `/jobs/{id}/stream`                        | viewer+  | SSE: live counters + row events. |
+| GET    | `/jobs/{id}/progress`                      | viewer+  | The job page's live view (DEF-008): everything a `/jobs/running` item has plus `series` (records per second between consecutive progress samples over `window_seconds`) and `capacity` (the destinations this job writes to, with every running job's share; see `/destinations/capacity`). |
+| GET    | `/jobs/{id}/activity`                      | viewer+  | The job's activity in words, newest first, paged (`page`, `page_size` ≤ 200): audit records of the job and its rows, lifecycle events, notifications and reconciliation runs. Each item: `at`, `source` (`audit`, `event`, `reconciliation`, `job`), `action`, `actor`, `text`. |
+| GET    | `/jobs/running`                            | viewer+  | Every pending, running or paused job of the organization (DEF-011), newest first, with live figures: `expected` (total records, null until known) and `expected_basis`, `processed`, `failed`, `unresolved`, `done`, `read`, `in_flight`, `remaining`, `rate_rps` (records reaching an outcome per second over the last minute), `throughput` (BL-008), `eta_seconds` with `eta_status` (`available` = the BL-008 ETA; `estimated` = a projection from the current rate while BL-008 is still measuring; else `uncertain`/`unavailable` with `eta_reason`), `completes_at`, `elapsed_seconds`, `file`, `destination` (quota key or URL host) and `destinations` (each with `limit_rps`, `declared_limit`, `calls_per_record`), `mode` (`rows`, `max_parallel_rows`, `chunks` when the run reports them) and `counts_source`. Also `combined_rps` and `sample_seconds`. Counts come from `jobs.totals_json`; without the engine's per-row totals trigger (migration 0027) an active job's counts are taken from its `job_rows` (`counts_source: "job_rows"`) so they move per row. |
+| GET    | `/destinations/capacity`                   | viewer+  | Per destination (quota key, else URL host) written to by a running job: `limit_rps` (the template's `destination.quota.requestsPerSecond`, the lowest when several share a key; `declared_limit` false when it is the orchestrator default `DESTINATION_QUOTA_DEFAULT_RPS`, 50), `used_rps`, `used_pct` and `jobs` (`job_id`, `name`, `rps`, counting one call per step per record). |
 | GET    | `/jobs/{id}/rows/{row_index}/inputs`       | viewer+  | Input revisions of a row (revision 0 is the record as read), whether it can be corrected and why not. |
 | POST   | `/jobs/{id}/rows/{row_index}/inputs`       | operator | Test executions only: save a correction as a new revision. |
 | POST   | `/jobs/{id}/rows/{row_index}/preview`      | operator | Test executions only: payloads a retry would send. |
@@ -190,7 +194,9 @@ later attempt on the row, or a different kind of exception, reopens it.
 
 | Method | Path | Role | Purpose |
 | ------ | ---- | ---- | ------- |
-| GET | `/exceptions` | viewer+ | Across the organization's jobs. Filters: `kind`, `state` (`open` default, `resolved`, `all`), `job_id`, `assignee` (`me`, `unassigned`, user id), `limit` (≤ 500), `cursor` (`job_id:row_index`). Returns `items`, `next_cursor`, `counts.{open,resolved}.{kind}`. |
+| GET | `/exceptions` | viewer+ | Across the organization's jobs. Filters: `kind`, `state` (`open` default, `resolved`, `all`), `job_id`, `assignee` (`me`, `unassigned`, user id), `limit` (≤ 500), `cursor` (`job_id:row_index`). Returns `items`, `next_cursor`, `counts.{open,resolved}.{kind}`. With `group` (a key from `/exceptions/groups`) or `page`, the list is one page by offset instead: `scope` (`open` default, `mine`, `resolved`, `all`), `job_id`, `page`, `page_size` (≤ 200) → `items`, `total`, `page`, `page_size`, newest job first. |
+| GET | `/exceptions/groups` | viewer+ | Exceptions grouped by cause (DEF-010): the exception kind plus the normalised error (SQL `exception_cause`: the HTTP status when the error names one, and the destination's message with quoted values, identifiers, e-mail addresses and numbers replaced, so one cause covers many records). `scope` (`open` default, `mine`, `resolved`, `all`), `job_id`. Each item: `key`, `kind`, `cause`, `title`, `http_status`, `count`, `job_count`, `jobs` (up to 10 newest: `id`, `name`, `template_id`), `latest_at`, `suggested_fix`, `primary_action` (`retry`, `open_template`, `open_job`, `resolve`), `retryable` (failed rows only). Plus `counts.{open,mine,resolved}`. Largest first, ≤ 500 groups. |
+| POST | `/exceptions/bulk` | operator, editor, admin | One action on a cause or a selection: `{ action: "retry" \| "assign" \| "resolve", group?, scope?, items?: [{ job_id, row_index, version? }], assignee_id?, reason? }` (`group` or `items`, ≤ 50,000 records). Same rules as the single-row calls: an `items` `version` that is no longer current is reported under `conflicts`; `resolve` needs a reason; already resolved rows are skipped. `retry` covers `failed` rows only (`unresolved` rows are skipped: whether the call was applied needs a per-row decision) and skips jobs still pending, running or paused; a job whose failed rows are all selected gets one `RetryFailedRowsWorkflow`, any other selection is queued (`row_retry_queue`, migration 0022) and sent one row per job at a time through `RetryRowWorkflow` by the API's retry drainer, skipping rows that changed after they were queued. Returns `request_id`, `requested`, `applied`, `started_jobs`, `queued`, `skipped_total`, `skipped` (first 200 with reasons), `conflicts`. Audited per job (`job` / `exceptions_bulk_<action>`, listing the rows). |
 | GET | `/exceptions/{job_id}/{row_index}` | viewer+ | One exception; `409` when the row has none. |
 | GET | `/exceptions/assignees` | viewer+ | Active admins, editors and operators of the organization. |
 | POST | `/exceptions/{job_id}/{row_index}/assign` | operator, editor, admin | `{ "assignee_id": 12 \| null, "version": 3 }`. |
@@ -247,7 +253,7 @@ watched executions currently record the default campaign.
 | Method | Path              | Role     | Notes |
 | ------ | ----------------- | -------- | ----- |
 | GET    | `/batches`        | viewer+  | Filters: `status`, `campaign_id`. |
-| POST   | `/batches`        | operator | `{ source_ref, connector_id?, campaign_id? }` for a `.tar.gz`/`.tgz`/`.zip` with a root `manifest.json`. |
+| POST   | `/batches`        | operator | `{ source_ref, connector_id?, campaign_id?, stages? }` for a `.tar.gz`/`.tgz`/`.zip` with a root `manifest.json`. `stages` (`[{ path, template_id }]`, from the Upload dialog) names the files to run and the template for each, in order. When that is exactly what a v1 manifest says, the original archive runs; otherwise the API stores a rewritten `.zip` with a v1 manifest (manifest stage ids, dependencies between kept stages and failure policies preserved; a package without `manifest.json` gets ids from the file names) and runs that. A path not in the package, a duplicate path or an unpublished template is `400`. |
 | GET    | `/batches/{id}`   | viewer+  | Batch plus stages. P1 fields: `campaign_id`, `campaign_name`, `environment`, `manifest_version` (1 or 2; `null` before P1 or before admission), `plan_id` (a v2 plan reference), `binding_json` (the pinned form every file runs under: per file `sha256`, `template {key, id, version, digest}`, `requires`, `provides`, `dependsOn`, `onFailure`). Stages add `sha256`, `template_digest`, `requires`, `provides`. |
 
 `manifest.json` version 1 is unchanged (stages run in array order without
@@ -302,6 +308,30 @@ Multipart upload. Stores in MinIO under `uploads/<org>/<sha[..2]>/<sha256>`,
 registers the object for the caller's organization and returns
 `{ source_id, source_ref }`. Client-side proxy at `/api/files` fronts this
 for browser uploads.
+
+### `POST /templates/match`
+
+`{ source_ref }` of an uploaded file (viewer+). Reads the start of the file
+(1 MiB) and ranks the organization's published templates (latest published
+version per template key) by how well their declared source fits it: CSV
+header names, JSON keys, or the XML record tag (detected as the element that
+repeats under the root) and its fields. Returns `kind: "file"`, `file`
+(`name`, `size`, `format`, `fields`, `record_tag`, `error`),
+`best_template_id` (null when no compatible template matches a field) and
+`candidates` (≤ 12: `template_id`, `name`, `version`, `matched`, `total`,
+`compatible`, `score`, `reason`, `missing`, `unused`, and the expected
+`rows_per_sec` with `rate_basis` `history` — the template's last five
+finished jobs — or `settings` — row mode and destination limit). A template
+of another format, or an XML template whose record tag has no records in the
+file, is `compatible: false`.
+
+For a `.tar.gz`/`.tgz`/`.zip` package the whole archive is read and the
+response is `kind: "package"` with `package.files` (manifest files first, in
+manifest order, then data files it does not name; each with its own
+`candidates`, `manifest_template_id` and `suggested_template_id`), `manifest`,
+`manifest_version`, `manifest_error`, `package_key`, `on_stage_failure` and
+`ignored` (entries that are not data files). Powers the Jobs page's "Upload a
+file" dialog; `POST /batches` with `stages` runs the choices.
 
 ### `POST /files/sample`
 

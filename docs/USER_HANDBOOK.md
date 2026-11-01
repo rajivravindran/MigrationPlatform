@@ -135,17 +135,28 @@ This is the path you will use 90% of the time.
 
 ### Start job
 
-1. **Jobs → Start a job**.
-2. Choose a **published** template.
-3. Upload a file. The browser posts multipart to the Next.js proxy
-   `POST /api/files`, which forwards to `POST /files` on the API.
-4. API writes the object to MinIO and returns a `source_ref`
-   (`type=minio`, bucket, key, sha256, filename).
-5. Optional: **Run preflight** checks the whole file against the template
-   without calling the destination (`POST /preflight`, see
-   [§7](#preview-fixtures-and-preflight)). The same uploaded source is reused
-   for the job.
-6. UI `POST /jobs` with `{ rule_template_id, source_ref }`.
+1. **Jobs → Upload a file**. The dialog accepts CSV, TSV, JSON, NDJSON,
+   XML, or a `.tar.gz` / `.zip` package with a `manifest.json`.
+2. Choose or drop the file. The browser posts multipart to the Next.js
+   proxy `POST /api/files`, which forwards to `POST /files` on the API; the
+   API writes the object to MinIO and returns a `source_ref` (`type=minio`,
+   bucket, key, sha256, filename).
+3. The dialog asks `POST /templates/match` and preselects the published
+   template whose declared columns (CSV), keys (JSON) or record tag and
+   fields (XML) best fit the file, saying why ("3 of 3 columns match; 1
+   column not used by the template (phone)"). Change it from the dropdown
+   if the file is something else. A package lists each file with its own
+   template, in run order.
+4. Preflight runs automatically for the chosen template (`POST /preflight`,
+   see [§7](#preview-fixtures-and-preflight)): records, errors and warnings
+   appear in the dialog without calling the destination. The same uploaded
+   source is reused for the job.
+5. Pick **Test run** (the first 100 records, marked as a test) or **Full
+   run**. The footer shows the estimated time from the template's recent
+   runs or its settings.
+6. **Start job**: UI `POST /jobs` with `{ rule_template_id, source_ref,
+   execution_mode, limit_records? }` (a package: `POST /batches` with the
+   per-file `stages`).
 7. API inserts a `jobs` row and starts Temporal `MigrationWorkflow`.
 8. UI opens `/jobs/{id}`.
 
@@ -159,6 +170,16 @@ For each batch of rows the Go worker:
 4. **CallEndpoint** — HTTP to the destination (retries 5xx/429).
 5. **PersistOutcome** — upsert `job_rows` (and `job_row_steps` if multi-step).
 6. **PublishProgress** — Redis → `GET /jobs/{id}/stream` (SSE) → live counters.
+
+The job page polls `GET /jobs/{id}/progress` every 5 seconds and shows, from
+the first seconds of the run, **x of y records · %**, a progress bar, the
+ETA (with the clock time it completes), the current rate, elapsed time and
+five counters: succeeded, failed, unresolved, in flight and remaining. The
+total comes from a count of the file at start; the counts move as rows
+settle, not per 500-row chunk. The side column shows records per second
+against the destination's limit, the latest failures as they happen and the
+run details. Records are paged (10–20 per screen) with filter chips and a
+search box, so the page stays the same size for a million-row job.
 
 You can **Pause / Resume / Cancel** from the job page. Those hit
 `POST /jobs/{id}/pause|resume|cancel` and become Temporal signals.
@@ -656,12 +677,29 @@ step (dangerous if step 1 is a non-idempotent create).
 
 ## 11. Jobs — watch, pause, retry, export
 
-Job page (`/jobs/{id}`):
+**Jobs** (`/jobs`) opens with **Running now**: every running, starting or
+paused job with its destination, progress ("12,480 of 20,000 · 62.4%"),
+rate, failures and ETA, refreshed every 5 seconds, and under it a capacity
+bar per destination showing how the running jobs share its limit ("mock-crs
+· limit 50/s · 97% used — shared by 2 jobs", one colour per job). When one
+job slows down because another started, this is where it shows. The limit
+is the template's `destination.quota.requestsPerSecond` (the lowest when
+several steps share a `quota.key`), or the orchestrator default marked
+"(default)". **All jobs** below is history: paged, with status chips that
+carry counts, a search box (template, file or `#id`) and a template filter
+(`/jobs?template=`).
+
+Job page (`/jobs/{id}`), one screen with no scrolling:
 
 | Control | API | Effect |
 |---------|-----|--------|
-| Live counters | `GET /jobs/{id}/stream` | Redis SSE |
-| Row table | `GET /jobs/{id}/rows` | Status, error, payload |
+| Progress band and counters | `GET /jobs/{id}/progress` | x of y, %, ETA, rate, elapsed; succeeded / failed / unresolved / in flight / remaining |
+| Records tab | `GET /jobs/{id}/rows?page=` | Paged; filter chips with counts; search by row number, value or error; a row opens the inspector |
+| Activity tab | `GET /jobs/{id}/activity` | What happened to the job, in words: start, pauses, retries, resolutions, reconciliation |
+| Reconciliation tab | see [§11a](#11a-reconciliation-evidence-and-exceptions) | Runs and evidence |
+| Records per second | `GET /jobs/{id}/progress` (`series`, `capacity`) | Last 5 minutes against the destination's limit; names the other jobs sharing it |
+| Latest failures | `GET /jobs/{id}/rows?status=failed&sort=recent` | Newest failures as they happen; links to Exceptions |
+| Live counters (API) | `GET /jobs/{id}/stream` | Redis SSE |
 | Step trail | `GET /jobs/{id}/rows/{n}/steps` | Multi-step request/response |
 | Pause / Resume | `POST .../pause` / `resume` | Temporal signals; pause needs `running`, resume needs `paused`, otherwise `409` |
 | Cancel | `POST .../cancel` | Cancel workflow; allowed while `pending`, `running` or `paused`, otherwise `409` |
@@ -815,18 +853,33 @@ when rows changed after it ran.
 ### Exception queue
 
 **Exceptions** (operator and coordinator workspaces, `/exceptions`) lists,
-across migrations, every record that needs a decision: `failed`,
-`unresolved`, and the `missing`, `mismatched` and `unverifiable` records of
-each job's current reconciliation. Filter by kind, open/resolved, assignee
-or migration number.
+across jobs, every record that needs a decision: `failed`, `unresolved`,
+and the `missing`, `mismatched` and `unverifiable` records of each job's
+current reconciliation. Records are **grouped by cause** — the kind of
+exception plus the destination's message with identifiers, e-mail addresses
+and numbers replaced, so "422 · email <email> already registered" is one
+cause however many records hit it. The causes are on the left, largest
+first, each saying which jobs it comes from; the selected cause's records
+are on the right, paged, with a **suggested fix** and the actions that fit
+it. Scopes: **Open**, **Assigned to me**, **Resolved**. From a job page,
+"All N in Exceptions" opens the queue filtered to that job.
 
-- **Open in row inspector** opens the record's request, response, source
-  and attempts. Correct and retry the record there.
-- **Assign** gives the record to an admin, editor or operator.
-- **Mark resolved** needs a reason. It records your decision in the audit
-  log and the evidence bundle. It does **not** retry the record, does not
-  confirm that an unresolved call was not applied, and does not change the
-  destination.
+- A record's name opens it in the job's row inspector (request, response,
+  source and attempts). Correct and retry the record there.
+- **Retry all / Retry selected** (failed records only) sends the records
+  again with their idempotency keys. When every failed row of a job is
+  selected, the job retries them in one run; otherwise they are queued and
+  sent one row per job at a time. Unresolved records are skipped: check the
+  destination and use "Not applied — retry" in the row inspector.
+- **Open template** / **Open job** when the fix is in the mapping, the
+  credentials or the destination path.
+- **Assign to…** gives the records to an admin, editor or operator.
+- **Resolve with a reason…** needs a reason. It records your decision in
+  the audit log and the evidence bundle. It does **not** retry the records,
+  does not confirm that an unresolved call was not applied, and does not
+  change the destination.
+- Actions apply to the selected records (tick the rows), or to the whole
+  cause when none are selected. **Download CSV** exports the cause.
 - If someone acted on the record after you loaded the page, your action is
   refused with a conflict; reload and decide again.
 - A resolution holds for the evidence it was made against. A new attempt on

@@ -85,6 +85,9 @@ async fn main() -> anyhow::Result<()> {
         metrics_handle: metrics_handle.clone(),
     });
 
+    // Bulk exception retries queued for jobs whose rows retry one at a time.
+    routes::exception_groups::spawn_retry_drainer(state.clone());
+
     let app = build_router(state);
 
     // Prometheus scrape endpoint on its own port (compose, Prometheus and the

@@ -113,7 +113,7 @@ pub fn sample(
 
 /// Pick a delimiter by counting candidates on the first non-empty line.
 /// Comma wins ties so behaviour is intuitive on plain CSV.
-fn detect_delimiter(bytes: &[u8]) -> u8 {
+pub(crate) fn detect_delimiter(bytes: &[u8]) -> u8 {
     let first_line = bytes
         .split(|b| *b == b'\n')
         .find(|line| !line.is_empty())

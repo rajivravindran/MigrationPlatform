@@ -1,20 +1,47 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clsx } from "clsx";
+import { Download, X } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { Chip, Panel, PanelHeader, relativeTime } from "@/components/ops";
-import { verdictTone } from "@/components/reconciliation";
-import { Button, EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/ui";
+import { FitPage, Pager, Panel, usePageSize } from "@/components/layout";
+import { Chip, relativeTime, type ChipTone } from "@/components/ops";
+import { Button, ErrorState, Textarea } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
-import { useMe } from "@/lib/auth";
+import { useCan } from "@/lib/can";
 
-/** Exception queue across migrations (R12, ADR 0006). */
+import { Dialog, FilterChip, errorMessage } from "../jobs/_components/bits";
+
+/**
+ * Exceptions grouped by cause (DEF-010, WS2). A cause is the exception kind
+ * plus its normalised error; fixing it once (retry, assign or resolve the
+ * whole group) replaces handling records one by one. Each record still opens
+ * in the job's row inspector.
+ */
 
 type Kind = "failed" | "unresolved" | "mismatched" | "missing" | "unverifiable";
+type Scope = "open" | "mine" | "resolved";
+
+type Group = {
+  key: string;
+  kind: Kind;
+  cause: string;
+  title: string;
+  http_status?: number | null;
+  count: number;
+  job_count: number;
+  jobs: { id: number; name?: string | null; template_id: number }[];
+  latest_at: string;
+  suggested_fix: string;
+  primary_action: "retry" | "open_template" | "open_job" | "resolve";
+  retryable: boolean;
+};
+
+type Groups = { items: Group[]; counts: Record<Scope, number> };
 
 type Exception = {
   job_id: number;
@@ -25,14 +52,8 @@ type Exception = {
   last_error?: string | null;
   row_json?: Record<string, unknown> | null;
   updated_at: string;
-  reconciliation_revision?: number | null;
-  verdict?: string | null;
-  basis?: string | null;
   reconciliation_reason?: string | null;
-  destination_id?: string | null;
-  job_status: string;
   template_name?: string | null;
-  rule_template_version: number;
   state: "open" | "resolved";
   assignee_id?: number | null;
   assignee_email?: string | null;
@@ -42,79 +63,180 @@ type Exception = {
   version: number;
 };
 
-type Page = {
-  items: Exception[];
-  next_cursor?: string | null;
-  counts: Record<"open" | "resolved", Record<Kind, number>>;
+type RecordsPage = { items: Exception[]; total: number; page: number; page_size: number };
+type Assignee = { id: number; email?: string | null; role: string };
+type BulkResult = {
+  applied: number;
+  requested: number;
+  queued: number;
+  started_jobs: { job_id: number; rows: number }[];
+  skipped_total: number;
+  skipped: { job_id: number; row_index: number; reason: string }[];
+  conflicts: unknown[];
 };
 
-type Assignee = { id: number; email?: string | null; role: string };
-
-const KINDS: { id: Kind; label: string; hint: string }[] = [
-  { id: "failed", label: "Failed", hint: "The destination rejected the record" },
-  { id: "unresolved", label: "Unresolved", hint: "The destination's outcome is unknown" },
-  { id: "mismatched", label: "Mismatched", hint: "The destination record differs, or its id is shared" },
-  { id: "missing", label: "Missing", hint: "Expected but not found at the destination" },
-  { id: "unverifiable", label: "Unverifiable", hint: "Reconciliation could not establish the outcome" }
+const SCOPES: [Scope, string][] = [
+  ["open", "Open"],
+  ["mine", "Assigned to me"],
+  ["resolved", "Resolved"]
 ];
+const ROW_PX = 37;
+const GROUP_PX = 58;
+/** Most records one CSV download collects (25 pages of 200). */
+const CSV_MAX = 5000;
+
+const fmt = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString());
+
+function kindTone(k: Kind): ChipTone {
+  return k === "failed" ? "fail" : "warn";
+}
+
+function whereText(g: Group): string {
+  const names = g.jobs.slice(0, 2).map((j) => `#${j.id}${j.name ? ` ${j.name}` : ""}`);
+  const more = g.job_count - names.length;
+  return `${g.job_count === 1 ? "1 job" : `${fmt(g.job_count)} jobs`}: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
 
 function recordLabel(e: Exception): string {
   const data = e.row_json;
-  if (!data || typeof data !== "object") return `Row ${e.row_index}`;
+  if (!data || typeof data !== "object") return `Row ${fmt(e.row_index)}`;
   const entries = Object.entries(data);
   const pick =
     entries.find(([k]) => /^(name|full_?name|title|email|id|external_?id|key)$/i.test(k)) ??
     entries.find(([, v]) => typeof v === "string" && v.length > 0 && v.length <= 60);
-  if (!pick) return `Row ${e.row_index}`;
+  if (!pick) return `Row ${fmt(e.row_index)}`;
   return typeof pick[1] === "string" ? pick[1] : JSON.stringify(pick[1]);
 }
 
-function why(e: Exception): string {
+function detail(e: Exception): string {
   if (e.kind === "failed" || e.kind === "unresolved") return e.last_error ?? "No error recorded";
   return e.reconciliation_reason ?? "";
 }
 
-export default function ExceptionsPage() {
+function summarize(r: BulkResult, action: string): string {
+  const verb = action === "retry" ? "queued for retry" : action === "assign" ? "assigned" : "resolved";
+  const parts = [`${fmt(r.applied)} ${verb}`];
+  if (r.started_jobs?.length) parts.push(`${r.started_jobs.length} job${r.started_jobs.length === 1 ? "" : "s"} retrying every failed row`);
+  if (r.skipped_total) parts.push(`${fmt(r.skipped_total)} skipped${r.skipped?.[0] ? ` (${r.skipped[0].reason})` : ""}`);
+  if (r.conflicts?.length) parts.push(`${r.conflicts.length} changed by someone else`);
+  return parts.join(" · ");
+}
+
+function csvOf(rows: Exception[]): string {
+  const esc = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const lines = [["job_id", "row_index", "kind", "record", "detail", "attempts", "assignee", "state", "updated_at"].join(",")];
+  for (const e of rows) lines.push([e.job_id, e.row_index, e.kind, recordLabel(e), detail(e), e.attempts, e.assignee_email ?? "", e.state, e.updated_at].map(esc).join(","));
+  return lines.join("\n");
+}
+
+function saveFile(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+const linkButton = "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium shadow-sm";
+
+function ExceptionsInner() {
   const client = useQueryClient();
-  const me = useMe();
-  const canAct = ["admin", "editor", "operator"].includes(me.data?.role ?? "");
-  const [kind, setKind] = useState<Kind | "all">("all");
-  const [state, setState] = useState<"open" | "resolved" | "all">("open");
-  const [assignee, setAssignee] = useState<string>("all");
-  const [jobFilter, setJobFilter] = useState("");
-  const [resolving, setResolving] = useState<Exception | null>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const canAct = useCan("resolve_exception");
+
+  const scope = (SCOPES.some(([s]) => s === search.get("scope")) ? search.get("scope") : "open") as Scope;
+  const jobId = /^\d+$/.test(search.get("job_id") ?? "") ? search.get("job_id") : null;
+  const [groupKey, setGroupKey] = useState<string | null>(search.get("group"));
+  const [page, setPage] = useState(1);
+  const [groupPage, setGroupPage] = useState(1);
+  const [selected, setSelected] = useState<Map<string, Exception>>(new Map());
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [assignee, setAssignee] = useState<string>("");
+  const { ref: groupsRef, size: groupsPerPage } = usePageSize(GROUP_PX, 8);
+  const { ref: rowsRef, size: rowsPerPage } = usePageSize(ROW_PX, 10);
 
-  const params = new URLSearchParams({ state, limit: "100" });
-  if (kind !== "all") params.set("kind", kind);
-  if (assignee !== "all") params.set("assignee", assignee);
-  if (/^\d+$/.test(jobFilter.trim())) params.set("job_id", jobFilter.trim());
-  const key = params.toString();
+  const setParam = useCallback(
+    (patch: Record<string, string | null>) => {
+      const next = new URLSearchParams(search.toString());
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === "") next.delete(k);
+        else next.set(k, v);
+      }
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [router, pathname, search]
+  );
 
-  const listQ = useInfiniteQuery({
-    queryKey: ["exceptions", key],
-    initialPageParam: "",
-    queryFn: ({ pageParam }) => apiFetch<Page>(`/exceptions?${key}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ""}`),
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    refetchInterval: 30_000
+  const groupsPath = `/exceptions/groups?scope=${scope}${jobId ? `&job_id=${jobId}` : ""}`;
+  const groupsQ = useQuery({
+    queryKey: ["exception-groups", groupsPath],
+    queryFn: () => apiFetch<Groups>(groupsPath),
+    refetchInterval: 15_000,
+    placeholderData: keepPreviousData
   });
-  const assigneesQ = useQuery({ queryKey: ["exception-assignees"], queryFn: () => apiFetch<{ items: Assignee[] }>("/exceptions/assignees"), staleTime: 60_000 });
+  const groups = useMemo(() => groupsQ.data?.items ?? [], [groupsQ.data]);
+  const group = groups.find((g) => g.key === groupKey) ?? null;
 
-  const refresh = () => client.invalidateQueries({ queryKey: ["exceptions"] });
-  const onError = (err: unknown) => {
-    toast.error(err instanceof Error ? err.message : String(err));
-    refresh();
+  // Keep a cause selected: the linked one, else the largest.
+  useEffect(() => {
+    if (!groupsQ.data) return;
+    if (!group) {
+      setGroupKey(groups[0]?.key ?? null);
+      setPage(1);
+    }
+  }, [groupsQ.data, group, groups]);
+
+  const pick = (key: string) => {
+    setGroupKey(key);
+    setPage(1);
+    setSelected(new Map());
+    setParam({ group: key });
   };
-  const resolve = useMutation({
-    mutationFn: ({ e, reason }: { e: Exception; reason: string }) =>
-      apiFetch(`/exceptions/${e.job_id}/${e.row_index}/resolve`, { method: "POST", body: JSON.stringify({ reason, version: e.version }) }),
-    onSuccess: () => {
-      toast.success("Marked resolved");
-      setResolving(null);
+  useEffect(() => {
+    setSelected(new Map());
+    setPage(1);
+  }, [scope, jobId]);
+
+  const recordsPath = group ? `/exceptions?group=${group.key}&scope=${scope}&page=${page}&page_size=${rowsPerPage}${jobId ? `&job_id=${jobId}` : ""}` : null;
+  const rowsQ = useQuery({
+    queryKey: ["exception-records", recordsPath],
+    queryFn: () => apiFetch<RecordsPage>(recordsPath ?? ""),
+    enabled: !!recordsPath,
+    refetchInterval: 15_000,
+    placeholderData: keepPreviousData
+  });
+  const assigneesQ = useQuery({
+    queryKey: ["exception-assignees"],
+    queryFn: () => apiFetch<{ items: Assignee[] }>("/exceptions/assignees"),
+    staleTime: 60_000,
+    enabled: canAct
+  });
+
+  const refresh = () => {
+    client.invalidateQueries({ queryKey: ["exception-groups"] });
+    client.invalidateQueries({ queryKey: ["exception-records"] });
+  };
+  const bulk = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiFetch<BulkResult>("/exceptions/bulk", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: (r, body) => {
+      const text = summarize(r, String(body.action));
+      if (r.applied > 0) toast.success(text);
+      else toast.warning(text);
+      setSelected(new Map());
+      setResolveOpen(false);
+      setAssignOpen(false);
       setReason("");
       refresh();
     },
-    onError
+    onError: (err) => toast.error(errorMessage(err))
   });
   const reopen = useMutation({
     mutationFn: ({ e, reason }: { e: Exception; reason: string }) =>
@@ -123,222 +245,315 @@ export default function ExceptionsPage() {
       toast.success("Reopened");
       refresh();
     },
-    onError
-  });
-  const assign = useMutation({
-    mutationFn: ({ e, assigneeId }: { e: Exception; assigneeId: number | null }) =>
-      apiFetch(`/exceptions/${e.job_id}/${e.row_index}/assign`, { method: "POST", body: JSON.stringify({ assignee_id: assigneeId, version: e.version }) }),
-    onSuccess: () => {
-      toast.success("Assignment saved");
-      refresh();
-    },
-    onError
+    onError: (err) => toast.error(errorMessage(err))
   });
 
-  const pages = listQ.data?.pages ?? [];
-  const items = pages.flatMap((p) => p.items);
-  const counts = pages[0]?.counts;
-  const openTotal = counts ? Object.values(counts.open).reduce((a, b) => a + b, 0) : 0;
+  const nSel = selected.size;
+  const target = () =>
+    nSel ? { items: [...selected.values()].map((e) => ({ job_id: e.job_id, row_index: e.row_index, version: e.version })) } : { group: group?.key, scope };
+  const act = (action: "retry" | "assign" | "resolve", extra: Record<string, unknown> = {}) => bulk.mutate({ ...target(), action, ...extra });
+  const scopeText = nSel ? `${fmt(nSel)} selected` : `all ${fmt(group?.count)}`;
 
-  return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Exceptions"
-        description="Failed, unresolved and reconciliation discrepancies across migrations. Each record appears once, however many attempts it took. Marking an exception resolved records your decision and reason; it does not retry the record or change the destination."
-      />
+  const downloadCsv = async () => {
+    if (!group) return;
+    try {
+      const rows: Exception[] = [];
+      for (let p = 1; p <= CSV_MAX / 200; p++) {
+        const r = await apiFetch<RecordsPage>(`/exceptions?group=${group.key}&scope=${scope}&page=${p}&page_size=200${jobId ? `&job_id=${jobId}` : ""}`);
+        rows.push(...r.items);
+        if (rows.length >= r.total || r.items.length === 0) break;
+      }
+      saveFile(`exceptions-${group.key}.csv`, csvOf(rows));
+      if (group.count > rows.length) toast.warning(`Downloaded the first ${fmt(rows.length)} of ${fmt(group.count)} records.`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {KINDS.map((k) => (
-          <button
-            key={k.id}
-            type="button"
-            title={k.hint}
-            aria-pressed={kind === k.id}
-            onClick={() => setKind(kind === k.id ? "all" : k.id)}
-            className={clsx(
-              "rounded-lg border bg-white px-4 py-3 text-left",
-              kind === k.id ? "border-brand-400 ring-1 ring-brand-300" : "border-slate-200 hover:border-slate-300"
-            )}
-          >
-            <div className="text-[13px] text-slate-500">{k.label}</div>
-            <div className="tnum mt-1 text-2xl text-slate-950">{counts ? counts.open[k.id].toLocaleString() : "—"}</div>
-            <div className="text-xs text-slate-500">open{counts && counts.resolved[k.id] ? ` · ${counts.resolved[k.id]} resolved` : ""}</div>
-          </button>
+  const counts = groupsQ.data?.counts;
+  const items = rowsQ.data?.items ?? [];
+  const keyOf = (e: Exception) => `${e.job_id}:${e.row_index}`;
+  const allOnPage = items.length > 0 && items.every((e) => selected.has(keyOf(e)));
+  const toggleAll = () =>
+    setSelected((cur) => {
+      const next = new Map(cur);
+      if (allOnPage) items.forEach((e) => next.delete(keyOf(e)));
+      else items.forEach((e) => next.set(keyOf(e), e));
+      return next;
+    });
+  const toggle = (e: Exception) =>
+    setSelected((cur) => {
+      const next = new Map(cur);
+      if (next.has(keyOf(e))) next.delete(keyOf(e));
+      else next.set(keyOf(e), e);
+      return next;
+    });
+
+  const groupPages = Math.max(1, Math.ceil(groups.length / groupsPerPage));
+  const gp = Math.min(groupPage, groupPages);
+  const groupsShown = groups.slice((gp - 1) * groupsPerPage, gp * groupsPerPage);
+
+  const header = (
+    <div className="flex items-start gap-4">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-semibold text-slate-950">Exceptions</h1>
+        <p className="text-[13px] text-slate-600">
+          {counts ? `${fmt(counts[scope])} records ${scope === "resolved" ? "resolved" : "need attention"}, grouped by cause.` : "Records that need a decision, grouped by cause."} Fix a cause once instead of record by record.
+          {jobId ? (
+            <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[12px] text-slate-700">
+              Job #{jobId}
+              <button type="button" aria-label="Show every job" onClick={() => setParam({ job_id: null })} className="rounded-full p-0.5 hover:bg-slate-200">
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ) : null}
+        </p>
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5" role="group" aria-label="Scope">
+        {SCOPES.map(([s, label]) => (
+          <FilterChip key={s} active={scope === s} label={label} count={counts ? counts[s] : null} tone={s === "open" ? "fail" : undefined} onClick={() => setParam({ scope: s === "open" ? null : s })} />
         ))}
       </div>
+    </div>
+  );
 
-      <Panel>
-        <PanelHeader>
-          <div className="flex items-center gap-1" role="group" aria-label="Filter by state">
-            {(["open", "resolved", "all"] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={state === s}
-                onClick={() => setState(s)}
-                className={clsx("rounded-md px-2.5 py-1 text-[13px] capitalize", state === s ? "bg-slate-100 text-slate-950 ring-1 ring-slate-300" : "text-slate-500 hover:text-slate-800")}
-              >
-                {s}
-              </button>
-            ))}
+  return (
+    <FitPage header={header}>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <Panel title="Causes" className="min-h-0" bodyClassName="flex flex-col">
+          {groupsQ.error ? (
+            <div className="p-3">
+              <ErrorState error={groupsQ.error} retry={() => groupsQ.refetch()} />
+            </div>
+          ) : null}
+          <div ref={groupsRef} className="min-h-0 flex-1 space-y-1.5 overflow-hidden p-2" data-testid="exception-causes">
+            {groupsShown.map((g) => {
+              const active = g.key === groupKey;
+              return (
+                <button
+                  key={g.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => pick(g.key)}
+                  className={clsx(
+                    "block w-full rounded-lg border px-3 py-2 text-left",
+                    active ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500" : "border-slate-200 bg-white hover:border-slate-300"
+                  )}
+                  data-testid={`cause-${g.key}`}
+                >
+                  <span className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-slate-900" title={g.title}>{g.title}</span>
+                    <span className={clsx("tnum shrink-0 text-[13px] font-semibold", g.kind === "failed" ? "text-rose-700" : "text-amber-700")}>{fmt(g.count)}</span>
+                  </span>
+                  <span className="block truncate text-[12px] text-slate-500">{whereText(g)}</span>
+                </button>
+              );
+            })}
+            {groupsQ.data && groups.length === 0 ? (
+              <div className="px-2 py-6 text-center text-[13px] text-slate-500">
+                {scope === "resolved" ? "Nothing has been resolved yet." : scope === "mine" ? "Nothing is assigned to you." : "No open exceptions. Finished jobs with failed, unresolved or reconciliation discrepancies appear here."}
+              </div>
+            ) : null}
           </div>
-          <label className="flex items-center gap-1.5 text-[13px] text-slate-500">
+          {groupPages > 1 ? <Pager page={gp} pageSize={groupsPerPage} total={groups.length} onPage={setGroupPage} /> : null}
+        </Panel>
+
+        <Panel className="min-h-0" bodyClassName="flex flex-col">
+          {group ? (
+            <>
+              <div className="shrink-0 border-b border-slate-200 px-4 py-3" data-testid="cause-detail">
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="flex items-center gap-2 text-[16px] font-semibold text-slate-950">
+                      <Chip tone={kindTone(group.kind)} icon={false}>{group.kind}</Chip>
+                      <span className="truncate">{group.title}</span>
+                    </h2>
+                    <div className="text-[13px] text-slate-600">
+                      {fmt(group.count)} records · {whereText(group)} · latest {relativeTime(group.latest_at)}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[13px] text-slate-700">
+                  <span className="font-semibold text-slate-900">Suggested fix:</span> {group.suggested_fix}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {scope !== "resolved" && canAct && group.primary_action === "retry" ? (
+                    <Button size="sm" onClick={() => act("retry")} disabled={bulk.isPending} data-testid="bulk-retry">
+                      Retry {scopeText}
+                    </Button>
+                  ) : null}
+                  {group.primary_action === "open_template" && group.jobs[0] ? (
+                    <Link href={`/templates/${group.jobs[0].template_id}`} className={clsx(linkButton, "bg-brand-600 text-white hover:bg-brand-700")}>
+                      Open template
+                    </Link>
+                  ) : null}
+                  {group.primary_action === "open_job" && group.jobs[0] ? (
+                    <Link href={`/jobs/${group.jobs[0].id}`} className={clsx(linkButton, "bg-brand-600 text-white hover:bg-brand-700")}>
+                      Open job #{group.jobs[0].id}
+                    </Link>
+                  ) : null}
+                  {scope !== "resolved" && canAct && group.primary_action === "resolve" ? (
+                    <Button size="sm" onClick={() => setResolveOpen(true)}>Resolve {scopeText} with a reason…</Button>
+                  ) : null}
+                  {scope !== "resolved" && canAct && group.retryable && group.primary_action !== "retry" ? (
+                    <Button size="sm" variant="secondary" onClick={() => act("retry")} disabled={bulk.isPending}>
+                      Retry {scopeText}
+                    </Button>
+                  ) : null}
+                  {scope !== "resolved" && canAct ? (
+                    <Button size="sm" variant="secondary" onClick={() => setAssignOpen(true)}>Assign to…</Button>
+                  ) : null}
+                  {scope !== "resolved" && canAct && group.primary_action !== "resolve" ? (
+                    <Button size="sm" variant="secondary" onClick={() => setResolveOpen(true)} data-testid="bulk-resolve">
+                      Resolve with a reason…
+                    </Button>
+                  ) : null}
+                  <Button size="sm" variant="secondary" onClick={downloadCsv}>
+                    <Download className="h-3.5 w-3.5" aria-hidden /> Download CSV
+                  </Button>
+                  {scope !== "resolved" && canAct ? (
+                    <span className="text-[12px] text-slate-500">Actions apply to selected records, or all {fmt(group.count)} when none are selected.</span>
+                  ) : null}
+                </div>
+              </div>
+              <div ref={rowsRef} className="min-h-0 flex-1 overflow-hidden">
+                <table className="w-full table-fixed border-collapse text-[13px]" data-testid="cause-records">
+                  <thead>
+                    <tr className="bg-slate-50 text-left text-[12px] text-slate-500">
+                      <th className="w-9 px-3 py-1.5">
+                        {canAct && scope !== "resolved" ? <input type="checkbox" aria-label="Select all on this page" checked={allOnPage} onChange={toggleAll} /> : null}
+                      </th>
+                      <th className="w-[9%] px-2 py-1.5 font-semibold">Job</th>
+                      <th className="w-[22%] px-2 py-1.5 font-semibold">Record</th>
+                      <th className="px-2 py-1.5 font-semibold">Detail</th>
+                      <th className="w-[6%] px-2 py-1.5 text-right font-semibold">Tries</th>
+                      <th className="w-[14%] px-2 py-1.5 font-semibold">{scope === "resolved" ? "Resolved by" : "Assigned"}</th>
+                      <th className="w-[11%] px-3 py-1.5 font-semibold">Since</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((e) => {
+                      const k = keyOf(e);
+                      return (
+                        <tr key={k} className={clsx("h-[37px] border-t border-slate-100", selected.has(k) ? "bg-brand-50" : "hover:bg-slate-50")} data-testid={`exception-${e.job_id}-${e.row_index}`}>
+                          <td className="px-3">
+                            {canAct && scope !== "resolved" ? <input type="checkbox" aria-label={`Select row ${e.row_index} of job ${e.job_id}`} checked={selected.has(k)} onChange={() => toggle(e)} /> : null}
+                          </td>
+                          <td className="truncate px-2 font-mono text-[12px]">
+                            <Link href={`/jobs/${e.job_id}`} className="text-brand-700 hover:underline" title={e.template_name ?? undefined}>#{e.job_id}</Link>
+                          </td>
+                          <td className="truncate px-2 text-slate-900">
+                            <Link href={`/jobs/${e.job_id}?row=${e.row_index}`} className="hover:underline" title={`Open row ${e.row_index} in the row inspector`}>
+                              {recordLabel(e)}
+                            </Link>
+                            <span className="ml-1.5 text-[11.5px] text-slate-500">row {fmt(e.row_index)}</span>
+                          </td>
+                          <td className={clsx("truncate px-2 text-[12.5px]", e.kind === "failed" ? "text-rose-700" : "text-amber-700")} title={e.state === "resolved" ? `${detail(e)} — resolved: ${e.resolution_reason ?? ""}` : detail(e)}>
+                            {e.state === "resolved" && e.resolution_reason ? <span className="text-slate-600">{e.resolution_reason}</span> : detail(e)}
+                          </td>
+                          <td className="tnum px-2 text-right text-slate-600">{e.attempts}</td>
+                          <td className="truncate px-2 text-slate-600">
+                            {scope === "resolved" ? (
+                              <span className="flex items-center gap-2">
+                                <span className="truncate">{e.resolved_by_email ?? "—"}</span>
+                                {canAct ? (
+                                  <button
+                                    type="button"
+                                    className="shrink-0 text-[12px] text-brand-700 hover:underline"
+                                    onClick={() => {
+                                      const r = window.prompt("Why reopen this exception?");
+                                      if (r && r.trim()) reopen.mutate({ e, reason: r });
+                                    }}
+                                  >
+                                    Reopen
+                                  </button>
+                                ) : null}
+                              </span>
+                            ) : (
+                              e.assignee_email ?? "—"
+                            )}
+                          </td>
+                          <td className="truncate px-3 text-[12px] text-slate-500" title={e.updated_at}>{relativeTime(scope === "resolved" ? e.resolved_at ?? e.updated_at : e.updated_at)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {rowsQ.data && items.length === 0 ? <div className="px-4 py-8 text-center text-[13px] text-slate-500">No records in this cause any more.</div> : null}
+                {rowsQ.error ? (
+                  <div className="p-3">
+                    <ErrorState error={rowsQ.error} retry={() => rowsQ.refetch()} />
+                  </div>
+                ) : null}
+              </div>
+              <Pager page={page} pageSize={rowsPerPage} total={rowsQ.data?.total ?? 0} onPage={setPage} />
+            </>
+          ) : (
+            <div className="m-auto px-6 py-10 text-center text-[13px] text-slate-500">{groupsQ.isLoading ? "Loading…" : "Choose a cause on the left to see its records."}</div>
+          )}
+        </Panel>
+      </div>
+
+      {resolveOpen && group ? (
+        <Dialog
+          title={`Resolve ${scopeText} · ${group.title}`}
+          onClose={() => setResolveOpen(false)}
+          width="max-w-lg"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setResolveOpen(false)}>Cancel</Button>
+              <Button className="ml-auto" disabled={!reason.trim() || bulk.isPending} onClick={() => act("resolve", { reason })} data-testid="confirm-resolve">
+                Mark resolved
+              </Button>
+            </>
+          }
+        >
+          <label className="block text-[13px] text-slate-700">
+            Reason (recorded in the audit log and the evidence bundle)
+            <Textarea autoFocus required maxLength={2000} rows={3} className="mt-1" value={reason} onChange={(ev) => setReason(ev.target.value)} />
+          </label>
+          <p className="mt-2 text-[12.5px] text-slate-600">Resolving records your decision. It does not retry the records and does not change the destination.</p>
+          {group.kind === "unresolved" ? (
+            <p className="mt-1 text-[12.5px] text-amber-700">This does not confirm the calls were not applied. To send a record again, check the destination and use “Not applied — retry” in its row inspector.</p>
+          ) : null}
+        </Dialog>
+      ) : null}
+
+      {assignOpen && group ? (
+        <Dialog
+          title={`Assign ${scopeText} · ${group.title}`}
+          onClose={() => setAssignOpen(false)}
+          width="max-w-md"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setAssignOpen(false)}>Cancel</Button>
+              <Button className="ml-auto" disabled={bulk.isPending} onClick={() => act("assign", { assignee_id: assignee ? Number(assignee) : null })}>
+                {assignee ? "Assign" : "Unassign"}
+              </Button>
+            </>
+          }
+        >
+          <label className="block text-[13px] text-slate-700">
             Assignee
-            <select className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[13px] text-slate-800" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-              <option value="all">Anyone</option>
-              <option value="me">Me</option>
-              <option value="unassigned">Unassigned</option>
+            <select className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[13px] text-slate-900" value={assignee} onChange={(ev) => setAssignee(ev.target.value)}>
+              <option value="">Unassigned</option>
               {(assigneesQ.data?.items ?? []).map((u) => (
-                <option key={u.id} value={String(u.id)}>
-                  {u.email ?? `User ${u.id}`}
+                <option key={u.id} value={u.id}>
+                  {u.email ?? `User ${u.id}`} · {u.role}
                 </option>
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1.5 text-[13px] text-slate-500">
-            Migration #
-            <input
-              className="w-24 rounded-md border border-slate-300 bg-white px-2 py-1 text-[13px] text-slate-800"
-              inputMode="numeric"
-              placeholder="any"
-              value={jobFilter}
-              onChange={(e) => setJobFilter(e.target.value)}
-            />
-          </label>
-          <span className="ml-auto text-[13px] text-slate-500">{counts ? `${openTotal.toLocaleString()} open` : null}</span>
-        </PanelHeader>
+        </Dialog>
+      ) : null}
+    </FitPage>
+  );
+}
 
-        {listQ.isLoading ? <LoadingState label="Loading exceptions" /> : null}
-        {listQ.error ? <ErrorState error={listQ.error} retry={() => listQ.refetch()} /> : null}
-        {!listQ.isLoading && !listQ.error && items.length === 0 ? (
-          <div className="p-5">
-            <EmptyState title="No exceptions match" hint="Reconcile a finished migration to surface missing or mismatched records here." />
-          </div>
-        ) : null}
-
-        {items.length ? (
-          <ul>
-            {items.map((e) => (
-              <li key={`${e.job_id}:${e.row_index}`} className="border-t border-slate-200 px-5 py-3" data-testid={`exception-${e.job_id}-${e.row_index}`}>
-                <div className="flex flex-wrap items-start gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Chip tone={verdictTone(e.kind)}>{e.kind}</Chip>
-                      {e.state === "resolved" ? <Chip tone="ok">Resolved</Chip> : null}
-                      <span className="truncate text-[15px] text-slate-950">{recordLabel(e)}</span>
-                    </div>
-                    <div className="mt-0.5 text-[13px] text-slate-500">
-                      <Link href={`/jobs/${e.job_id}`} className="hover:underline">
-                        {e.template_name ?? "Migration"} v{e.rule_template_version} · #{e.job_id}
-                      </Link>{" "}
-                      · Row {e.row_index} · {e.attempts} attempt{e.attempts === 1 ? "" : "s"} · {relativeTime(e.updated_at)}
-                      {e.reconciliation_revision ? ` · reconciliation r${e.reconciliation_revision}` : ""}
-                    </div>
-                    <div className="mt-1 break-words text-[13px] text-slate-700">{why(e)}</div>
-                    {(e.kind === "failed" || e.kind === "unresolved") && e.verdict ? (
-                      <div className="mt-0.5 text-xs text-slate-500">
-                        Reconciliation: {e.verdict}
-                        {e.basis ? ` (${e.basis})` : ""} — {e.reconciliation_reason}
-                      </div>
-                    ) : null}
-                    {e.state === "resolved" ? (
-                      <div className="mt-1 text-xs text-emerald-800">
-                        Resolved by {e.resolved_by_email ?? "unknown"} {relativeTime(e.resolved_at)}: {e.resolution_reason}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <Link
-                      href={`/jobs/${e.job_id}?row=${e.row_index}`}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-sm hover:bg-slate-50"
-                      title="Open the row inspector: request, response, source and attempts. Source correction and retry happen there."
-                    >
-                      Open in row inspector
-                    </Link>
-                    {canAct ? (
-                      <>
-                        <select
-                          aria-label={`Assign row ${e.row_index} of migration ${e.job_id}`}
-                          className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
-                          value={e.assignee_id ?? ""}
-                          onChange={(ev) => assign.mutate({ e, assigneeId: ev.target.value ? Number(ev.target.value) : null })}
-                        >
-                          <option value="">Unassigned</option>
-                          {(assigneesQ.data?.items ?? []).map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.email ?? `User ${u.id}`}
-                            </option>
-                          ))}
-                        </select>
-                        {e.state === "open" ? (
-                          <Button size="sm" variant="secondary" onClick={() => { setResolving(e); setReason(""); }}>
-                            Mark resolved
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              const r = window.prompt("Why reopen this exception?");
-                              if (r && r.trim()) reopen.mutate({ e, reason: r });
-                            }}
-                          >
-                            Reopen
-                          </Button>
-                        )}
-                      </>
-                    ) : e.assignee_email ? (
-                      <span className="text-xs text-slate-500">Assigned to {e.assignee_email}</span>
-                    ) : null}
-                  </div>
-                </div>
-                {resolving && resolving.job_id === e.job_id && resolving.row_index === e.row_index ? (
-                  <form
-                    className="mt-3 rounded-md border border-slate-300 bg-slate-50 p-3"
-                    onSubmit={(ev) => {
-                      ev.preventDefault();
-                      if (reason.trim()) resolve.mutate({ e, reason });
-                    }}
-                  >
-                    <label className="block text-[13px] text-slate-700">
-                      Reason (recorded in the audit log and the evidence bundle)
-                      <textarea
-                        autoFocus
-                        required
-                        maxLength={2000}
-                        className="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                        rows={2}
-                        value={reason}
-                        onChange={(ev) => setReason(ev.target.value)}
-                      />
-                    </label>
-                    {e.kind === "unresolved" ? (
-                      <p className="mt-1 text-xs text-amber-700">
-                        This does not confirm the call was not applied and does not retry it. To send it again, check the destination and use “Not applied — retry” in the row inspector.
-                      </p>
-                    ) : null}
-                    <div className="mt-2 flex gap-2">
-                      <Button size="sm" type="submit" disabled={!reason.trim() || resolve.isPending}>
-                        Mark resolved
-                      </Button>
-                      <Button size="sm" type="button" variant="ghost" onClick={() => setResolving(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </form>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {listQ.hasNextPage ? (
-          <div className="border-t border-slate-200 px-5 py-3">
-            <Button size="sm" variant="ghost" disabled={listQ.isFetchingNextPage} onClick={() => listQ.fetchNextPage()}>
-              Load more
-            </Button>
-          </div>
-        ) : null}
-      </Panel>
-    </div>
+export default function ExceptionsPage() {
+  return (
+    <Suspense fallback={null}>
+      <ExceptionsInner />
+    </Suspense>
   );
 }
