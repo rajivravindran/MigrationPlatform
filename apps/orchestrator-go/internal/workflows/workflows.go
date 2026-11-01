@@ -684,7 +684,10 @@ func executeStep(
 		}
 	}
 	if a := step.Destination.Auth; a != nil {
-		in.Auth = &activities.DestinationAuth{Type: a.Type, SecretRef: a.SecretRef, HeaderName: a.HeaderName}
+		// Replay-safe without a version gate: only the activity input gains
+		// fields, and only for oauth2_client templates (refused on save
+		// before this change, so no history carries one).
+		in.Auth = activities.AuthFromTemplate(a)
 	}
 	in.Quota = quotaRef(step.Destination.Quota)
 

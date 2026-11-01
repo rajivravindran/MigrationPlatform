@@ -92,11 +92,11 @@ func (l *memLedger) state(t *testing.T) string {
 
 type memSecrets map[string]string
 
-func (m memSecrets) destinationSecret(_ context.Context, _ int64, name string) (string, error) {
+func (m memSecrets) destinationSecret(_ context.Context, scope secretScope, name string) (resolvedSecret, error) {
 	if v, ok := m[name]; ok {
-		return v, nil
+		return resolvedSecret{Value: v, OrgID: scope.OrgID}, nil
 	}
-	return "", secretUnavailable("secret %q is not available to this job's organization", name)
+	return resolvedSecret{}, secretUnavailable("secret %q is not available to this job's organization", name)
 }
 
 type endpointFixture struct {

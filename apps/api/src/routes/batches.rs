@@ -159,6 +159,11 @@ pub struct BatchCreate {
     /// Campaign to record the package in; the organization's default when omitted.
     #[serde(default)]
     pub campaign_id: Option<i64>,
+    /// The files to run and the template for each, in order (the Upload
+    /// dialog). When it differs from the archive's manifest the API stores
+    /// a rewritten package (`.zip`, v1 manifest) and runs that instead.
+    #[serde(default)]
+    pub stages: Option<Vec<crate::routes::template_match::StageChoice>>,
 }
 
 async fn create_batch(
@@ -170,7 +175,17 @@ async fn create_batch(
     crate::security::license::require_licensed()?;
 
     let source_req = sources::parse_source_request(&req.source_ref)?;
-    let source = sources::resolve_object(&state.db, claims.org, &source_req).await?;
+    let mut source = sources::resolve_object(&state.db, claims.org, &source_req).await?;
+    if let Some(choices) = &req.stages {
+        source = crate::routes::template_match::repack_package(
+            &state,
+            claims.org,
+            claims.sub.parse().ok(),
+            &source,
+            choices,
+        )
+        .await?;
+    }
     let archive_name = source.filename.as_deref().unwrap_or(&source.object_key);
     if sources::format_from_filename(archive_name) != "archive" {
         return Err(ApiError::BadRequest(

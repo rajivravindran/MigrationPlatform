@@ -170,10 +170,7 @@ func (a *Activities) ReconcilePage(ctx context.Context, in ReconcilePageInput) (
 }
 
 func verifyAuth(a *template.Auth) *DestinationAuth {
-	if a == nil {
-		return nil
-	}
-	return &DestinationAuth{Type: a.Type, SecretRef: a.SecretRef, HeaderName: a.HeaderName}
+	return AuthFromTemplate(a)
 }
 
 // verifyRate bounds the declared read-back rate.

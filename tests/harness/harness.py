@@ -762,6 +762,141 @@ def scenario_destination_auth(_: Scenario) -> dict:
             "jobs": {p: r["job"] for p, r in phases.items()}}
 
 
+def dest_oauth() -> dict:
+    return ok(*http("GET", f"{DEST_ADMIN}/_admin/oauth"), "fixture oauth state")
+
+
+def test_connection(token: str, destination: dict) -> dict:
+    return ok(*http("POST", f"{API}/destinations/test", token=token, body={"destination": destination}),
+              "test connection")
+
+
+def scenario_destination_oauth2(_: Scenario) -> dict:
+    """oauth2_client: token cached, refreshed across expiry mid-job; invalid client and revoked secrets fail
+    clearly with nothing sent; Test connection never writes; secrets and tokens never leak."""
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
+    client_id, client_secret = f"hx-client-{uuid.uuid4().hex[:6]}", f"hx-cs-{uuid.uuid4().hex}"
+    wrong_secret, bearer_value = f"hx-wrong-{uuid.uuid4().hex}", f"hx-bt-{uuid.uuid4().hex}"
+    name, bearer_name = f"hx_oauth_{uuid.uuid4().hex[:6]}", f"hx_bearer_{uuid.uuid4().hex[:6]}"
+    token = login("org-a")
+    ok(*http("PUT", f"{API}/secrets/{name}", token=token,
+             body={"value": client_secret, "label": "harness OAuth2 client secret"}), "create client secret")
+    ok(*http("PUT", f"{API}/secrets/{bearer_name}", token=token, body={"value": bearer_value}), "create bearer secret")
+    oauth_cfg = {"oauth_client_id": client_id, "oauth_client_secret": client_secret}
+    auth = {"type": "oauth2_client", "tokenUrl": f"{DEST_INTERNAL}/oauth/token", "clientId": client_id,
+            "secretRef": name, "scope": "customers.write"}
+    count = 12
+    source_path = generated_customers("org-a", count)
+    every = {f"A-GEN-{i:05d}" for i in range(count)}
+    issued: list[str] = []
+    checks: list[dict] = []
+
+    def with_oauth(s: dict) -> None:
+        s["destination"]["auth"] = dict(auth)
+
+    def nothing_sent(_src: list[dict], _rcpt: list[dict]) -> list[dict]:
+        return [exact("nothing was sent to the destination", len(dest_attempts()), 0)]
+
+    def token_requests() -> list[dict]:
+        state = dest_oauth()
+        issued.extend(state["issued_tokens"])
+        return state["token_requests"]
+
+    phases: dict[str, dict] = {}
+    # 1. Happy path: one token for the whole job (cached per org/client/scope).
+    phases["happy path"] = run_customer_migration(
+        tenant="org-a", faults=[], expect_failed=set(), source_path=source_path, dest_config=oauth_cfg,
+        customize=with_oauth)
+    template_id = phases["happy path"]["template_id"]
+    reqs = token_requests()
+    checks.append(exact("happy path: one token request served the whole job",
+                        [r["outcome"] for r in reqs], ["issued"]))
+    checks.append(exact("happy path: client_secret_basic with the template's scope",
+                        [(r["client_auth"], r["scope"]) for r in reqs], [("basic", "customers.write")]))
+
+    # 2. Expiry mid-job: every token is good for 3 requests; the fixture reset
+    # also invalidated the worker's cached token from phase 1.
+    phases["token expiry mid-job"] = run_customer_migration(
+        tenant="org-a", faults=[], expect_failed=set(), source_path=source_path,
+        dest_config={**oauth_cfg, "oauth_token_max_uses": 3}, template_id=template_id)
+    reqs = token_requests()
+    unauthorized = [a for a in dest_attempts() if a["outcome"] == "unauthorized"]
+    checks.append({"check": "expiry: tokens were refreshed during the job (more than one token request)",
+                   "passed": len(reqs) >= count // 3, "detail": len(reqs)})
+    checks.append({"check": "expiry: each expired token cost exactly one refused request (refresh once, retry once)",
+                   "passed": 0 < len(unauthorized) <= len(reqs), "detail": {"unauthorized": len(unauthorized),
+                                                                           "token_requests": len(reqs)}})
+
+    # 3. Test connection: the token request only; never a write.
+    probe = {"url": f"{DEST_INTERNAL}/v1/customers", "method": "POST", "auth": auth}
+    dest_reset(oauth_cfg, [])
+    good = test_connection(token, probe)
+    token_requests()
+    checks.append({"check": "test connection (oauth2): token request succeeded",
+                   "passed": good["ok"] is True and good["status"] == 200, "detail": good})
+    dest_reset({"required_token": bearer_value}, [])
+    bearer_probe = {"url": f"{DEST_INTERNAL}/v1/customers", "method": "POST",
+                    "auth": {"type": "bearer", "secretRef": bearer_name}, "headers": {"X-Tenant": "org-a"}}
+    accepted = test_connection(token, bearer_probe)
+    dest_reset({"required_token": f"other-{uuid.uuid4().hex}"}, [])
+    rejected = test_connection(token, bearer_probe)
+    checks.append({"check": "test connection (bearer): accepted, then rejected by a destination wanting another token",
+                   "passed": accepted["ok"] is True and rejected["ok"] is False and rejected["status"] == 401
+                   and rejected["message"].startswith("Credentials rejected"),
+                   "detail": {"accepted": accepted, "rejected": rejected}})
+    checks.append(exact("test connection created nothing at the destination", len(dest_receipts()), 0))
+
+    # 4. Invalid client secret: every row fails with the token error; nothing sent.
+    ok(*http("PUT", f"{API}/secrets/{name}", token=token, body={"value": wrong_secret}), "rotate to a wrong secret")
+    dest_reset(oauth_cfg, [])
+    bad = test_connection(token, probe)
+    checks.append({"check": "test connection reports invalid_client",
+                   "passed": bad["ok"] is False and "invalid_client" in bad["message"], "detail": bad})
+    phases["invalid client secret"] = run_customer_migration(
+        tenant="org-a", faults=[], expect_failed=every, source_path=source_path, dest_config=oauth_cfg,
+        template_id=template_id, extra_checks=nothing_sent)
+    errors = phases["invalid client secret"]["row_errors"]
+    checks.append({"check": "invalid client secret: rows say 'OAuth2 token request failed: 401 invalid_client'",
+                   "passed": bool(errors) and all("OAuth2 token request failed: 401 invalid_client" in e for e in errors),
+                   "detail": errors})
+
+    # 5. Revoked secret: rows fail as "not available"; nothing sent.
+    ok(*http("PUT", f"{API}/secrets/{name}", token=token, body={"value": client_secret}), "restore secret")
+    ok(*http("DELETE", f"{API}/secrets/{name}", token=token), "revoke secret")
+    phases["revoked secret"] = run_customer_migration(
+        tenant="org-a", faults=[], expect_failed=every, source_path=source_path, dest_config=oauth_cfg,
+        template_id=template_id, extra_checks=nothing_sent)
+    errors = phases["revoked secret"]["row_errors"]
+    checks.append({"check": "revoked secret: rows say the secret is unavailable",
+                   "passed": bool(errors) and all("not available" in e for e in errors), "detail": errors})
+
+    # The credentials page lists the secret as used by the template.
+    listed = ok(*http("GET", f"{API}/secrets?q={name}", token=token), "list secrets")
+    item = next((i for i in listed["items"] if i["name"] == name), {})
+    checks.append({"check": "credentials list: revoked, used by the template, no value",
+                   "passed": bool(item.get("revoked_at")) and any(u["template_id"] == template_id for u in item.get("used_by", []))
+                   and client_secret not in json.dumps(listed), "detail": item})
+
+    for phase, result in phases.items():
+        for c in result["checks"]:
+            checks.append({**c, "check": f"{phase}: {c['check']}"})
+    haystack = "".join(json.dumps(p) for p in phases.values()) + json.dumps([good, accepted, rejected, bad])
+    for result in phases.values():
+        haystack += workflow_history_text(result["job"]["temporal_workflow_id"])
+    logs_ok, logs = service_logs(started)
+    checks.append({"check": "service logs were collected", "passed": logs_ok and len(logs) > 0,
+                   "detail": logs[-300:] if not logs_ok else len(logs)})
+    secrets = [("client secret", client_secret), ("wrong secret", wrong_secret), ("bearer value", bearer_value)]
+    secrets += [(f"token {i}", t) for i, t in enumerate(sorted(set(issued)))]
+    leaked = [label for label, value in secrets if value in haystack or value in logs]
+    checks.append({"check": "client secrets and access tokens absent from workflow history, job rows, results and logs",
+                   "passed": not leaked and len(issued) > 0,
+                   "detail": {"leaked": leaked, "tokens_checked": len(set(issued)), "history_bytes": len(haystack),
+                              "log_bytes": len(logs)}})
+    return {"passed": all(c["passed"] for c in checks), "checks": checks,
+            "jobs": {p: r["job"] for p, r in phases.items()}}
+
+
 def scenario_retry_serialized(_: Scenario) -> dict:
     """Retries are refused while the job runs; two concurrent retries of one job start one workflow."""
     rejected = {"A-CUS-0000", "A-CUS-0007"}
@@ -1958,6 +2093,8 @@ SCENARIOS: dict[str, Scenario] = {
                  scenario_ambiguous_manual),
         Scenario("destination-auth", "secretRef: missing, other-org, rotated, revoked; values never in history/logs",
                  scenario_destination_auth),
+        Scenario("destination-oauth2", "oauth2_client: cached token, expiry mid-job, invalid client, revoked; "
+                 "Test connection; no secret or token leaks", scenario_destination_oauth2),
         Scenario("retry-serialized", "retry refused while the job runs; concurrent retries start one workflow",
                  scenario_retry_serialized),
         Scenario("ingest-failure", "source object missing at start: job fails with the cause, nothing sent",

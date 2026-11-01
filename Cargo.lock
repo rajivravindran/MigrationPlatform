@@ -2461,6 +2461,7 @@ dependencies = [
  "cron",
  "csv",
  "dotenvy",
+ "flate2",
  "futures",
  "hex",
  "hmac",
@@ -2503,6 +2504,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "uuid",
  "wiremock",
+ "zip",
 ]
 
 [[package]]

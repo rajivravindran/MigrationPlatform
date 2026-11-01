@@ -14,7 +14,8 @@ use serde_json::Value;
 use crate::db::RuleTemplateRow;
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::auth::{require_role, AuthUser};
-use crate::rule_template_types::{AuthType, DeliveryMode, RuleTemplate};
+use crate::notifications::transport::check_url_shape;
+use crate::rule_template_types::{Auth, AuthType, DeliveryMode, RuleTemplate};
 use crate::security::audit::record_audit;
 use crate::state::AppState;
 
@@ -27,7 +28,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/rule-templates/:id/versions",
-            get(list_versions).post(create_version),
+            get(super::template_versions::list_versions).post(create_version),
         )
         .route("/rule-templates/:id/publish", post(publish_template))
 }
@@ -111,13 +112,8 @@ fn validate_destinations(tpl: &RuleTemplate) -> ApiResult<()> {
             )))
         };
         if let Some(auth) = &d.auth {
-            if auth.auth_type == AuthType::Oauth2Client {
-                return fail(
-                    "auth type oauth2_client is not supported yet; use bearer, basic or api_key",
-                );
-            }
-            if auth.secret_ref.as_deref().unwrap_or("").is_empty() {
-                return fail("auth requires secretRef naming a destination secret");
+            if let Err(msg) = validate_auth(auth, crate::notifications::config().allow_private) {
+                return fail(&msg);
             }
         }
         if let Some(delivery) = &d.delivery {
@@ -135,6 +131,53 @@ fn validate_destinations(tpl: &RuleTemplate) -> ApiResult<()> {
                 }
                 _ => {}
             }
+        }
+    }
+    Ok(())
+}
+
+/// Auth the runtime can resolve: every type names a destination secret;
+/// `oauth2_client` also needs a client id and a token URL that follows the
+/// egress rules (https; http only with `ALLOW_PRIVATE_DESTINATIONS`; no
+/// embedded credentials). Shared with `POST /destinations/test`.
+pub(crate) fn validate_auth(auth: &Auth, allow_private: bool) -> Result<(), String> {
+    if auth.secret_ref.as_deref().unwrap_or("").is_empty() {
+        return Err(match auth.auth_type {
+            AuthType::Oauth2Client => {
+                "auth type oauth2_client requires secretRef naming the client secret".into()
+            }
+            _ => "auth requires secretRef naming a destination secret".into(),
+        });
+    }
+    if auth.auth_type != AuthType::Oauth2Client {
+        return Ok(());
+    }
+    let token_url = auth.token_url.as_deref().map(str::trim).unwrap_or("");
+    if token_url.is_empty() {
+        return Err("auth type oauth2_client requires tokenUrl".into());
+    }
+    if auth
+        .client_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err("auth type oauth2_client requires clientId".into());
+    }
+    if let Err(e) = check_url_shape(token_url, allow_private) {
+        let hint = if e.contains("https") && !allow_private {
+            " (http token URLs need ALLOW_PRIVATE_DESTINATIONS=true, development only)"
+        } else {
+            ""
+        };
+        return Err(format!("auth.tokenUrl: {e}{hint}"));
+    }
+    if let Some(mode) = auth.client_auth.as_deref() {
+        if mode != "basic" && mode != "post" {
+            return Err(format!(
+                "auth.clientAuth {mode:?} is not supported; use basic or post"
+            ));
         }
     }
     Ok(())
@@ -223,14 +266,18 @@ async fn list_templates(
         .await?
     } else {
         // One row per template_key: the latest version matching the optional
-        // published filter. With published=true this returns the newest
-        // *published* version even when a more recent draft exists, which is
-        // what job creation needs.
+        // published filter. With published=true this is the template's
+        // *active* version (DEF-016) — what new uploads use — even when a
+        // newer published version or a draft exists.
         sqlx::query_as(
-            "SELECT DISTINCT ON (template_key) id, org_id, template_key, version, name, schema_json, published, created_by, created_at
-             FROM rule_templates
-             WHERE org_id = $1 AND ($2::bool IS NULL OR published = $2)
-             ORDER BY template_key, version DESC LIMIT $3",
+            "SELECT DISTINCT ON (t.template_key) t.id, t.org_id, t.template_key, t.version, t.name, t.schema_json, t.published, t.created_by, t.created_at
+             FROM rule_templates t
+             LEFT JOIN template_active_versions a ON a.org_id = t.org_id AND a.template_key = t.template_key
+             WHERE t.org_id = $1 AND ($2::bool IS NULL OR t.published = $2)
+             ORDER BY t.template_key,
+                      CASE WHEN $2 IS TRUE AND a.rule_template_id = t.id THEN 0 ELSE 1 END,
+                      t.version DESC
+             LIMIT $3",
         )
         .bind(claims.org)
         .bind(q.published)
@@ -278,15 +325,12 @@ async fn create_template(
         _ => ApiError::Database(e),
     })?;
 
-    record_audit(
+    crate::template_versions::audit_version_event(
         &state.db,
         claims.org,
         &claims.sub,
-        "rule_template",
-        Some(row.id.to_string()),
+        &row,
         "create",
-        None,
-        Some(&serde_json::to_value(&row)?),
     )
     .await?;
     Ok(Json(row))
@@ -306,31 +350,6 @@ async fn get_template(
     .fetch_optional(&state.db)
     .await?;
     row.map(Json).ok_or(ApiError::NotFound)
-}
-
-async fn list_versions(
-    State(state): State<AppState>,
-    AuthUser(claims): AuthUser,
-    Path(id): Path<i64>,
-) -> ApiResult<Json<ListResponse>> {
-    let key: Option<String> =
-        sqlx::query_scalar("SELECT template_key FROM rule_templates WHERE id = $1 AND org_id = $2")
-            .bind(id)
-            .bind(claims.org)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some(key) = key else {
-        return Err(ApiError::NotFound);
-    };
-    let rows: Vec<RuleTemplateRow> = sqlx::query_as(
-        "SELECT id, org_id, template_key, version, name, schema_json, published, created_by, created_at
-         FROM rule_templates WHERE org_id = $1 AND template_key = $2 ORDER BY version DESC",
-    )
-    .bind(claims.org)
-    .bind(key)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(ListResponse { items: rows }))
 }
 
 async fn create_version(
@@ -364,15 +383,12 @@ async fn create_version(
     .bind(created_by)
     .fetch_one(&state.db)
     .await?;
-    record_audit(
+    crate::template_versions::audit_version_event(
         &state.db,
         claims.org,
         &claims.sub,
-        "rule_template",
-        Some(row.id.to_string()),
+        &row,
         "create_version",
-        None,
-        Some(&serde_json::to_value(&row)?),
     )
     .await?;
     Ok(Json(row))
@@ -394,15 +410,12 @@ async fn publish_template(
     .fetch_optional(&state.db)
     .await?;
     let row = row.ok_or(ApiError::NotFound)?;
-    record_audit(
+    crate::template_versions::audit_version_event(
         &state.db,
         claims.org,
         &claims.sub,
-        "rule_template",
-        Some(row.id.to_string()),
+        &row,
         "publish",
-        None,
-        Some(&serde_json::to_value(&row)?),
     )
     .await?;
     Ok(Json(row))
@@ -516,13 +529,75 @@ mod tests {
         rejected(
             json!({"type": "http", "method": "POST", "url": "https://x/c",
                    "auth": {"type": "oauth2_client", "secretRef": "x"}}),
-            "oauth2_client is not supported",
+            "tokenUrl",
         );
         rejected(
             json!({"type": "http", "method": "POST", "url": "https://x/c",
                    "auth": {"type": "bearer", "secretRef": "../etc"}}),
             "secretRef",
         );
+    }
+
+    fn oauth2(auth: Value) -> Value {
+        json!({"type": "http", "method": "POST", "url": "https://x/c", "auth": auth})
+    }
+
+    #[test]
+    fn accepts_oauth2_client_credentials() {
+        for auth in [
+            json!({"type": "oauth2_client", "tokenUrl": "https://login.example.com/oauth/token",
+                   "clientId": "svc", "secretRef": "crm_client_secret"}),
+            json!({"type": "oauth2_client", "tokenUrl": "https://login.example.com/oauth/token",
+                   "clientId": "svc", "secretRef": "crm_client_secret", "scope": "a b",
+                   "audience": "https://api.example.com", "clientAuth": "post"}),
+        ] {
+            let tpl = validate_template(&template(oauth2(auth.clone()))).expect("valid");
+            let back = serde_json::to_value(tpl.destination.unwrap().auth.unwrap()).unwrap();
+            assert_eq!(back, auth, "auth round-trips without losing fields");
+        }
+    }
+
+    #[test]
+    fn rejects_incomplete_or_unsafe_oauth2() {
+        let base = json!({"type": "oauth2_client", "tokenUrl": "https://login.example.com/t",
+                          "clientId": "svc", "secretRef": "s"});
+        for (field, needle) in [
+            ("tokenUrl", "tokenUrl"),
+            ("clientId", "clientId"),
+            ("secretRef", "secretRef"),
+        ] {
+            let mut auth = base.clone();
+            auth.as_object_mut().unwrap().remove(field);
+            rejected(oauth2(auth), needle);
+        }
+        let with = |k: &str, v: Value| {
+            let mut auth = base.clone();
+            auth[k] = v;
+            oauth2(auth)
+        };
+        rejected(
+            with("tokenUrl", json!("http://login.example.com/t")),
+            "https",
+        );
+        rejected(
+            with("tokenUrl", json!("https://u:p@login.example.com/t")),
+            "credentials",
+        );
+        rejected(with("tokenUrl", json!("not a url")), "tokenUrl");
+        rejected(with("clientAuth", json!("jwt")), "clientAuth");
+        rejected(with("clientId", json!("")), "clientId");
+    }
+
+    #[test]
+    fn http_token_url_needs_private_destinations() {
+        use crate::rule_template_types::Auth;
+        let auth: Auth = serde_json::from_value(json!({"type": "oauth2_client",
+            "tokenUrl": "http://destination-fixture:8099/oauth/token", "clientId": "svc", "secretRef": "s"}))
+        .unwrap();
+        assert!(super::validate_auth(&auth, false)
+            .unwrap_err()
+            .contains("ALLOW_PRIVATE_DESTINATIONS"));
+        assert!(super::validate_auth(&auth, true).is_ok());
     }
 
     fn with_reconciliation(reconciliation: Value) -> Value {

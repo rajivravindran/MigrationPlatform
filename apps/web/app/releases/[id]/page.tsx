@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ActivityFeed } from "@/components/activity";
 import { Chip } from "@/components/ops";
 import { Breadcrumbs, Button, Card, ErrorState, FormField, Input, LoadingState, PageHeader, Textarea, formatDateTime } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
@@ -170,6 +171,14 @@ export default function ReleasePage() {
             ))}
           </ul>
         )}
+      </Card>
+
+      <Card>
+        <h2 className="text-base font-semibold text-slate-950">Activity</h2>
+        <p className="mt-1 text-sm text-slate-500">Who imported, approved, rejected or activated this release, and when.</p>
+        <div className="mt-3 h-[360px]">
+          <ActivityFeed entity="release" entityId={r.id} />
+        </div>
       </Card>
     </div>
   );

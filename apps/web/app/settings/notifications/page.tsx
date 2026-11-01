@@ -6,9 +6,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Chip } from "@/components/ops";
-import { Badge, Button, Card, ErrorState, FormField, Input, LoadingState, PageHeader, Select, formatDateTime } from "@/components/ui";
+import { FitPage, Pager, Panel } from "@/components/layout";
+import { Chip, Tabs } from "@/components/ops";
+import { Badge, Button, Card, ErrorState, FormField, Input, LoadingState, PageHeader, Select, formatDateTime, pageOf, useFitRows } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { useCan } from "@/lib/can";
 
 type Capabilities = {
   event_types: { type: string; description: string }[];
@@ -187,6 +189,7 @@ function ChannelCard({ channel, caps }: { channel: Channel; caps: Capabilities }
     onError: (err) => toast.error(errorMessage(err))
   });
   const toggle = (type: string, on: boolean) => update.mutate({ events: on ? [...channel.events, type] : channel.events.filter((e) => e !== type) });
+  const canManage = useCan("manage_settings");
 
   return (
     <Card>
@@ -194,7 +197,7 @@ function ChannelCard({ channel, caps }: { channel: Channel; caps: Capabilities }
         <h3 className="text-base font-medium text-slate-950">{channel.name}</h3>
         <Badge tone="neutral">{channel.kind}</Badge>
         <Chip tone={channel.enabled ? "ok" : "neutral"}>{channel.enabled ? "Enabled" : "Disabled"}</Chip>
-        <div className="ml-auto flex gap-2">
+        {canManage ? <div className="ml-auto flex gap-2">
           <Button size="sm" variant="secondary" onClick={() => test.mutate()} disabled={test.isPending}>
             {test.isPending ? "Sending…" : "Send test"}
           </Button>
@@ -204,7 +207,7 @@ function ChannelCard({ channel, caps }: { channel: Channel; caps: Capabilities }
           <Button size="sm" variant="danger" onClick={() => window.confirm(`Delete channel ${channel.name}? Its stored secret is erased.`) && remove.mutate()}>
             Delete
           </Button>
-        </div>
+        </div> : null}
       </div>
       <div className="mt-1 text-[13px] text-slate-500">
         {channel.kind === "webhook" ? <>{channel.url} · {channel.has_secret ? "signed" : "unsigned"}</> : null}
@@ -225,7 +228,7 @@ function ChannelCard({ channel, caps }: { channel: Channel; caps: Capabilities }
         <div className="grid gap-1 sm:grid-cols-2">
           {caps.event_types.map((e) => (
             <label key={e.type} className="flex items-start gap-2 text-sm text-slate-700">
-              <input type="checkbox" className="mt-1" checked={channel.events.includes(e.type)} disabled={update.isPending} onChange={(ev) => toggle(e.type, ev.target.checked)} />
+              <input type="checkbox" className="mt-1" checked={channel.events.includes(e.type)} disabled={update.isPending || !canManage} onChange={(ev) => toggle(e.type, ev.target.checked)} />
               <span>{e.description}</span>
             </label>
           ))}
@@ -239,6 +242,7 @@ function StallSettings() {
   const client = useQueryClient();
   const q = useQuery({ queryKey: ["notification-settings"], queryFn: () => apiFetch<{ stall_minutes: number; is_default: boolean }>("/notification-settings") });
   const [value, setValue] = useState<string>("");
+  const canManage = useCan("manage_settings");
   const save = useMutation({
     mutationFn: () => apiFetch("/notification-settings", { method: "PUT", body: JSON.stringify({ stall_minutes: Number(value) }) }),
     onSuccess: () => {
@@ -254,12 +258,12 @@ function StallSettings() {
       <p className="mt-1 text-sm text-slate-500">
         A running job is stalled when no row reaches an outcome for this long. Paused jobs never count as stalled. Currently {q.data?.stall_minutes ?? "…"} minutes{q.data?.is_default ? " (default)" : ""}.
       </p>
-      <div className="mt-3 flex items-end gap-2">
+      {canManage ? <div className="mt-3 flex items-end gap-2">
         <FormField label="Minutes (1–1440)">
           <Input type="number" min={1} max={1440} value={value} onChange={(e) => setValue(e.target.value)} placeholder={String(q.data?.stall_minutes ?? 30)} />
         </FormField>
         <Button onClick={() => save.mutate()} disabled={!value || save.isPending}>Save</Button>
-      </div>
+      </div> : null}
     </Card>
   );
 }
@@ -271,6 +275,7 @@ function SlaTargets() {
   const keys = Array.from(new Map((templates.data?.items ?? []).filter((t) => t.template_key).map((t) => [t.template_key as string, t.name])).entries());
   const [key, setKey] = useState("");
   const [minutes, setMinutes] = useState("");
+  const canSet = useCan("set_sla_targets");
   const invalidate = () => client.invalidateQueries({ queryKey: ["sla-targets"] });
   const save = useMutation({
     mutationFn: () => apiFetch(`/sla-targets/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ target_minutes: Number(minutes) }) }),
@@ -298,14 +303,14 @@ function SlaTargets() {
             <li key={t.template_key} className="flex items-center gap-3 py-2">
               <span className="flex-1">{t.template_name ?? t.template_key}</span>
               <span className="tnum text-slate-600">{t.target_minutes} min</span>
-              <Button size="sm" variant="ghost" onClick={() => remove.mutate(t.template_key)}>Remove</Button>
+              {canSet ? <Button size="sm" variant="ghost" onClick={() => remove.mutate(t.template_key)}>Remove</Button> : null}
             </li>
           ))}
         </ul>
       ) : (
         <p className="mt-3 text-sm text-slate-500">No targets set.</p>
       )}
-      <div className="mt-3 flex flex-wrap items-end gap-2">
+      {canSet ? <div className="mt-3 flex flex-wrap items-end gap-2">
         <FormField label="Template">
           <Select value={key} onChange={(e) => setKey(e.target.value)}>
             <option value="">Choose…</option>
@@ -318,13 +323,14 @@ function SlaTargets() {
           <Input type="number" min={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
         </FormField>
         <Button onClick={() => save.mutate()} disabled={!key || !minutes || save.isPending}>Set target</Button>
-      </div>
+      </div> : null}
     </Card>
   );
 }
 
 function DeliveryLog() {
   const client = useQueryClient();
+  const canRetry = useCan("retry_notifications");
   const q = useQuery({ queryKey: ["notification-deliveries"], queryFn: () => apiFetch<{ items: Delivery[] }>("/notification-deliveries?limit=50"), refetchInterval: 15_000 });
   const retry = useMutation({
     mutationFn: (id: number) => apiFetch(`/notification-deliveries/${id}/retry`, { method: "POST" }),
@@ -334,51 +340,58 @@ function DeliveryLog() {
     },
     onError: (err) => toast.error(errorMessage(err))
   });
+  const { ref, size: fit } = useFitRows(57, 8);
+  const size = Math.max(3, fit - 1);
+  const [page, setPage] = useState(1);
+  const items = q.data?.items ?? [];
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(page, pages);
   return (
-    <Card>
-      <h2 className="text-lg font-medium">Recent deliveries</h2>
-      {q.error ? <ErrorState error={q.error} retry={() => q.refetch()} /> : null}
-      {q.data?.items.length ? (
-        <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-[13px] text-slate-500">
-              <tr>
-                <th className="py-1 pr-3 font-normal">Event</th>
-                <th className="py-1 pr-3 font-normal">Channel</th>
-                <th className="py-1 pr-3 font-normal">Status</th>
-                <th className="py-1 pr-3 font-normal">Attempts</th>
-                <th className="py-1 font-normal">Detail</th>
+    <>
+      {q.error ? <div className="p-3"><ErrorState error={q.error} retry={() => q.refetch()} /></div> : null}
+      <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+        {items.length ? (
+          <table className="w-full min-w-[760px] table-fixed text-left text-sm">
+            <caption className="sr-only">Recent notification deliveries (the latest 50)</caption>
+            <thead className="bg-slate-50 text-[13px] text-slate-500">
+              <tr className="h-[37px]">
+                <th className="px-3 font-normal">Event</th>
+                <th className="w-[18%] px-3 font-normal">Channel</th>
+                <th className="w-[12%] px-3 font-normal">Status</th>
+                <th className="w-[9%] px-3 font-normal">Attempts</th>
+                <th className="w-[30%] px-3 font-normal">Detail</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
-              {q.data.items.map((d) => {
+            <tbody>
+              {pageOf(items, current, size).map((d) => {
                 const href = subjectHref(d);
                 return (
-                  <tr key={d.id} className="align-top">
-                    <td className="py-2 pr-3">
-                      <div className="text-slate-950">{d.event.event_type}</div>
-                      <div className="text-xs text-slate-500">
+                  <tr key={d.id} className="h-[57px] border-t border-slate-200">
+                    <td className="px-3">
+                      <div className="truncate text-slate-950">{d.event.event_type}</div>
+                      <div className="truncate text-xs text-slate-500">
                         {href ? <Link href={href} className="underline">{d.event.subject.kind} {d.event.subject.id}</Link> : `${d.event.subject.kind} ${d.event.subject.id}`} · {formatDateTime(d.event.occurred_at)}
                       </div>
                     </td>
-                    <td className="py-2 pr-3">{d.channel.name}</td>
-                    <td className="py-2 pr-3"><Chip tone={deliveryTone(d.status)}>{d.status}</Chip></td>
-                    <td className="tnum py-2 pr-3">{d.attempts}</td>
-                    <td className="py-2 text-xs text-slate-600">
-                      {d.last_error ? <div className="text-rose-700">{d.last_error}</div> : null}
-                      {d.status === "pending" && d.next_attempt_at ? <div>Next attempt {formatDateTime(d.next_attempt_at)}</div> : null}
-                      {d.status === "failed" ? <Button size="sm" variant="ghost" onClick={() => retry.mutate(d.id)}>Retry</Button> : null}
+                    <td className="truncate px-3">{d.channel.name}</td>
+                    <td className="px-3"><Chip tone={deliveryTone(d.status)}>{d.status}</Chip></td>
+                    <td className="tnum px-3">{d.attempts}</td>
+                    <td className="px-3 text-xs text-slate-600">
+                      {d.last_error ? <div className="truncate text-rose-700" title={d.last_error}>{d.last_error}</div> : null}
+                      {d.status === "pending" && d.next_attempt_at ? <div className="truncate">Next attempt {formatDateTime(d.next_attempt_at)}</div> : null}
+                      {d.status === "failed" && canRetry ? <Button size="sm" variant="ghost" onClick={() => retry.mutate(d.id)}>Retry</Button> : null}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-        </div>
-      ) : (
-        <p className="mt-3 text-sm text-slate-500">No notifications have been sent yet.</p>
-      )}
-    </Card>
+        ) : (
+          <p className="p-4 text-sm text-slate-500">{q.isLoading ? "Loading…" : "No notifications have been sent yet."}</p>
+        )}
+      </div>
+      {items.length > size ? <Pager page={current} pageSize={size} total={items.length} onPage={setPage} /> : null}
+    </>
   );
 }
 
@@ -386,35 +399,66 @@ export default function NotificationsSettingsPage() {
   const caps = useQuery({ queryKey: ["notification-capabilities"], queryFn: () => apiFetch<Capabilities>("/notifications/capabilities") });
   const channels = useQuery({ queryKey: ["notification-channels"], queryFn: () => apiFetch<{ items: Channel[] }>("/notification-channels") });
   const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<"channels" | "alerts" | "deliveries">("channels");
+  const canManage = useCan("manage_settings");
 
   if (caps.isLoading || channels.isLoading) return <LoadingState label="Loading notifications" />;
   if (caps.error || channels.error) return <ErrorState error={caps.error ?? channels.error} retry={() => { caps.refetch(); channels.refetch(); }} />;
   const c = caps.data!;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <Link href="/settings" className="inline-flex items-center gap-1 text-sm text-brand-700 hover:underline">
-        <ChevronLeft className="h-4 w-4" /> Settings
-      </Link>
-      <PageHeader
-        title="Notifications"
-        description="Tell people when a migration needs intervention. Messages carry identifiers, counts and a link to the app; never row data, error text or credentials. Each event has a stable ID so receivers can drop repeats."
-        actions={adding ? null : <Button onClick={() => setAdding(true)}>Add channel</Button>}
-      />
-      {!c.email_available ? (
-        <p className="text-sm text-slate-500">Email channels are unavailable: set SMTP_HOST and SMTP_FROM on the API to enable them.</p>
-      ) : null}
-      {adding ? <ChannelForm caps={c} onDone={() => setAdding(false)} /> : null}
-      {channels.data?.items.length ? (
-        channels.data.items.map((ch) => <ChannelCard key={ch.id} channel={ch} caps={c} />)
-      ) : !adding ? (
-        <Card>
-          <p className="text-sm text-slate-500">No channels yet. Add a webhook, Slack-compatible webhook or email channel, then send a test.</p>
-        </Card>
-      ) : null}
-      <StallSettings />
-      <SlaTargets />
-      <DeliveryLog />
-    </div>
+    <FitPage
+      header={
+        <div className="space-y-1">
+          <Link href="/settings" className="inline-flex items-center gap-1 text-sm text-brand-700 hover:underline">
+            <ChevronLeft className="h-4 w-4" /> Settings
+          </Link>
+          <PageHeader
+            title="Notifications"
+            description="Tell people when a job needs intervention. Messages carry identifiers, counts and a link to the app; never row data, error text or credentials. Each event has a stable ID so receivers can drop repeats."
+            actions={adding || !canManage ? null : <Button onClick={() => { setAdding(true); setTab("channels"); }}>Add channel</Button>}
+          />
+        </div>
+      }
+    >
+      <Panel className="flex-1" bodyClassName="flex flex-col">
+        <div className="shrink-0 px-4 pt-2">
+          <Tabs
+            idBase="notifications"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { id: "channels", label: "Channels", count: channels.data?.items.length ?? 0 },
+              { id: "alerts", label: "Stall and SLA thresholds" },
+              { id: "deliveries", label: "Recent deliveries" }
+            ]}
+          />
+        </div>
+        {tab === "channels" ? (
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            {!c.email_available ? (
+              <p className="text-sm text-slate-500">Email channels are unavailable: set SMTP_HOST and SMTP_FROM on the API to enable them.</p>
+            ) : null}
+            {adding && canManage ? <ChannelForm caps={c} onDone={() => setAdding(false)} /> : null}
+            {channels.data?.items.length ? (
+              channels.data.items.map((ch) => <ChannelCard key={ch.id} channel={ch} caps={c} />)
+            ) : !adding ? (
+              <Card>
+                <p className="text-sm text-slate-500">
+                  {canManage ? "No channels yet. Add a webhook, Slack-compatible webhook or email channel, then send a test." : "No channels yet. An administrator adds them."}
+                </p>
+              </Card>
+            ) : null}
+          </div>
+        ) : null}
+        {tab === "alerts" ? (
+          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-4 lg:grid-cols-2">
+            <StallSettings />
+            <SlaTargets />
+          </div>
+        ) : null}
+        {tab === "deliveries" ? <DeliveryLog /> : null}
+      </Panel>
+    </FitPage>
   );
 }

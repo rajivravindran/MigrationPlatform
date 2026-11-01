@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -112,6 +114,8 @@ func main() {
 		LicenseCheckURL:  cfg.APIInternalURL + "/internal/license/authorize",
 		BridgeToken:      cfg.BridgeToken,
 		ChunkRowSlots:    cfg.RowChunkRowSlots,
+
+		AllowPrivateDestinations: cfg.AllowPrivateDestinations,
 	}
 	if cfg.RowChunks {
 		deps.Chunking = &activities.RowChunking{Enabled: true, MaxActiveChunks: cfg.RowChunksMaxActive}
@@ -201,6 +205,12 @@ func main() {
 		Addr: cfg.BridgeAddr,
 		Handler: bridge.NewServer(c, cfg.BridgeToken, logger, func(ctx context.Context, orgID, connectorID int64) error {
 			return acts.TestSFTPConnector(ctx, orgID, connectorID)
+		}).WithDestinationTest(func(ctx context.Context, orgID int64, raw json.RawMessage) (any, error) {
+			var probe activities.DestinationProbe
+			if err := json.Unmarshal(raw, &probe); err != nil {
+				return nil, fmt.Errorf("destination: %w", err)
+			}
+			return acts.TestDestination(ctx, orgID, probe)
 		}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

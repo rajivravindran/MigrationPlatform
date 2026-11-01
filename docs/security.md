@@ -67,6 +67,17 @@ remote sources through the SSRF-guarded egress client.
   (`PUT /secrets/{name}`) are write-only: list/get return metadata, never
   the value. `CallEndpoint` decrypts `auth.secretRef` at send time; the
   value does not enter workflow history, job rows or the audit log.
+- OAuth2 client credentials (`auth.type: oauth2_client`): `secretRef`
+  names the client secret. The worker exchanges it at `tokenUrl` (https;
+  http only with `ALLOW_PRIVATE_DESTINATIONS`; no embedded credentials;
+  same egress-guarded client as destination calls). Access tokens are
+  cached in worker memory only, keyed by org, token URL, client, scope,
+  audience and a digest of the secret. Secrets and tokens are never put in
+  activity input/output, errors, logs or audit; destination responses
+  that echo a credential are redacted before they are stored.
+- `POST /destinations/test` (admin/editor) runs in the orchestrator: an
+  OAuth2 token request, or a HEAD/GET with the auth header. It never sends
+  a write method and does not follow redirects. Audited without values.
 - `record_audit` stores the `before_json` / `after_json` it is given. Callers
   must not pass secret values. There is no automatic redaction layer.
 

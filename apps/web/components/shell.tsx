@@ -6,8 +6,13 @@ import {
   Cable,
   CalendarClock,
   ChevronDown,
+  Eye,
+  FileCode2,
   FileStack,
+  Flag,
   GitFork,
+  History,
+  KeyRound,
   LayoutGrid,
   ListChecks,
   LogOut,
@@ -24,18 +29,23 @@ import { useEffect, useRef, useState } from "react";
 
 import { logout, useMe } from "@/lib/auth";
 import { ENVIRONMENT_LABEL, useCampaign } from "@/lib/campaign";
+import { useCan } from "@/lib/can";
 import { useTheme, type ThemePreference } from "@/lib/theme";
-import { WORKSPACES, navFor, useWorkspace, type NavItem } from "@/lib/workspace";
+import { WORKSPACES, activeNavHref, navFor, useWorkspace, type NavItem } from "@/lib/workspace";
 
 const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>> = {
   overview: LayoutGrid,
-  migrations: Workflow,
+  jobs: Workflow,
   packages: Boxes,
-  campaigns: GitFork,
+  campaigns: Flag,
+  plans: GitFork,
   templates: FileStack,
+  python: FileCode2,
   connectors: Cable,
+  credentials: KeyRound,
   schedules: CalendarClock,
   releases: Tag,
+  activity: History,
   settings: Settings,
   exceptions: ListChecks
 };
@@ -71,11 +81,12 @@ function CampaignContextBar() {
   const me = useMe();
   const mounted = useMounted();
   const { campaigns, selected, environment, select, create } = useCampaign();
+  // DEF-002: hidden in the read-only Executive workspace and for viewers.
+  const canCreate = useCan("manage_campaigns");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   if (!mounted || !me.data) return null;
-  const canCreate = me.data.role !== "viewer";
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -104,7 +115,7 @@ function CampaignContextBar() {
           {ENVIRONMENT_LABEL[environment]}
         </span>
       ) : null}
-      {adding ? (
+      {adding && canCreate ? (
         <form onSubmit={submit} className="flex items-center gap-1">
           <label className="sr-only" htmlFor="new-campaign">New campaign name</label>
           <input
@@ -151,9 +162,29 @@ function CampaignContextBar() {
   );
 }
 
+/** "Read-only view" pill: the Executive workspace never offers actions (DEF-002). */
+function ReadOnlyPill() {
+  const { workspace } = useWorkspace();
+  const mounted = useMounted();
+  if (!mounted || workspace !== "executive") return null;
+  return (
+    <span
+      className="hidden shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200 sm:inline-flex"
+      title="The Executive workspace shows status only; switch workspace to act."
+      data-testid="read-only-pill"
+    >
+      <Eye aria-hidden className="h-3.5 w-3.5" />
+      Read-only view
+    </span>
+  );
+}
+
+/**
+ * Top bar: product mark, campaign/environment context and theme. Navigation
+ * lives only in the sidebar (DEF-001: the old "Operations overview /
+ * Migration details" tabs competed with it).
+ */
 export function Topbar() {
-  const pathname = usePathname();
-  const inDetail = /^\/(jobs|batches)\/\d+/.test(pathname ?? "");
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="flex h-14 items-center gap-4 px-4 sm:px-6">
@@ -162,25 +193,10 @@ export function Topbar() {
           <span className="hidden sm:inline">Migration Platform</span>
         </Link>
         <CampaignContextBar />
-        <div className="ml-auto flex items-center gap-1 rounded-lg bg-slate-50 p-1 text-sm ring-1 ring-slate-200" role="tablist" aria-label="View">
-          <Link
-            href="/"
-            role="tab"
-            aria-selected={!inDetail}
-            className={clsx("rounded-md px-3 py-1.5", !inDetail ? "bg-slate-100 text-slate-950 ring-1 ring-slate-300" : "text-slate-500 hover:text-slate-800")}
-          >
-            Operations overview
-          </Link>
-          <Link
-            href="/jobs"
-            role="tab"
-            aria-selected={inDetail}
-            className={clsx("rounded-md px-3 py-1.5", inDetail ? "bg-slate-100 text-slate-950 ring-1 ring-slate-300" : "text-slate-500 hover:text-slate-800")}
-          >
-            Migration details
-          </Link>
+        <ReadOnlyPill />
+        <div className="ml-auto flex items-center gap-2">
+          <ThemeSwitch />
         </div>
-        <ThemeSwitch />
       </div>
     </header>
   );
@@ -289,12 +305,13 @@ export function Sidebar() {
   const mounted = useMounted();
   const { workspace } = useWorkspace();
   const items = navFor(workspace);
+  const current = activeNavHref(items, pathname);
   return (
-    <aside className="hidden w-[164px] shrink-0 flex-col border-r border-slate-200 bg-white md:flex" aria-label="Workspace">
-      <nav aria-label="Primary navigation" className="flex flex-col gap-0.5 p-3 pt-5">
+    <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-[188px] shrink-0 flex-col border-r border-slate-200 bg-white md:flex" aria-label="Workspace">
+      <nav aria-label="Primary navigation" className="flex flex-col gap-0.5 overflow-y-auto p-2.5 pt-4">
         {items.map((item) => {
           const Icon = ICONS[item.icon];
-          const active = item.href === "/" ? pathname === "/" : pathname?.startsWith(item.href);
+          const active = item.href === current;
           return (
             <Link
               key={item.href}
@@ -341,10 +358,12 @@ export function Sidebar() {
 export function MobileNav() {
   const pathname = usePathname();
   const { workspace } = useWorkspace();
+  const items = navFor(workspace);
+  const current = activeNavHref(items, pathname);
   return (
     <nav aria-label="Primary navigation" className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 md:hidden">
-      {navFor(workspace).map((item) => {
-        const active = item.href === "/" ? pathname === "/" : pathname?.startsWith(item.href);
+      {items.map((item) => {
+        const active = item.href === current;
         return (
           <Link
             key={item.href}

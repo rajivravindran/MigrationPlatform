@@ -3,11 +3,14 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 import { StageGraph, StageLegend, type GraphNode } from "@/components/dependency/StageGraph";
-import { Breadcrumbs, Card, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime } from "@/components/ui";
+import { FitPage, Pager, Panel, usePageSize } from "@/components/layout";
+import { Tabs } from "@/components/ops";
+import { Breadcrumbs, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime, pageOf } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
-import { layoutStages, stageState, type StageState } from "@/lib/package-graph";
+import { stageState, type StageState } from "@/lib/package-graph";
 import { environmentLabel } from "@/lib/campaign";
 
 type Stage = {
@@ -71,111 +74,144 @@ export default function BatchDetailPage() {
       refetchInterval: (q: { state: { data?: StageJob } }) => (q.state.data && TERMINAL.has(q.state.data.status) ? false : 4000)
     }))
   });
+  const [tab, setTab] = useState<"graph" | "stages">("graph");
 
-  if (isLoading) return <LoadingState label="Loading batch" />;
-  if (error || !data) return <ErrorState title="Batch not found" error={error} />;
+  if (isLoading) return <LoadingState label="Loading package" />;
+  if (error || !data) return <ErrorState title="Package not found" error={error} />;
+  const hasStages = (data.stages ?? []).length > 0;
+  const view = hasStages ? tab : "stages";
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={`Batch #${data.id}`}
-        eyebrow={<Breadcrumbs items={[{ label: "Batches", href: "/batches" }, { label: `Batch #${data.id}` }]} />}
-        description={
-          [
-            data.batch_key ? `Key ${data.batch_key}` : null,
-            data.source_ref?.bucket && data.source_ref?.key ? `${data.source_ref.bucket}/${data.source_ref.key}` : null
-          ].filter(Boolean).join(" · ")
-        }
-        actions={<StatusBadge status={data.status} />}
-      />
-
-      <div className="flex flex-wrap gap-3 text-sm" data-testid="batch-scope">
-        <span className="text-slate-500">Campaign: <strong className="font-medium text-slate-700">{data.campaign_name ?? "not recorded"}</strong></span>
-        <span className="text-slate-500">Environment: <strong className="font-medium text-slate-700">{environmentLabel(data.environment)}</strong></span>
-        <span className="text-slate-500">
-          Manifest: <strong className="font-medium text-slate-700">{data.manifest_version ? `version ${data.manifest_version}` : "not yet admitted (or admitted before versions were recorded)"}</strong>
-        </span>
-        {data.plan_id ? (
-          <span className="text-slate-500">
-            Plan: <Link className="text-brand-700 hover:underline" href={`/plans/${data.plan_id}`}>#{data.plan_id}</Link>
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap gap-3 text-sm">
-        <span className="text-slate-500">Stage failure policy: <strong className="font-medium text-slate-700">{data.on_stage_failure.replaceAll("_", " ")}</strong></span>
-        {data.started_at ? <span className="text-slate-500">Started {formatDateTime(data.started_at)}</span> : null}
-        {data.finished_at ? <span className="text-slate-500">Finished {formatDateTime(data.finished_at)}</span> : null}
-      </div>
-
-      {data.error_message ? (
-        <Card className="border-red-200 bg-red-50 text-sm text-red-800">{data.error_message}</Card>
-      ) : null}
-      {data.quarantine_ref?.key ? (
-        <Card className="text-sm">
-          Quarantined to <code className="font-mono">{data.quarantine_ref.key}</code>
-        </Card>
-      ) : null}
-
-      {data.stages?.length ? <DependencyPanel batchId={data.id} stages={data.stages} jobs={stageJobs.map((q) => q.data)} /> : null}
-
-      <div>
-        <h2 className="mb-2 text-lg font-medium">Stages</h2>
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="min-w-[950px] w-full text-sm">
-            <caption className="sr-only">Batch stages in execution order</caption>
-            <thead className="bg-slate-50 text-slate-600">
-              <tr>
-                <th className="px-3 py-2 text-left">#</th>
-                <th className="px-3 py-2 text-left">Stage</th>
-                <th className="px-3 py-2 text-left">Depends on</th>
-                <th className="px-3 py-2 text-left">File</th>
-                <th className="px-3 py-2 text-left">Template</th>
-                <th className="px-3 py-2 text-left">Job</th>
-                <th className="px-3 py-2 text-left">Status</th>
-                <th className="px-3 py-2 text-left">Error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.stages?.map((s) => (
-                <tr key={s.id} className="border-t border-slate-100">
-                  <td className="px-3 py-2"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-medium">{s.stage_index + 1}</span></td>
-                  <td className="px-3 py-2 font-medium">{s.stage_key}</td>
-                  <td className="px-3 py-2 font-mono text-xs text-slate-600">
-                    {(s.depends_on ?? []).length > 0 ? (s.depends_on ?? []).join(", ") : "—"}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs">{s.file_path}</td>
-                  <td className="px-3 py-2">{s.template_key}</td>
-                  <td className="px-3 py-2">
-                    {s.job_id ? (
-                      <Link className="text-brand-700 hover:underline" href={`/jobs/${s.job_id}`}>#{s.job_id}</Link>
-                    ) : "—"}
-                  </td>
-                  <td className="px-3 py-2"><StatusBadge status={s.status} /></td>
-                  <td className="max-w-xs px-3 py-2 text-xs text-slate-500"><span className="line-clamp-2" title={s.error_message ?? undefined}>{s.error_message ?? "—"}</span></td>
-                </tr>
-              ))}
-              {(!data.stages || data.stages.length === 0) ? (
-                <tr>
-                  <td colSpan={8} className="px-3 py-4 text-slate-500">
-                    {data.status === "running"
-                      ? "No stages yet — archive unpack is still in progress. Refresh this page (it auto-updates every few seconds). Jobs appear under Jobs only after stages start."
-                      : "No stages recorded (unpack never completed, or the package was quarantined)."}
-                    {data.temporal_workflow_id ? (
-                      <> Workflow <code className="font-mono text-xs">{data.temporal_workflow_id}</code>.</>
-                    ) : null}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
+    <FitPage
+      header={
+        <div className="space-y-1.5">
+          <PageHeader
+            title={`Package #${data.id}`}
+            eyebrow={<Breadcrumbs items={[{ label: "Packages", href: "/batches" }, { label: `Package #${data.id}` }]} />}
+            description={
+              [
+                data.batch_key ? `Key ${data.batch_key}` : null,
+                data.source_ref?.bucket && data.source_ref?.key ? `${data.source_ref.bucket}/${data.source_ref.key}` : null
+              ].filter(Boolean).join(" · ")
+            }
+            actions={<StatusBadge status={data.status} />}
+          />
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-slate-500" data-testid="batch-scope">
+            <span>Campaign: <strong className="font-medium text-slate-700">{data.campaign_name ?? "not recorded"}</strong></span>
+            <span>Environment: <strong className="font-medium text-slate-700">{environmentLabel(data.environment)}</strong></span>
+            <span>
+              Manifest: <strong className="font-medium text-slate-700">{data.manifest_version ? `version ${data.manifest_version}` : "not yet admitted (or admitted before versions were recorded)"}</strong>
+            </span>
+            {data.plan_id ? (
+              <span>
+                Plan: <Link className="text-brand-700 hover:underline" href={`/plans/${data.plan_id}`}>#{data.plan_id}</Link>
+              </span>
+            ) : null}
+            <span>Stage failure policy: <strong className="font-medium text-slate-700">{data.on_stage_failure.replaceAll("_", " ")}</strong></span>
+            {data.started_at ? <span>Started {formatDateTime(data.started_at)}</span> : null}
+            {data.finished_at ? <span>Finished {formatDateTime(data.finished_at)}</span> : null}
+          </div>
+          {data.error_message ? (
+            <div role="alert" className="truncate rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm text-rose-800" title={data.error_message}>{data.error_message}</div>
+          ) : null}
+          {data.quarantine_ref?.key ? (
+            <div className="truncate rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm">
+              Quarantined to <code className="font-mono">{data.quarantine_ref.key}</code>
+            </div>
+          ) : null}
         </div>
+      }
+    >
+      <Panel className="flex-1" bodyClassName="flex flex-col" title={hasStages ? undefined : "Stages"}>
+        {hasStages ? (
+          <div className="shrink-0 px-4 pt-2">
+            <Tabs
+              idBase="package"
+              value={view}
+              onChange={setTab}
+              tabs={[
+                { id: "graph", label: "Dependency graph" },
+                { id: "stages", label: "Stages", count: data.stages.length }
+              ]}
+            />
+          </div>
+        ) : null}
+        {view === "graph" ? (
+          <DependencyPanel batchId={data.id} stages={data.stages} jobs={stageJobs.map((q) => q.data)} />
+        ) : (
+          <StagesTable data={data} />
+        )}
+      </Panel>
+    </FitPage>
+  );
+}
+
+function StagesTable({ data }: { data: BatchDetail }) {
+  const stages = data.stages ?? [];
+  const { ref, size: fit } = usePageSize(49, 8);
+  const size = Math.max(3, fit - 1);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(stages.length / size));
+  const current = Math.min(page, pages);
+  return (
+    <>
+      <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full min-w-[950px] table-fixed text-sm">
+          <caption className="sr-only">Package stages in execution order</caption>
+          <thead className="bg-slate-50 text-left text-slate-600">
+            <tr className="h-[37px]">
+              <th className="w-[5%] px-3">#</th>
+              <th className="w-[14%] px-3">Stage</th>
+              <th className="w-[12%] px-3">Depends on</th>
+              <th className="px-3">File</th>
+              <th className="w-[14%] px-3">Template</th>
+              <th className="w-[9%] px-3">Job</th>
+              <th className="w-[11%] px-3">Status</th>
+              <th className="w-[18%] px-3">Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageOf(stages, current, size).map((s) => (
+              <tr key={s.id} className="h-[49px] border-t border-slate-100">
+                <td className="px-3"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-medium">{s.stage_index + 1}</span></td>
+                <td className="truncate px-3 font-medium">{s.stage_key}</td>
+                <td className="truncate px-3 font-mono text-xs text-slate-600">
+                  {(s.depends_on ?? []).length > 0 ? (s.depends_on ?? []).join(", ") : "—"}
+                </td>
+                <td className="truncate px-3 font-mono text-xs" title={s.file_path}>{s.file_path}</td>
+                <td className="truncate px-3">{s.template_key}</td>
+                <td className="px-3">
+                  {s.job_id ? (
+                    <Link className="text-brand-700 hover:underline" href={`/jobs/${s.job_id}`}>Job #{s.job_id}</Link>
+                  ) : "—"}
+                </td>
+                <td className="px-3"><StatusBadge status={s.status} /></td>
+                <td className="px-3 text-xs text-slate-500"><span className="line-clamp-2" title={s.error_message ?? undefined}>{s.error_message ?? "—"}</span></td>
+              </tr>
+            ))}
+            {stages.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="px-3 py-4 text-slate-500">
+                  {data.status === "running"
+                    ? "No stages yet: the archive is still being unpacked (this page updates every few seconds). Each file appears under Jobs once its stage starts."
+                    : "No stages recorded (unpack never completed, or the package was quarantined)."}
+                  {data.temporal_workflow_id ? (
+                    <> Workflow <code className="font-mono text-xs">{data.temporal_workflow_id}</code>.</>
+                  ) : null}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
       </div>
-    </div>
+      {stages.length > size ? <Pager page={current} pageSize={size} total={stages.length} onPage={setPage} /> : null}
+    </>
   );
 }
 
 function DependencyPanel({ batchId, stages, jobs }: { batchId: number; stages: Stage[]; jobs: (StageJob | undefined)[] }) {
+  // Measure the space left for the canvas (1 px "rows").
+  const { ref, size: graphHeight } = usePageSize(1, 360);
   const nodes: GraphNode[] = stages.map((s, i) => {
     const job = jobs[i];
     const t = job?.totals_json;
@@ -196,27 +232,23 @@ function DependencyPanel({ batchId, stages, jobs }: { batchId: number; stages: S
   const sequential = !stages.some((s) => (s.depends_on ?? []).length > 0);
 
   return (
-    <section aria-labelledby="dependency-heading" className="space-y-3">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h2 id="dependency-heading" className="text-lg font-medium">Dependency graph</h2>
-        <span className="text-sm text-slate-500">
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="text-sm text-slate-600">
           {done} of {nodes.length} stages completed ({pct}%)
           {sequential ? " · no dependencies declared, so stages run one after another (dashed)" : ""}
         </span>
+        <div className="h-1.5 min-w-[160px] flex-1 overflow-hidden rounded bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Stages completed">
+          <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+        </div>
       </div>
-      <div className="h-1.5 overflow-hidden rounded bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Stages completed">
-        <div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+      <div className="shrink-0">
+        <StageLegend counts={counts} states={["pending", "running", "completed", "failed", "cancelled"]} />
       </div>
-      <StageLegend counts={counts} states={["pending", "running", "completed", "failed", "cancelled"]} />
-      <StageGraph nodes={nodes} layoutKey={`batch-${batchId}`} height={canvasHeight(nodes)} />
-      <p className="text-xs text-slate-500">Drag stages to arrange them (remembered in this browser); select a stage to open its migration. The table below lists the same stages for keyboard and screen-reader use.</p>
-    </section>
+      <div ref={ref} className="min-h-[240px] flex-1 md:min-h-0">
+        <StageGraph nodes={nodes} layoutKey={`batch-${batchId}`} height={Math.max(220, graphHeight - 4)} />
+      </div>
+      <p className="shrink-0 text-xs text-slate-500">Drag stages to arrange them (remembered in this browser); select a stage to open its job. The Stages tab lists the same stages for keyboard and screen-reader use.</p>
+    </div>
   );
-}
-
-
-/** Fit the canvas to the tallest column of the layout. */
-function canvasHeight(nodes: GraphNode[]): number {
-  const maxY = Math.max(0, ...Array.from(layoutStages(nodes).values(), (p) => p.y));
-  return Math.min(560, Math.max(240, maxY + 240));
 }

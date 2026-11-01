@@ -649,13 +649,7 @@ func executeChunkStep(
 			}
 		}
 	}
-	if a := step.Destination.Auth; a != nil {
-		auth, err := destinationAuthRef(a)
-		if err != nil {
-			return stop("failed", "destination.auth: "+err.Error(), rendered.URL, payload, 0, nil)
-		}
-		in.Auth = auth
-	}
+	in.Auth = AuthFromTemplate(step.Destination.Auth)
 	if q := step.Destination.Quota; q != nil {
 		in.Quota = &QuotaRef{Key: q.Key, RequestsPerSecond: q.RequestsPerSecond, Burst: q.Burst}
 	}
@@ -692,21 +686,6 @@ func executeChunkStep(
 	out.payload = payload
 	out.response = call.Body
 	return out, nil
-}
-
-// destinationAuthRef converts the template's auth block into the activity
-// reference by its JSON form, so fields added to both keep flowing through
-// the chunk path without a second copy of the mapping.
-func destinationAuthRef(a *template.Auth) (*DestinationAuth, error) {
-	raw, err := json.Marshal(a)
-	if err != nil {
-		return nil, err
-	}
-	var out DestinationAuth
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
 
 // ContainsPy reports whether a rendered or template value holds a $py
