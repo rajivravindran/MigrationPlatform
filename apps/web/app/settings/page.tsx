@@ -171,6 +171,18 @@ export default function SettingsPage() {
       </Card>
 
       <Card>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-medium">Destination credentials</h2>
+            <p className="mt-1 text-sm text-slate-500">Tokens, API keys and OAuth2 client secrets that templates use to call destinations. Write-only; rotate or revoke without editing templates.</p>
+          </div>
+          <Link href="/settings/destination-credentials">
+            <Button variant="secondary">Manage credentials</Button>
+          </Link>
+        </div>
+      </Card>
+
+      <Card>
         <div className="mb-3 flex items-center gap-2">
           <h2 className="text-lg font-medium">AI mapping provider</h2>
           {cfgQ.data?.configured ? (

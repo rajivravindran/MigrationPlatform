@@ -26,8 +26,8 @@ user.
 | DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
 | DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | open | 2026-10-24 |
 | DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | open | 2026-10-24 |
-| DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | open | 2026-10-30 |
-| DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | open | 2026-10-30 |
+| DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | fixed | 2026-10-30 |
+| DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | fixed | 2026-10-30 |
 | DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | open | 2026-10-30 |
 | DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | open | 2026-10-30 |
 
@@ -573,7 +573,7 @@ limit is reached. The job page shows how many workers/chunks are active
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-01, WS4) |
 | **Severity** | S1 (most real destination APIs need a token; today that needs curl and JSON) |
 | **Found** | 2026-10-30, product owner question "what if some APIs need an authorization token?" |
 | **Area** | `apps/web/app/templates/[id]/page.tsx` (designer), settings pages, `apps/api/src/routes` (`/secrets`), USER_HANDBOOK §9 |
@@ -626,13 +626,57 @@ limit is reached. The job page shows how many workers/chunks are active
 3. An OAuth2 destination runs a long job across a token expiry without
    failures.
 
+**Fix (2026-11-01, WS4)**
+
+- **Settings → Destination credentials** (`/settings/destination-credentials`,
+  `apps/web/app/settings/destination-credentials/page.tsx`): paged,
+  searchable list with type hint, last rotated and by whom, which templates
+  use each credential (`used_by`), add / rotate / revoke (write-only value,
+  confirmation on revoke) and **Test** against a template that uses it or a
+  destination typed in. Admin-only actions through `useCan`; editors see the
+  list. Fits the window without page scrolling (FitPage, Pager).
+- **Designer → Destination → Authentication**: None / Bearer / Basic / API
+  key (header name) / OAuth2 client credentials (token URL, client id,
+  scope, audience, client auth), a credential dropdown fed by `GET /secrets`
+  and a **Test connection** button (`apps/web/app/templates/[id]/page.tsx`).
+- API: `GET /secrets` returns metadata (`kind`, `label`,
+  `updated_by_email`, `used_by`, `total`) with `limit`/`offset`/`q`/
+  `include_revoked`; `PUT /secrets/{name}` takes an optional `label`
+  (migration `0025_destination_credentials.sql`). `POST /destinations/test`
+  runs the check in the orchestrator over its internal bridge
+  (`POST /v1/destinations/test`) with the same egress guard as real calls:
+  OAuth2 runs only the token request, other auth a HEAD/GET; never a write.
+  Audited without values.
+- OAuth2 client credentials end to end: schema (`tokenUrl`, `clientId`,
+  `scope`, `audience`, `clientAuth` in `packages/rule-schema`, Rust, Go and
+  Python types), save-time validation (https token URL, http only with
+  `ALLOW_PRIVATE_DESTINATIONS`), and the orchestrator package
+  `internal/oauth2cc` (per worker token cache keyed by org / token URL /
+  client / scope / audience / secret digest, refresh a minute before
+  `expires_in`, one refresh and retry on a 401, retryable vs non-retryable
+  token failures, nothing sent when the token request fails). Secrets and
+  tokens are redacted from receipts, errors, logs and history.
+- Verified: Rust unit tests (`validate_auth`, `probe_body`, label rules,
+  golden OAuth2 round trip) and the Docker route suite
+  `apps/api/tests/destination_credentials.rs` (metadata, used-by, paging,
+  search, audit never holds a value, OAuth2 validation, test connection
+  through the bridge with RBAC and audit); Go `internal/oauth2cc`,
+  `oauth_endpoint_test.go` (token fetched once and reused, refresh once on
+  401, 16 concurrent calls share one token, invalid client / token endpoint
+  down / revoked secret, probe status mapping, no leaks), bridge route test
+  and the `integration`-tagged resolver test; Python and TS golden fixtures
+  (`golden_oauth2.json`); harness fixture `tests/harness/destination/oauth.go`
+  with the new `destination-oauth2` live scenario (token cached per job,
+  expiry mid-job, invalid client, revoked secret, Test connection never
+  writes, no secret or token in history, rows or logs).
+
 ---
 
 ### DEF-014 — Saving in the designer drops destination auth, idempotency header and quota
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (found in code; not yet reproduced in the browser) |
+| **Status** | `fixed` (2026-11-01, WS4) |
 | **Severity** | S1 (silently removes authentication and duplicate protection) |
 | **Found** | 2026-10-30, reading `deriveStepJson` while answering the auth question |
 | **Area** | `apps/web/app/templates/[id]/page.tsx` (`deriveStepJson`) |
@@ -670,6 +714,24 @@ setting says so before saving.
    still present in the new version.
 2. A designer round-trip (load, save without changes) produces an
    identical destination block.
+
+**Fix (2026-11-01, WS4)**
+
+- The JSON shaping moved out of the page into `apps/web/lib/template-json.ts`.
+  `initStepUI` now keeps every destination key the designer does not edit
+  (`idempotencyKey`, `idempotencyHeader`, `quota`, `delivery`, `lookup`, …)
+  in `StepUI.destinationExtras` and step keys such as `description` in
+  `stepExtras`; `deriveStepJson` starts from those and overlays only what
+  the designer edits (method, URL, path/query/header keys, body mapping and
+  the new auth block). The Destination card lists what it keeps ("Also kept
+  on save: idempotencyHeader (Idempotency-Key) · quota (crm-prod, 12.5 req/s)").
+- Authentication is edited explicitly (DEF-013). A save that would remove
+  the authentication a step was loaded with asks for confirmation first.
+- Verified: `apps/web/lib/template-json.test.ts` (`npm test` in `apps/web`,
+  Node's test runner): load → save without changes is deep-equal to the
+  original steps; moving a field keeps auth, idempotency key and header,
+  quota, delivery and description; designer edits win; removing auth drops
+  only auth; OAuth2 and legacy single-destination templates round-trip.
 
 ---
 
