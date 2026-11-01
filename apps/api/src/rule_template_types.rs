@@ -89,6 +89,24 @@ pub struct Auth {
         rename = "headerName"
     )]
     pub header_name: Option<String>,
+    /// oauth2_client: token endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "tokenUrl")]
+    pub token_url: Option<String>,
+    /// oauth2_client: client id (not a secret; `secretRef` names the
+    /// client secret).
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "clientId")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// oauth2_client: `basic` (client_secret_basic, default) or `post`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "clientAuth"
+    )]
+    pub client_auth: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -437,6 +455,8 @@ mod tests {
         include_str!("../../../packages/rule-schema/fixtures/golden_url_templating.json");
     const GOLDEN_STEPS: &str =
         include_str!("../../../packages/rule-schema/fixtures/golden_steps.json");
+    const GOLDEN_OAUTH2: &str =
+        include_str!("../../../packages/rule-schema/fixtures/golden_oauth2.json");
 
     #[test]
     fn golden_parses() {
@@ -477,6 +497,19 @@ mod tests {
         assert_eq!(typed.identity_step().as_deref(), Some("attachAddress"));
         let single: RuleTemplate = serde_json::from_str(GOLDEN).expect("parse");
         assert_eq!(single.identity_step().as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn golden_oauth2_roundtrips() {
+        let original: Value = serde_json::from_str(GOLDEN_OAUTH2).expect("parse value");
+        let typed: RuleTemplate = serde_json::from_value(original.clone()).expect("parse typed");
+        let steps = typed.execution_steps();
+        let auth = steps[0].destination.auth.as_ref().expect("auth");
+        assert_eq!(auth.auth_type, AuthType::Oauth2Client);
+        assert_eq!(auth.client_id.as_deref(), Some("migration-platform"));
+        assert_eq!(auth.client_auth.as_deref(), Some("post"));
+        let back: Value = serde_json::to_value(&typed).expect("serialize");
+        assert_eq!(original, back);
     }
 
     #[test]

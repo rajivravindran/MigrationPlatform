@@ -174,6 +174,18 @@ export default function SettingsPage() {
         </div>
       </Card>
 
+      <Card className="shrink-0 !p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-medium">Destination credentials</h2>
+            <p className="mt-1 text-sm text-slate-500">Tokens, API keys and OAuth2 client secrets that templates use to call destinations. Write-only; rotate or revoke without editing templates.</p>
+          </div>
+          <Link href="/settings/destination-credentials">
+            <Button variant="secondary">Manage credentials</Button>
+          </Link>
+        </div>
+      </Card>
+
       <section className="min-h-[320px] overflow-y-auto rounded-lg border border-slate-200 bg-white p-5 lg:min-h-0 lg:flex-1">
         <div className="mb-3 flex items-center gap-2">
           <h2 className="text-lg font-medium">AI mapping provider</h2>

@@ -353,6 +353,76 @@ inference rules, and limits.
 | POST   | `/connectors/{id}/oauth/salesforce/start` | editor | Returns Salesforce auth URL. |
 | GET    | `/connectors/{id}/oauth/salesforce/callback` | — | OAuth redirect target. |
 
+## Destination credentials
+
+Credentials that templates name in `destination.auth.secretRef` (for
+`oauth2_client`, the client secret). Values are write-only: no endpoint
+returns them, and the audit log never stores them. See
+[USER_HANDBOOK §9](USER_HANDBOOK.md#9-destinations-auth-retries-idempotency).
+
+| Method | Path | Role | Notes |
+| ------ | ---- | ---- | ----- |
+| GET    | `/secrets` | admin, editor | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
+| GET    | `/secrets/{name}` | admin, editor | One credential's metadata (no `used_by`). |
+| PUT    | `/secrets/{name}` | admin | Create or rotate: `{value, label?}`. Leaving out `label` keeps the current one; `""` clears it. Reactivates a revoked name. `409` if the name belongs to a connector or LLM credential. |
+| DELETE | `/secrets/{name}` | admin | Revoke: erases the value; calls that use it fail with "not available" and send nothing. |
+| POST   | `/destinations/test` | admin, editor | Test connection. Never creates data; see below. |
+
+`GET /secrets` →
+
+```json
+{
+  "items": [{
+    "name": "crm_client_secret",
+    "kind": "destination",
+    "label": "CRM OAuth2 client secret",
+    "created_at": "2026-10-30T09:12:00Z",
+    "updated_at": "2026-10-30T10:02:00Z",
+    "updated_by_email": "admin@example.com",
+    "revoked_at": null,
+    "used_by": [{"template_id": 42, "name": "CRM contacts", "version": 3}]
+  }],
+  "total": 1
+}
+```
+
+- `label` and `updated_by_email` are left out when they are not set.
+  `updated_by_email` is the user who last created, rotated or revoked the
+  credential.
+- `used_by` lists, per template, the newest version whose destination
+  auth (single destination or any step) names the credential.
+- Existing callers that read only `items[].name` keep working.
+
+`POST /destinations/test`, body
+`{destination: {url, method?, auth?, headers?}}`. `auth` follows the
+template's `destination.auth` rules. `headers` takes static values only:
+strings or `{"$literal": …}`; per-row values are skipped. Response:
+
+```json
+{"ok": false, "status": 401, "message": "Credentials rejected (status 401)",
+ "details": {"method": "HEAD", "host": "api.example.com"}}
+```
+
+- **OAuth2:** only the token request runs. On success `status` is the
+  token endpoint's status and `details` carries `tokenType`, `expiresIn`
+  and `scope`. On failure the message reads, for example,
+  `OAuth2 token request failed: 401 invalid_client`.
+- **Other auth types (or none):** a `HEAD` with the auth header (a `GET`
+  when `HEAD` answers `405` or `501`).
+  - `2xx`, `3xx`, `404` or `405`: `ok: true`, "Reachable, credentials
+    accepted (status N)".
+  - `401` or `403`: "Credentials rejected (status N)".
+  - Anything else: "Destination responded with status N".
+  - A missing or revoked credential, or no answer: `ok: false`, `status: 0`
+    and the reason.
+- The orchestrator runs the check through its internal bridge
+  (`POST /v1/destinations/test`) with the same SSRF / private-address
+  guard as real calls.
+- `400` for a malformed URL or auth block; `502` when the orchestrator
+  cannot be reached.
+- Audited as `destination` / `test_connection` with the scheme, host and
+  path (no query), the auth type, the credential name and the verdict.
+
 ## Schedules
 
 | Method | Path                              | Role     | Notes |

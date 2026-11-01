@@ -19,6 +19,13 @@ services:
     ports: ["18099:8099"]
     networks: [migration]
 
+  # The fixture's OAuth2 token endpoint is http on the compose network; the
+  # API validates template token URLs against the same private-destination
+  # rule as the orchestrator (DEF-013, destination-oauth2 scenario).
+  api:
+    environment:
+      ALLOW_PRIVATE_DESTINATIONS: "true"
+
   # Short reconciler timings so lifecycle scenarios finish in seconds. The
   # defaults (1m interval, 5m staleness) apply everywhere else.
   orchestrator:

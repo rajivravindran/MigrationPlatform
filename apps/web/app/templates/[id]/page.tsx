@@ -6,14 +6,16 @@ import {
   FileUp,
   AlertTriangle,
   ChevronDown,
+  KeyRound,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
   Wand2
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Edge, Node } from "reactflow";
 import { toast } from "sonner";
 
@@ -22,54 +24,35 @@ import { MappingCanvas } from "@/components/mapper/MappingCanvas";
 import { MappingList, buildMappingRows } from "@/components/mapper/MappingList";
 import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import {
-  NODE_KINDS,
   bareName,
   kindOfNode,
-  layoutY,
   nodeIdFor,
   parseRespNode,
   respNodeId,
+  type AuthType,
+  type DestinationAuth,
   type FieldNodeData,
-  type NodeKind,
   type StepUI,
   type TargetKind
 } from "@/components/mapper/types";
 import { Badge, Breadcrumbs, Button, Card, ErrorState, Input, LoadingState, PageHeader, Textarea } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
-
-type ValueExpr =
-  | string
-  | { $from: string }
-  | { $literal: string }
-  | { $fromResponse: string; path: string };
-
-type Destination = {
-  url: string;
-  method: string;
-  type?: string;
-  pathParams?: Record<string, ValueExpr>;
-  queryParams?: Record<string, ValueExpr | ValueExpr[]>;
-  headers?: Record<string, ValueExpr>;
-};
-
-type StepDef = {
-  name: string;
-  description?: string;
-  mapping?: { payload: Record<string, unknown> };
-  destination: Destination;
-  onFailure?: "stop" | "continue";
-};
-
-type TemplateSchema = {
-  id?: string;
-  version?: number;
-  name?: string;
-  source: { type: string; schema?: { name: string; type: string }[]; options?: Record<string, unknown> };
-  preprocess?: unknown[];
-  mapping?: { payload: Record<string, unknown> };
-  destination?: Destination;
-  steps?: StepDef[];
-};
+import { useCan } from "@/lib/can";
+import {
+  AUTH_TYPES,
+  authProblem,
+  bodyKeyProblem,
+  bodyKeys,
+  deriveStepJson,
+  describeExtras,
+  initSrcNodes,
+  initStepUI,
+  makeFieldNode,
+  makeRespNode,
+  probeDestination,
+  schemaSteps,
+  type TemplateSchema
+} from "@/lib/template-json";
 
 type Template = {
   id: number;
@@ -91,204 +74,6 @@ function defaultSourceOptions(type: string): Record<string, unknown> {
   return type === "csv" ? { header: true, delimiter: "," } : {};
 }
 
-function isValueExpr(v: unknown): boolean {
-  return typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).some((k) => k.startsWith("$"));
-}
-
-// Body fields are flat on the canvas; a dotted key ("data.guest.email") is a
-// nested object in the request body. These convert between the two shapes.
-function flattenPayload(payload: Record<string, unknown>, prefix = ""): Record<string, ValueExpr | ValueExpr[]> {
-  const out: Record<string, ValueExpr | ValueExpr[]> = {};
-  Object.entries(payload).forEach(([key, value]) => {
-    const path = prefix + key;
-    if (typeof value === "object" && value !== null && !Array.isArray(value) && !isValueExpr(value) && Object.keys(value).length > 0) {
-      Object.assign(out, flattenPayload(value as Record<string, unknown>, `${path}.`));
-    } else {
-      out[path] = value as ValueExpr | ValueExpr[];
-    }
-  });
-  return out;
-}
-
-function nestPayload(flat: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  Object.entries(flat).forEach(([path, value]) => {
-    const parts = path.split(".");
-    let node = out;
-    parts.slice(0, -1).forEach((part) => {
-      node = (node[part] ??= {}) as Record<string, unknown>;
-    });
-    node[parts[parts.length - 1]] = value;
-  });
-  return out;
-}
-
-/** Why a body key cannot be used alongside the existing ones, or null. */
-function bodyKeyProblem(name: string, existing: string[]): string | null {
-  if (name.split(".").some((part) => part === "")) return "Each part between dots needs a name, e.g. data.guest.email";
-  const clash = existing.find((other) => other.startsWith(`${name}.`) || name.startsWith(`${other}.`));
-  return clash ? `"${name}" and "${clash}" can't both be body fields: one would contain the other.` : null;
-}
-
-function bodyKeys(step: StepUI): string[] {
-  return step.nodes.filter((n) => kindOfNode(n.id) === "dst").map((n) => bareName(n.id));
-}
-
-function makeFieldNode(
-  kind: NodeKind,
-  name: string,
-  index: number,
-  opts?: { label?: string; fieldType?: string }
-): Node<FieldNodeData> {
-  return {
-    id: nodeIdFor(kind, name),
-    type: "field",
-    position: { x: NODE_KINDS[kind].x, y: layoutY(index) },
-    data: {
-      label: opts?.label ?? name,
-      kind,
-      fieldName: opts?.label ?? name,
-      fieldType: opts?.fieldType
-    }
-  };
-}
-
-function makeRespNode(step: string, path: string, index: number): Node<FieldNodeData> {
-  return {
-    id: respNodeId(step, path),
-    type: "field",
-    position: { x: NODE_KINDS.resp.x, y: layoutY(index) },
-    data: {
-      label: `${step} → ${path}`,
-      kind: "resp",
-      fieldName: path,
-      fieldType: `from ${step}`
-    }
-  };
-}
-
-function schemaSteps(schema: TemplateSchema): StepDef[] {
-  if (schema.steps && schema.steps.length > 0) return schema.steps;
-  return [
-    {
-      name: "main",
-      mapping: schema.mapping ?? { payload: {} },
-      destination: schema.destination ?? { url: "", method: "POST", type: "http" }
-    }
-  ];
-}
-
-function initSrcNodes(schema: TemplateSchema): Node<FieldNodeData>[] {
-  const source = schema.source.schema ?? [];
-  return source.map((field, i) =>
-    makeFieldNode("src", field.name, i, { fieldType: field.type, label: field.name })
-  );
-}
-
-function initStepUI(def: StepDef, srcCount: number): StepUI {
-  const nodes: Node<FieldNodeData>[] = [];
-  const edges: Edge[] = [];
-  const respSeen = new Map<string, number>();
-
-  const bind = (
-    kind: TargetKind,
-    bindings: Record<string, ValueExpr | ValueExpr[]>,
-    decorate?: (n: string) => string
-  ) => {
-    Object.keys(bindings).forEach((key) => {
-      const idx = nodes.filter((n) => kindOfNode(n.id) === kind).length;
-      nodes.push(
-        makeFieldNode(kind, key, idx, {
-          label: decorate ? decorate(key) : key
-        })
-      );
-      const exprs = Array.isArray(bindings[key])
-        ? (bindings[key] as ValueExpr[])
-        : [bindings[key] as ValueExpr];
-      exprs.forEach((expr, j) => {
-        if (typeof expr !== "object" || expr === null) return;
-        if ("$from" in expr) {
-          edges.push({
-            id: `e-${kind}-${expr.$from}-${key}-${j}`,
-            source: nodeIdFor("src", expr.$from),
-            target: nodeIdFor(kind, key),
-            animated: true
-          });
-        } else if ("$fromResponse" in expr) {
-          const rid = respNodeId(expr.$fromResponse, expr.path);
-          if (!respSeen.has(rid)) {
-            respSeen.set(rid, respSeen.size);
-            nodes.push(makeRespNode(expr.$fromResponse, expr.path, srcCount + respSeen.get(rid)!));
-          }
-          edges.push({
-            id: `e-${kind}-resp-${key}-${j}`,
-            source: rid,
-            target: nodeIdFor(kind, key),
-            animated: true
-          });
-        }
-      });
-    });
-  };
-
-  bind("dst", flattenPayload(def.mapping?.payload ?? {}));
-  bind("path", def.destination.pathParams ?? {}, (n) => `{${n}}`);
-  bind("query", def.destination.queryParams ?? {}, (n) => `?${n}`);
-  bind("hdr", def.destination.headers ?? {});
-
-  return {
-    name: def.name,
-    onFailure: def.onFailure,
-    nodes,
-    edges,
-    url: def.destination.url ?? "",
-    method: def.destination.method ?? "POST",
-    responseSchema: null
-  };
-}
-
-function deriveStepJson(step: StepUI): StepDef {
-  const collect = (kind: TargetKind) => {
-    const buckets: Record<string, ValueExpr[]> = {};
-    step.edges.forEach((edge) => {
-      if (kindOfNode(edge.target) !== kind) return;
-      const key = bareName(edge.target);
-      if (edge.source.startsWith("src:")) {
-        (buckets[key] ??= []).push({ $from: bareName(edge.source) });
-      } else if (edge.source.startsWith("resp:")) {
-        const parsed = parseRespNode(edge.source);
-        if (parsed) (buckets[key] ??= []).push({ $fromResponse: parsed.step, path: parsed.path });
-      }
-    });
-    const out: Record<string, ValueExpr | ValueExpr[]> = {};
-    step.nodes
-      .filter((n) => kindOfNode(n.id) === kind)
-      .forEach((n) => {
-        const key = bareName(n.id);
-        const exprs = buckets[key] ?? [];
-        if (kind === "query" && exprs.length > 1) out[key] = exprs;
-        else if (exprs.length >= 1) out[key] = exprs[0];
-      });
-    return out;
-  };
-
-  const payload = nestPayload(collect("dst"));
-  const pathParams = collect("path") as Record<string, ValueExpr>;
-  const queryParams = collect("query");
-  const headers = collect("hdr") as Record<string, ValueExpr>;
-
-  const destination: Destination = { type: "http", method: step.method, url: step.url };
-  if (Object.keys(pathParams).length) destination.pathParams = pathParams;
-  if (Object.keys(queryParams).length) destination.queryParams = queryParams;
-  if (Object.keys(headers).length) destination.headers = headers;
-
-  return {
-    name: step.name,
-    mapping: { payload },
-    destination,
-    ...(step.onFailure && step.onFailure !== "stop" ? { onFailure: step.onFailure } : {})
-  };
-}
 
 function deriveTemplateJson(
   template: Template,
@@ -343,6 +128,7 @@ type SampleResponse = {
   source: { bucket: string; key: string };
 };
 type SampleSummary = { filename: string; format: string; rowCount: number; truncated: boolean };
+type TestResult = { ok: boolean; status: number; message: string; details?: Record<string, unknown> | null };
 
 function sniffFormat(filename: string): string | null {
   const lower = filename.toLowerCase();
@@ -389,8 +175,41 @@ function Designer({ template }: { template: Template }) {
   const [importUrl, setImportUrl] = useState("");
   const [importName, setImportName] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canManageCredentials = useCan("manage_credentials");
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
 
   const step = steps[active];
+  useEffect(() => setTestResult(null), [active]);
+
+  // Credentials a destination may name (names only; values are write-only).
+  const secretsQ = useQuery({
+    queryKey: ["secrets", "active"],
+    queryFn: () => apiFetch<{ items: { name: string; label?: string }[] }>("/secrets?include_revoked=false"),
+    retry: false
+  });
+  // Authentication as loaded, per step, so a save that removes it is confirmed first.
+  const loadedAuth = useMemo(
+    () => new Map(schemaSteps(template.schema_json).map((s) => [s.name, s.destination.auth?.type])),
+    [template]
+  );
+
+  const testConnection = useMutation({
+    mutationFn: (target: StepUI) =>
+      apiFetch<TestResult>("/destinations/test", { method: "POST", body: JSON.stringify({ destination: probeDestination(target) }) }),
+    onSuccess: setTestResult,
+    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
+  });
+
+  const setAuth = (patch: Partial<DestinationAuth> | null) => {
+    setTestResult(null);
+    updateStep(active, (s) => {
+      if (patch === null) {
+        const { auth: _removed, ...rest } = s;
+        return rest;
+      }
+      return { ...s, auth: { ...(s.auth ?? { type: "bearer" }), ...patch } as DestinationAuth };
+    });
+  };
 
   const updateStep = useCallback(
     (idx: number, patch: Partial<StepUI> | ((s: StepUI) => StepUI)) => {
@@ -649,9 +468,13 @@ function Designer({ template }: { template: Template }) {
       const keys = bodyKeys(item);
       const clash = keys.map((key, i) => bodyKeyProblem(key, keys.slice(0, i))).find(Boolean);
       if (clash) issues.push(`Step ${index + 1} (${item.name}): ${clash}`);
+      const auth = authProblem(item.auth);
+      if (auth) issues.push(`Step ${index + 1} (${item.name}) authentication: ${auth}`);
     });
     return issues;
   }, [srcNodes, steps]);
+  // Steps whose loaded authentication would be removed by this save (DEF-014).
+  const removesAuth = steps.filter((item) => loadedAuth.get(item.name) && !item.auth).map((item) => item.name);
 
   const save = useMutation({
     mutationFn: async () =>
@@ -722,7 +545,21 @@ function Designer({ template }: { template: Template }) {
             <FileUp className="mr-1.5 h-3.5 w-3.5" />
             {sample.isPending ? "Sampling…" : "Sample file"}
           </Button>
-          <Button variant="secondary" onClick={() => save.mutate()} disabled={save.isPending || !dirty || validationErrors.length > 0}>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              if (
+                removesAuth.length &&
+                !window.confirm(
+                  `This save removes authentication from step${removesAuth.length === 1 ? "" : "s"} ${removesAuth.join(", ")}. Calls will be sent without a credential. Save anyway?`
+                )
+              ) {
+                return;
+              }
+              save.mutate();
+            }}
+            disabled={save.isPending || !dirty || validationErrors.length > 0}
+          >
             {save.isPending ? "Saving…" : "Save new version"}
           </Button>
           <Button onClick={() => window.confirm(`Publish ${template.name} v${template.version}? Jobs and schedules can use it immediately.`) && publish.mutate()} disabled={publish.isPending || template.published || dirty || validationErrors.length > 0}>
@@ -928,6 +765,127 @@ function Designer({ template }: { template: Template }) {
               onChange={(e) => updateStep(active, { url: e.target.value })}
               placeholder="https://api.example.com/v1/resource"
             />
+
+            <div className="mt-3 flex items-center justify-between">
+              <label htmlFor="auth-type" className="block text-xs font-medium text-slate-600">Authentication</label>
+              {canManageCredentials ? (
+                <Link href="/settings/destination-credentials" className="text-xs text-brand-700 hover:underline">Manage credentials</Link>
+              ) : null}
+            </div>
+            <select
+              id="auth-type"
+              className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+              value={step.auth?.type ?? ""}
+              onChange={(e) => {
+                const type = e.target.value as AuthType | "";
+                if (!type) setAuth(null);
+                else setAuth({ type, ...(type === "api_key" && !step.auth?.headerName ? { headerName: "X-API-Key" } : {}) });
+              }}
+            >
+              <option value="">None</option>
+              {AUTH_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+            {step.auth ? (
+              <div className="mt-2 space-y-2">
+                <label htmlFor="auth-secret" className="block text-xs font-medium text-slate-600">
+                  {step.auth.type === "oauth2_client" ? "Credential holding the client secret" : "Credential"}
+                </label>
+                {secretsQ.data ? (
+                  <select
+                    id="auth-secret"
+                    className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+                    value={step.auth.secretRef ?? ""}
+                    onChange={(e) => setAuth({ secretRef: e.target.value })}
+                  >
+                    <option value="">— pick a credential —</option>
+                    {step.auth.secretRef && !secretsQ.data.items.some((c) => c.name === step.auth?.secretRef) ? (
+                      <option value={step.auth.secretRef}>{step.auth.secretRef} (missing or revoked)</option>
+                    ) : null}
+                    {secretsQ.data.items.map((c) => (
+                      <option key={c.name} value={c.name}>{c.name}{c.label ? ` — ${c.label}` : ""}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <Input
+                    id="auth-secret"
+                    value={step.auth.secretRef ?? ""}
+                    onChange={(e) => setAuth({ secretRef: e.target.value })}
+                    placeholder="credential name"
+                  />
+                )}
+                {secretsQ.data && secretsQ.data.items.length === 0 ? (
+                  <p className="text-xs text-amber-800">No active credentials yet. {canManageCredentials ? "Add one under Manage credentials." : "Ask an administrator to add one."}</p>
+                ) : null}
+                {step.auth.type === "api_key" ? (
+                  <>
+                    <label htmlFor="auth-header" className="block text-xs font-medium text-slate-600">Header name</label>
+                    <Input id="auth-header" value={step.auth.headerName ?? ""} onChange={(e) => setAuth({ headerName: e.target.value })} placeholder="X-API-Key" />
+                  </>
+                ) : null}
+                {step.auth.type === "oauth2_client" ? (
+                  <>
+                    <label htmlFor="auth-token-url" className="block text-xs font-medium text-slate-600">Token URL</label>
+                    <Input id="auth-token-url" value={step.auth.tokenUrl ?? ""} onChange={(e) => setAuth({ tokenUrl: e.target.value })} placeholder="https://login.example.com/oauth/token" />
+                    <label htmlFor="auth-client-id" className="block text-xs font-medium text-slate-600">Client ID</label>
+                    <Input id="auth-client-id" value={step.auth.clientId ?? ""} onChange={(e) => setAuth({ clientId: e.target.value })} placeholder="migration-platform" />
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="auth-scope" className="block text-xs font-medium text-slate-600">Scope</label>
+                        <Input id="auth-scope" value={step.auth.scope ?? ""} onChange={(e) => setAuth({ scope: e.target.value })} placeholder="optional" />
+                      </div>
+                      <div>
+                        <label htmlFor="auth-audience" className="block text-xs font-medium text-slate-600">Audience</label>
+                        <Input id="auth-audience" value={step.auth.audience ?? ""} onChange={(e) => setAuth({ audience: e.target.value })} placeholder="optional" />
+                      </div>
+                    </div>
+                    <label htmlFor="auth-client-auth" className="block text-xs font-medium text-slate-600">Client authentication</label>
+                    <select
+                      id="auth-client-auth"
+                      className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm"
+                      value={step.auth.clientAuth ?? "basic"}
+                      onChange={(e) => setAuth({ clientAuth: e.target.value === "post" ? "post" : "basic" })}
+                    >
+                      <option value="basic">HTTP Basic (client_secret_basic, default)</option>
+                      <option value="post">Form body (client_secret_post)</option>
+                    </select>
+                    <p className="text-xs leading-relaxed text-slate-500">
+                      The token is fetched with the client-credentials grant, cached until a minute before it expires and refreshed once on a 401.
+                    </p>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-2"
+              disabled={testConnection.isPending || !/^https?:\/\//.test(step.url) || Boolean(authProblem(step.auth))}
+              onClick={() => testConnection.mutate(step)}
+              title="Checks reachability and credentials without creating anything"
+            >
+              <KeyRound className="h-3.5 w-3.5" aria-hidden />
+              {testConnection.isPending ? "Testing…" : "Test connection"}
+            </Button>
+            {testResult ? (
+              <div
+                role="status"
+                className={
+                  "mt-2 rounded-md border p-2 text-xs " +
+                  (testResult.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-rose-200 bg-rose-50 text-rose-900")
+                }
+              >
+                <span className="font-semibold">{testResult.ok ? "Passed" : "Failed"}</span> · {testResult.message}
+                <span className="block text-slate-500">Nothing was created at the destination.</span>
+              </div>
+            ) : null}
+            {describeExtras(step.destinationExtras).length ? (
+              <p className="mt-2 text-xs leading-relaxed text-slate-500">
+                Also kept on save: {describeExtras(step.destinationExtras).join(" · ")}.
+              </p>
+            ) : null}
+
             <label className="mb-1 mt-3 block text-xs font-medium text-slate-600">
               On failure
             </label>

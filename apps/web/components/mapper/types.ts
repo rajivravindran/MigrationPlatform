@@ -29,6 +29,22 @@ export type FieldNodeData = {
   onFieldClick?: (nodeId: string) => void;
 };
 
+/** A destination's authentication as a template stores it (`destination.auth`). */
+export type AuthType = "bearer" | "basic" | "api_key" | "oauth2_client";
+export type DestinationAuth = {
+  type: AuthType;
+  /** Name of a destination credential (Settings → Destination credentials). */
+  secretRef?: string;
+  /** api_key: header that carries the value (default X-API-Key). */
+  headerName?: string;
+  /** oauth2_client: token endpoint, client id and optional scope / audience. */
+  tokenUrl?: string;
+  clientId?: string;
+  scope?: string;
+  audience?: string;
+  clientAuth?: "basic" | "post";
+};
+
 export type StepUI = {
   name: string;
   /** After this step definitively fails: stop (default) or continue. */
@@ -37,6 +53,16 @@ export type StepUI = {
   edges: Edge[];
   url: string;
   method: string;
+  /** Destination authentication; undefined sends no credential. */
+  auth?: DestinationAuth;
+  /**
+   * Destination settings the designer does not show (idempotencyKey,
+   * idempotencyHeader, quota, delivery, lookup, …). Saved back verbatim so a
+   * save never drops them (DEF-014).
+   */
+  destinationExtras?: Record<string, unknown>;
+  /** Step settings the designer does not show (description, …), kept the same way. */
+  stepExtras?: Record<string, unknown>;
   responseSchema?: Record<string, unknown> | null;
 };
 

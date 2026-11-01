@@ -414,6 +414,11 @@ Only a **published** version can run. Editing creates a new draft; publish
 again to cut over new jobs (in-flight jobs keep the version they started
 with).
 
+Saving from the designer keeps every destination setting it does not show
+(idempotency key and header, quota, delivery policy, lookup, step
+description): it merges the canvas onto the loaded template instead of
+rebuilding it. The Destination card lists what it is keeping.
+
 ### Source
 
 ```json
@@ -558,29 +563,131 @@ are omitted.
 
 ### Auth and destination secrets
 
-`auth.secretRef` names a **destination secret** of your organization. An
-admin creates or rotates it, and nobody can read the value back:
+`auth.secretRef` names a **destination secret** of your organization.
+Nobody can read a value back.
+
+**In the UI (admins):** **Settings → Destination credentials**
+(`/settings/destination-credentials`).
+
+- The list shows each credential's name, an optional type hint, when it
+  was last rotated and by whom, and which templates use it. It is paged
+  and searchable.
+- **Add credential**: a name (letters, digits, `_ . -`), an optional type
+  hint such as "CRM bearer token", and the value. For Basic auth the value
+  is `user:password`; for OAuth2 it is the client secret.
+- **Rotate** replaces the value. The next call uses the new one, even in a
+  running job.
+- **Revoke** (after a confirmation) erases the value. Calls that use it
+  fail with "not available" and nothing is sent. Rotating in a new value
+  makes it active again.
+- Select a credential, then **Test** next to a template that uses it, or
+  open **Test with a destination**, to check it before a job runs (see
+  *Test connection* below).
+
+Editors can see the list (the designer's credential dropdown uses it) but
+cannot change it.
+
+**In the designer (editors and admins):** open the template, pick a step
+and use **Destination → Authentication**: *None*, *Bearer token*, *Basic
+(user:password)*, *API key header* (with the header name) or *OAuth2 client
+credentials* (token URL, client id, optional scope and audience, client
+authentication). Pick the credential from the dropdown; a credential the
+template names that no longer exists shows as "missing or revoked".
+**Test connection** checks the URL and credential without creating
+anything. The card also lists the settings it keeps but does not show
+("Also kept on save: idempotencyHeader, quota, …"), and a save that would
+remove a step's authentication asks first.
+
+**With the API:**
 
 ```bash
 curl -s -X PUT http://localhost:8080/secrets/pms_token \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"value":"<token from your PMS>"}'
-curl -s http://localhost:8080/secrets -H "Authorization: Bearer $TOKEN"   # names only
+  -d '{"value":"<token from your PMS>", "label":"PMS bearer token"}'
+curl -s http://localhost:8080/secrets -H "Authorization: Bearer $TOKEN"   # metadata + used_by, never values
 curl -s -X DELETE http://localhost:8080/secrets/pms_token -H "Authorization: Bearer $TOKEN"  # revoke
 ```
 
-| `auth.type` | Request header |
+| `auth.type` | What is sent |
 |---|---|
 | `bearer` | `Authorization: Bearer <value>` |
 | `basic` | `Authorization: Basic …`; the value must be `user:password` |
 | `api_key` | `X-API-Key: <value>`, or the header named by `headerName` |
+| `oauth2_client` | `Authorization: Bearer <access token>` fetched from `tokenUrl` (see below) |
 
 The secret is looked up on every call, so a rotation applies to the next
 request, even in a running job. If the secret is missing, revoked or
 belongs to another organization, the row fails with "not available" and
 nothing is sent. Connector and LLM credentials can't be referenced from a
-template. `oauth2_client` is not implemented, and templates that use it are
-rejected when saved. Never paste tokens into the URL or headers.
+template. Never paste tokens into the URL or headers.
+
+### OAuth2 client credentials
+
+Many enterprise APIs (Salesforce, Dynamics, Oracle Hospitality OHIP,
+Amadeus) issue short-lived tokens from a token endpoint. Store the
+**client secret** as a destination credential, then:
+
+```json
+"auth": {
+  "type": "oauth2_client",
+  "tokenUrl": "https://login.example.com/oauth/token",
+  "clientId": "migration-platform",
+  "secretRef": "crm_client_secret",
+  "scope": "contacts.write",
+  "audience": "https://api.example.com"
+}
+```
+
+- `tokenUrl`, `clientId` and `secretRef` are required. `scope` and
+  `audience` are optional.
+- `tokenUrl` must be `https`. `http` is accepted only when
+  `ALLOW_PRIVATE_DESTINATIONS=true` is set on both the API and the
+  orchestrator (development only). It must not contain a user or password.
+- The token request is a form-encoded `POST` with
+  `grant_type=client_credentials`, plus `scope` and `audience` when set.
+- The client authenticates with HTTP Basic by default
+  (`client_secret_basic`). Set `"clientAuth": "post"` to send `client_id`
+  and `client_secret` in the form body instead.
+- Each worker caches the token per organization, token URL, client,
+  scope and audience until one minute before `expires_in`. When a
+  response has no `expires_in`, the token is kept for 5 minutes.
+  Concurrent calls share one token request.
+- When the destination answers `401`, the token is refreshed once and the
+  call is sent once more. A second `401` fails the row. A `401` means the
+  destination applied nothing, so this retry is safe.
+- When the token request fails, nothing is sent to the destination:
+  - A wrong client id or secret fails the row with a clear message, for
+    example `OAuth2 token request failed: 401 invalid_client`.
+  - A token endpoint that is down (timeout, `408`, `429` or `5xx`) is
+    retried like any other call.
+- Rotating the client secret takes effect on the next call: a new secret
+  fetches a new token.
+- The client secret and access tokens are never written to logs,
+  workflow history, job rows, results, errors or the audit log. If a
+  destination echoes a credential back in a response, it is replaced with
+  `[redacted]` before the response is stored.
+
+### Test connection
+
+`POST /destinations/test` (admin or editor) checks a destination and its
+credentials before a job runs. It **never creates data**:
+
+- **OAuth2:** only the token request runs, and its result is reported
+  (`OAuth2 token request succeeded (status 200); token valid for 3600 s`,
+  or `OAuth2 token request failed: 401 invalid_client`).
+- **Other auth types (or none):** a `HEAD` is sent to the URL with the
+  auth header and the static headers. When `HEAD` is answered `405` or
+  `501`, a `GET` is sent instead.
+  - `2xx`, `3xx`, `404` or `405`: *Reachable, credentials accepted
+    (status N)*.
+  - `401` or `403`: *Credentials rejected (status N)*.
+  - Anything else: *Destination responded with status N*.
+
+The check runs in the orchestrator, with the same egress client as real
+calls, so the private-address guard applies. Redirects are reported, not
+followed. Each test is audited (`destination` / `test_connection`) with
+the target host and path, the auth type, the credential name and the
+verdict. Values are never audited.
 
 ### Retries
 
