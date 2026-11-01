@@ -173,7 +173,7 @@ function ActivityTab({ jobId, active }: { jobId: string; active: boolean }) {
   const { ref, size } = usePageSize(33, 10);
   const q = useQuery({
     queryKey: ["job-activity", jobId, page, size],
-    queryFn: () => apiFetch<{ items: ActivityItem[]; total: number }>(`/jobs/${jobId}/activity?page=${page}&page_size=${size}`),
+    queryFn: () => apiFetch<{ items: ActivityItem[]; total: number }>(`/jobs/${jobId}/timeline?page=${page}&page_size=${size}`),
     refetchInterval: active ? 10_000 : false,
     placeholderData: keepPreviousData
   });

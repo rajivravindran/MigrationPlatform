@@ -829,7 +829,7 @@ Job page (`/jobs/{id}`), one screen with no scrolling:
 |---------|-----|--------|
 | Progress band and counters | `GET /jobs/{id}/progress` | x of y, %, ETA, rate, elapsed; succeeded / failed / unresolved / in flight / remaining |
 | Records tab | `GET /jobs/{id}/rows?page=` | Paged; filter chips with counts; search by row number, value or error; a row opens the inspector |
-| Activity tab | `GET /jobs/{id}/activity` | What happened to the job, in words: start, pauses, retries, resolutions, reconciliation |
+| Activity tab | `GET /jobs/{id}/timeline` | What happened to the job, in words: start, pauses, retries, resolutions, reconciliation |
 | Reconciliation tab | see [§11a](#11a-reconciliation-evidence-and-exceptions) | Runs and evidence |
 | Records per second | `GET /jobs/{id}/progress` (`series`, `capacity`) | Last 5 minutes against the destination's limit; names the other jobs sharing it |
 | Latest failures | `GET /jobs/{id}/rows?status=failed&sort=recent` | Newest failures as they happen; links to Exceptions |

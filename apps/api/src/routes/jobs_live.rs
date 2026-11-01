@@ -6,7 +6,7 @@
 //!   host) its limit and how running jobs share it.
 //! * `GET /jobs/:id/progress`: one job's progress band, counters,
 //!   records-per-second series and run details.
-//! * `GET /jobs/:id/activity`: the job's audit trail and lifecycle events.
+//! * `GET /jobs/:id/timeline`: the job's timeline in words: audit records, lifecycle events, notifications and reconciliation runs (the audit trail itself is `GET /jobs/:id/activity` in `activity.rs`).
 //!
 //! Counts come from `jobs.totals_json` (kept current by the orchestrator;
 //! `expected` and `execution` when it reports them). With the engine's
@@ -37,7 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/jobs/running", get(running_jobs))
         .route("/destinations/capacity", get(destination_capacity))
         .route("/jobs/:id/progress", get(job_progress))
-        .route("/jobs/:id/activity", get(job_activity))
+        .route("/jobs/:id/timeline", get(job_activity))
 }
 
 /// Window of the "current rate": recent enough to follow a change, long
