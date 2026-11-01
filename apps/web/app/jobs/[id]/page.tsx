@@ -13,6 +13,7 @@ import { ReconciliationPanel } from "@/components/reconciliation";
 import { Button, ErrorState, LoadingState, formatDateTime } from "@/components/ui";
 import { apiDownload, apiFetch } from "@/lib/api";
 import { useCan } from "@/lib/can";
+import { RunAgainDialog } from "@/components/run-again";
 import { formatBytes, sourceSummary, type JobSource } from "@/lib/job-source";
 import { SLA_LABEL, etaText, fmt, modeLabel, percent, rateText, shortDuration, slaTone, type JobLiveProgress, type JobProgress } from "@/lib/progress";
 
@@ -428,6 +429,7 @@ function JobDetail({ id }: { id: string }) {
           </Button>
         ) : null}
         {canControl && job.export_status === "failed" ? <Button size="sm" variant="secondary" onClick={() => retryExport.mutate()}>Retry export</Button> : null}
+        {canControl && terminal ? <RunAgainDialog jobId={job.id} /> : null}
       </div>
     </div>
   );

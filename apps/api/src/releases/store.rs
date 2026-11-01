@@ -432,10 +432,12 @@ pub async fn export_bundle(
     template_keys.dedup();
     let mut templates = Vec::new();
     for key in &template_keys {
+        // The active version (DEF-016), else the latest published one.
         let row: Option<(i32, String, Value)> = sqlx::query_as(
-            "SELECT version, name, schema_json FROM rule_templates
-             WHERE org_id = $1 AND template_key = $2 AND published
-             ORDER BY version DESC LIMIT 1",
+            "SELECT t.version, t.name, t.schema_json FROM rule_templates t
+             LEFT JOIN template_active_versions a ON a.org_id = t.org_id AND a.template_key = t.template_key
+             WHERE t.org_id = $1 AND t.template_key = $2 AND t.published
+             ORDER BY (a.rule_template_id = t.id) DESC NULLS LAST, t.version DESC LIMIT 1",
         )
         .bind(org)
         .bind(key)
@@ -1039,6 +1041,17 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
                 (id, version, true)
             }
         };
+        // The release's version becomes the active version (DEF-016), also
+        // when it reuses an identical one that is not active after a rollback.
+        crate::template_versions::set_active_with(
+            &mut *tx,
+            org,
+            key,
+            id,
+            Some(actor.id),
+            &format!("release {release_id} activated"),
+        )
+        .await?;
         items_templates.push(json!({"key": key, "id": id, "version": version, "created": created}));
     }
 

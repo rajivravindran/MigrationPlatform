@@ -23,6 +23,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 10. [Multi-step chains](#10-multi-step-chains)
 11. [Jobs — watch, pause, retry, export](#11-jobs--watch-pause-retry-export)
     - 11a. [Reconciliation, evidence and exceptions](#11a-reconciliation-evidence-and-exceptions)
+    - 11b. [Activity (audit trail)](#11b-activity-audit-trail)
 12. [Connectors](#12-connectors)
 13. [Schedules, watches, and batches](#13-schedules-watches-and-batches)
 14. [License](#14-license)
@@ -495,6 +496,32 @@ None of these send anything to the destination.
   itself. Use `host.docker.internal` (Desktop) or a public URL.
 - Template is **published**.
 
+### Versions and the active version
+
+Every save is a new version (v1, v2, …); a published version never changes.
+Each template has one **active version**: the one new uploads, schedules and
+plan steps use. Jobs keep the version they started with.
+
+Open a template and choose **Versions** (`/templates/{id}/versions`):
+
+- The list shows each version as **Draft**, **Published** or **Active**,
+  who saved it, a one-line summary and how many jobs ran it.
+- Select a version to see **what changed from the version before it**
+  (mappings added, removed or changed, each field's transformation steps,
+  destination address and sign-in type, speed) and the jobs that used it.
+- **Make vN active** (editors, admins) asks for a reason; the change and the
+  reason appear in Activity. Use it to roll back: make v1 active and the
+  next upload and the next scheduled file use v1, while a job already
+  running on v4 finishes on v4.
+- Publishing a version newer than the active one makes it active.
+  Publishing an older draft later does not take over.
+- **Run again with vN…** starts a new job on a file from an earlier job of
+  this template (see [Run again](#run-again)).
+
+Schedules follow the active version by default. A schedule only keeps the
+version it was created with when it is set to pin it
+(`schedules.follow_active_version = false`).
+
 ---
 
 ## 8. Preprocess builtins and `$py`
@@ -825,6 +852,20 @@ You can run one retry per job at a time. A retry is refused with `409`
 while the job is still pending, running or paused, or while another retry
 of the same job is running.
 
+### Run again
+
+**Run again…** on a job (or **Run again with vN…** on a template's Versions
+page) starts a **new job on the same file**, without uploading it again, in
+the same campaign. Choose the template version (the job's own by default, or
+any published version of the same template) and **Test run** or **Full
+run**. Operators, editors and admins can do this, the same people who can
+start a job. API: `POST /jobs/{id}/rerun`.
+
+Records the earlier job already sent **are sent again**: each job has its own
+idempotency keys, so the destination ignores the duplicates only if it
+de-duplicates them itself. Run a test first. The new job's Activity records
+who ran it again and links to the original job.
+
 ### How a job reaches its final status
 
 The worker that runs the job records its outcome. That happens on every
@@ -995,6 +1036,46 @@ it. Scopes: **Open**, **Assigned to me**, **Resolved**. From a job page,
 
 Viewers can see the queue and download evidence but cannot assign or
 resolve.
+
+---
+
+## 11b. Activity (audit trail)
+
+**Activity** (`/activity`, administrators) answers "who did what, when, and
+what changed":
+
+- Filter by person (**Who**), item (**Jobs**, **Templates**, **Credentials**,
+  **Releases**, **Sign-ins**, **Users**), period (**When**: today, last 7 or
+  30 days, all time, or custom dates) and free text (for example `#48` or a
+  credential name). The chips **All · Jobs · Templates · Access** are
+  shortcuts.
+- The list is paged to fit the screen. Select an entry to see who (name,
+  role and email as they were then), when, the item (with a link), where it
+  came from (web/API with the IP address, the `migration-admin` CLI, or the
+  platform itself) and **what changed**, as before/after pairs: a job's
+  status change, a template's mapping changes ("`last_name →
+  profile.lastName`: no transformation → Upper case"), the reason given for
+  making a version active.
+- **Export CSV** downloads the entries that match the filters, e.g. last
+  month's activity for an auditor, without database access.
+- **Check integrity** re-checks the tamper-evident chain.
+
+Each job, template and release also has its own Activity view that anyone
+who can see the item can open (API: `GET /jobs/{id}/activity`,
+`/rule-templates/{id}/activity`, `/releases/{id}/activity`; the template's
+is at `/templates/{id}/activity`).
+
+Recorded in addition to every create/change/delete: job pause and resume,
+sign-ins and failed sign-ins (never the password), file uploads (name, size,
+sha256), users created or changed with `migration-admin create-user`,
+active-version changes and Run again.
+
+The trail is **append-only**: the database refuses to change or delete
+entries, and each entry is hash-chained to the one before it, so an edit
+made by bypassing the database rules is detected (`migration-admin
+audit-verify --org <id>`). Entries are kept for `AUDIT_RETENTION_DAYS`
+(default 7 years) and are only removed when an operator runs `migration-admin
+audit-prune --org <id>`, which records that it did.
 
 ---
 

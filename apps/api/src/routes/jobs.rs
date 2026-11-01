@@ -275,7 +275,7 @@ async fn create_job(
 /// Starts the workflow for a pending job and records the run. Transitions
 /// are conditional on `pending`: a fast workflow may already have finalized
 /// the job, and that terminal state must not be overwritten.
-async fn start_job(
+pub(crate) async fn start_job(
     state: &AppState,
     job_id: i64,
     workflow_id: &str,

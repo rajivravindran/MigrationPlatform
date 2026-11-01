@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::auth::{require_role, AuthUser};
 use crate::sampling::{self, DEFAULT_BYTE_CAP, DEFAULT_ROW_CAP, MAX_ROW_CAP};
+use crate::security::audit::record_audit;
 use crate::sources;
 use crate::state::AppState;
 
@@ -99,6 +100,23 @@ async fn upload_file(
             size = bytes.len(),
             "source registered"
         );
+        record_audit(
+            &state.db,
+            claims.org,
+            &claims.sub,
+            "source",
+            Some(source.id.to_string()),
+            "upload",
+            None,
+            Some(&json!({
+                "filename": filename,
+                "size": bytes.len(),
+                "sha256": sha,
+                "bucket": state.cfg.minio_bucket,
+                "key": key,
+            })),
+        )
+        .await?;
 
         return Ok(Json(json!({
             "source_id": source.id,
