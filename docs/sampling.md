@@ -82,6 +82,7 @@ now everything is broken").
 
 | Inferred type | Rule                                                           |
 | ------------- | -------------------------------------------------------------- |
+| `string`      | any value is an identifier: a leading `+` (`+351912345678`), a leading zero on more than one digit (`007`, `0912345678`) or ten or more digits (DEF-007) |
 | `boolean`     | every value matches `true|false|0|1` (case-insensitive)        |
 | `integer`     | every value parses as `i64`                                    |
 | `number`      | every value parses as `f64` (and at least one isn't an int)    |
@@ -89,7 +90,10 @@ now everything is broken").
 | `string`      | anything else                                                  |
 
 `yes/no/y/n/t/f` are **not** treated as booleans -- real CSVs use them as
-free-text flags too often for that to be safe.
+free-text flags too often for that to be safe. The identifier rule applies
+to CSV and XML, where every value is text; a JSON column whose values are
+typed numbers (`"adults": 2`) is never an identifier. The designer shows
+the inferred type as a guess and lets the user change it.
 
 ## XML specifics
 

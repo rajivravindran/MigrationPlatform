@@ -19,8 +19,8 @@ user.
 | DEF-003 | Executive overview does not say what was migrated | S2 | open | 2026-10-24 |
 | DEF-004 | "Reconciled 100%" shown when no reconciliation was run | S2 | open | 2026-10-24 |
 | DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | open | 2026-10-24 |
-| DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | open | 2026-10-24 |
-| DEF-007 | Sampling types phone numbers as `integer` | S3 | open | 2026-10-24 |
+| DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | fixed | 2026-10-24 |
+| DEF-007 | Sampling types phone numbers as `integer` | S3 | fixed | 2026-10-24 |
 | DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | open | 2026-10-24 |
 | DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | open | 2026-10-24 |
 | DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
@@ -256,7 +256,7 @@ job's first sample as starting from zero.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-02, WS3) |
 | **Severity** | S1 (a core capability has no UI; only reachable through the API) |
 | **Found** | 2026-10-24, CRS walkthrough: wanted names in capital case and dates in another format |
 | **Area** | `apps/web/app/templates/[id]/page.tsx` (designer), `components/mapper/*` |
@@ -297,13 +297,50 @@ preview and preflight (those messages already exist in
 3. Saved versions keep the transformations; the release bundle counts them
    (already supported).
 
+**Fix (2026-11-02, WS3)**
+
+Each destination value is now a *field pipeline*: `{"$from": "phone",
+"$steps": [...]}` where every step is a built-in (`fn: "builtin.trim"`,
+`builtin.date_format` with `args`, …), inline Python (`fn: "python"`, `code`)
+or a function of a versioned Python library module
+(`lib: {module, version, function}` with `args` from the function's
+parameters). `$from` may list several fields (a list value, for example
+for `builtin.join`). The designer (`apps/web/app/templates/[id]/page.tsx`,
+`components/mapper/*`) shows every field as a row — source value →
+steps with the value after each step → what is sent — with **+ Step**
+opening the library (built-ins and the organization's Python modules),
+**Import .py file** (each `def f(value, row, …)` becomes a step; other
+parameters become settings), **Write Python here** (inline `result = …`),
+a Step panel with settings, the source and "tested on your sample"
+before/after values, and Move earlier/later/Remove. The preview re-runs
+automatically and reports per-step pass counts; sandbox errors show on the
+step and in the row. Modules are stored as immutable versions
+(`POST /python-modules`, migration `0023_python_library.sql`), shared across
+templates (**Python library** page), carried in release bundles
+(`content.pythonModules`) and restored on activation. The Go renderer
+resolves the pipeline input and routes the row to the transform worker,
+which runs built-ins in-process and Python in the sandbox, loading module
+sources through `LoadPythonModulesWorkflow` with a checksum-verified cache.
+Loading and saving a template without changes gives back the same JSON, so
+auth, idempotency header and quota are kept (the designer side of DEF-014).
+
+Verified: Rust unit and route tests (`cargo test`, `cargo test --test
+python_modules -- --ignored`: upload validation, immutable versions, used-by,
+pipeline validation, preview scoping, bundles carry and restore modules), Go
+`go test ./...` (preview traces and `MigrationWorkflow` routing of `$steps`
+to the Python tier), Python `pytest` (pipelines, library inspection, sandbox
+runs with settings, module loader cache), rule-schema tests, web
+`npm run test:unit` (model: pipelines, DEF-014 round trip, validation) and
+`npm run lint && npm run build`; designer and library pages checked at
+1440×900 and 1280×800 in light and dark with no page scroll.
+
 ---
 
 ### DEF-007 — Sampling types phone numbers as `integer`
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-02, WS3) |
 | **Severity** | S3 (wrong type label; values were sent unchanged in this run) |
 | **Found** | 2026-10-24, **Sample file** on `crs_guests.csv` |
 | **Area** | sample-file type inference (designer **Sample file**) |
@@ -326,6 +363,20 @@ and lets the user change it.
 
 1. Sampling `crs_guests.csv` types `phone` as `string`.
 2. A column like `007, 012` is inferred as `string`.
+
+**Fix (2026-11-02, WS3)**
+
+`apps/api/src/sampling/type_infer.rs` treats a value as an identifier, and
+the column as `string`, when it has a leading `+` (`+351912345678`), a
+leading zero on a multi-digit value (`007`, `0912345678`) or ten or more
+digits. CSV and XML values are text, so the rule applies to them; JSON
+columns whose values are typed numbers (`"adults": 2`) are never identifiers
+(`sampling/json.rs`). In the designer the Field panel shows the inferred
+type with a hint that it is a guess and lets the user change it.
+
+Verified: `cargo test` (`phone_numbers_and_padded_codes_are_strings`:
+`+351912345678` and `007, 012` → `string`; `12, 0, -4` stays `integer`,
+`0, 1` stays `boolean`), web `npm run test:unit` (`inferType`).
 
 ---
 
