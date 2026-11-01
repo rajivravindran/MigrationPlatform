@@ -78,7 +78,8 @@ def test_inspect_rejects_unsafe_or_invalid_modules(source, fragment):
 
 def test_library_function_runs_in_the_sandbox_with_settings(no_leaked_children):
     code = library.step_code(HELPERS, "normalize_phone")
-    assert sandbox.run(code, value="912 345 678", row={"country": "JP"}, params={}) == "+81912345678"
+    out = sandbox.run(code, value="912 345 678", row={"country": "JP"}, params={})
+    assert out == "+81912345678"
     assert (
         sandbox.run(code, value="0912345678", row={}, params={"default_country": "PT"})
         == "+351912345678"
@@ -92,7 +93,10 @@ def test_allowlisted_imports_work_and_others_fail_at_run_time(no_leaked_children
     assert sandbox.run(code, value="2026-11-14", row={}) == 2026
     with pytest.raises(sandbox.SandboxError, match="ImportError"):
         sandbox.run("import os\nresult = 1", value=None, row={})
-    ok = "import math\nimport json\nfrom decimal import Decimal\nresult = [math.floor(2.7), json.dumps([1]), str(Decimal('1.50'))]"
+    ok = (
+        "import math\nimport json\nfrom decimal import Decimal\n"
+        "result = [math.floor(2.7), json.dumps([1]), str(Decimal('1.50'))]"
+    )
     assert sandbox.run(ok, value=None, row={}) == [2, "[1]", "1.50"]
 
 

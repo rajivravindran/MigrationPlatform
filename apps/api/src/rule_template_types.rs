@@ -89,6 +89,16 @@ pub struct Auth {
         rename = "headerName"
     )]
     pub header_name: Option<String>,
+    /// OAuth2 client credentials (`oauth2_client`): token endpoint; the
+    /// client secret is the secret named by `secretRef`.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "tokenUrl")]
+    pub token_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "clientId")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

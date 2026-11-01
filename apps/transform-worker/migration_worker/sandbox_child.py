@@ -40,8 +40,8 @@ import json
 import math
 import operator
 import re
-import string
 import resource
+import string
 import sys
 import types
 from typing import Any

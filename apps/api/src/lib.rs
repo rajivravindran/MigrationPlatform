@@ -10,6 +10,7 @@ pub mod license_server;
 pub mod middleware;
 pub mod notifications;
 pub mod progress;
+pub mod python_library;
 pub mod releases;
 pub mod routes;
 pub mod row_corrections;
@@ -37,6 +38,7 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::exceptions::router())
         .merge(routes::row_corrections::router())
         .merge(routes::secrets::router())
+        .merge(routes::python_modules::router())
         .merge(routes::batches::router())
         .merge(routes::schedules::router())
         .merge(routes::plans::router())

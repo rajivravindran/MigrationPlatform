@@ -37,6 +37,7 @@ pub const SUPPORTED_CAPABILITIES: &[&str] = &[
     "auth:api_key",
     "auth:basic",
     "auth:bearer",
+    "auth:oauth2_client",
     "delivery:idempotent",
     "delivery:lookup",
     "delivery:manual",
@@ -49,6 +50,7 @@ pub const SUPPORTED_CAPABILITIES: &[&str] = &[
     "source:xml",
     "steps:multi",
     "transform:python",
+    "transform:python_library",
 ];
 
 static COMPILED_BUNDLE_SCHEMA: LazyLock<JSONSchema> = LazyLock::new(|| {
@@ -165,6 +167,14 @@ pub struct ProvenanceInput {
     pub commit: Option<String>,
     pub source_environment: Option<String>,
     pub source_installation: Option<String>,
+}
+
+/// A Python library module version a selected template uses (DEF-006).
+#[derive(Debug, Clone)]
+pub struct PythonModuleSource {
+    pub name: String,
+    pub version: String,
+    pub source: String,
 }
 
 /// Local → logical names on the exporting installation.
@@ -419,6 +429,12 @@ fn python_transforms(def: &Value) -> Vec<(String, String)> {
     fn walk(v: &Value, ptr: &str, out: &mut Vec<(String, String)>) {
         match v {
             Value::Object(map) => {
+                // Inline Python steps of a field pipeline.
+                if map.get("fn").and_then(Value::as_str) == Some("python") {
+                    if let Some(code) = map.get("code").and_then(Value::as_str) {
+                        out.push((format!("{ptr}/code"), code.to_string()));
+                    }
+                }
                 for (k, child) in map {
                     let p = format!("{ptr}/{}", escape_pointer(k));
                     if k == "$py" {
@@ -478,6 +494,9 @@ fn template_capabilities(def: &Value, out: &mut BTreeSet<String>) {
     }
     if !python_transforms(def).is_empty() {
         out.insert("transform:python".into());
+    }
+    if !crate::python_library::library_uses(def).is_empty() {
+        out.insert("transform:python_library".into());
     }
     if def.pointer("/export/columns").is_some() {
         out.insert("export:columns".into());
@@ -569,8 +588,15 @@ pub fn contains_secret_value(serialized: &str, values: &[String]) -> bool {
 fn from_refs(v: &Value, out: &mut BTreeSet<String>) {
     match v {
         Value::Object(map) => {
-            if let Some(f) = map.get("$from").and_then(Value::as_str) {
-                out.insert(f.to_string());
+            match map.get("$from") {
+                Some(Value::String(f)) => {
+                    out.insert(f.to_string());
+                }
+                // A field pipeline reading several fields.
+                Some(Value::Array(fields)) => {
+                    out.extend(fields.iter().filter_map(Value::as_str).map(str::to_string));
+                }
+                _ => {}
             }
             map.values().for_each(|c| from_refs(c, out));
         }
@@ -583,6 +609,7 @@ fn uses_runtime_values(v: &Value) -> bool {
     match v {
         Value::Object(map) => {
             map.contains_key("$py")
+                || map.contains_key("$steps")
                 || map.contains_key("$fromResponse")
                 || map.values().any(uses_runtime_values)
         }
@@ -744,7 +771,50 @@ pub fn build_bundle(
     bindings: &ExportBindings,
     provenance: &ProvenanceInput,
 ) -> Result<Value, Vec<String>> {
+    build_bundle_with_modules(templates, plans, fixtures, &[], bindings, provenance)
+}
+
+/// One `content.pythonModules` item.
+fn module_item(m: &PythonModuleSource) -> Value {
+    json!({
+        "name": m.name, "version": m.version, "source": m.source,
+        "sha256": sha256_tag(m.source.as_bytes()),
+    })
+}
+
+/// [`build_bundle`] for templates whose field pipelines use Python library
+/// modules: every module version a selected template uses must be in
+/// `modules` and travels in `content.pythonModules`.
+pub fn build_bundle_with_modules(
+    templates: &[TemplateSource],
+    plans: &[PlanSource],
+    fixtures: &[FixtureInput],
+    modules: &[PythonModuleSource],
+    bindings: &ExportBindings,
+    provenance: &ProvenanceInput,
+) -> Result<Value, Vec<String>> {
     let mut problems = Vec::new();
+    let mut module_items: BTreeMap<(String, String), Value> = BTreeMap::new();
+    for t in templates {
+        for u in crate::python_library::library_uses(&t.definition) {
+            let key = (u.module.clone(), u.version.clone());
+            if module_items.contains_key(&key) {
+                continue;
+            }
+            match modules
+                .iter()
+                .find(|m| m.name == u.module && m.version == u.version)
+            {
+                Some(m) => {
+                    module_items.insert(key, module_item(m));
+                }
+                None => problems.push(format!(
+                    "template {:?} uses Python library module {}@{}, which does not exist here",
+                    t.key, u.module, u.version
+                )),
+            }
+        }
+    }
     if templates.is_empty() && plans.is_empty() {
         problems.push("select at least one published template or plan".to_string());
     }
@@ -859,7 +929,7 @@ pub fn build_bundle(
     }
     transforms.sort_by_key(|t| (t["template"].to_string(), t["pointer"].to_string()));
     dependencies.sort_by_key(|d| (d["plan"].to_string(), d["step"].to_string()));
-    let content = json!({
+    let mut content = json!({
         "runtime": {"api": API_VERSION, "transformRuntime": TRANSFORM_RUNTIME},
         "schemas": [{"name": "rule-template", "sha256": rule_schema_sha256()}],
         "templates": tpl_items.into_values().collect::<Vec<_>>(),
@@ -870,6 +940,11 @@ pub fn build_bundle(
         "bindings": {"secrets": secrets, "connectors": connectors, "destinations": destinations},
         "capabilities": capabilities,
     });
+    // Only present when used, so bundles without library steps keep the
+    // same content (and digest) as before the Python library existed.
+    if !module_items.is_empty() {
+        content["pythonModules"] = Value::Array(module_items.into_values().collect());
+    }
     let bundle = json!({
         "format": FORMAT,
         "formatVersion": FORMAT_VERSION,
@@ -902,6 +977,8 @@ pub struct BundleSummary {
     pub plans: Vec<String>,
     pub fixtures: usize,
     pub transforms: usize,
+    /// `name@version` of each Python library module the release carries.
+    pub python_modules: Vec<String>,
     pub capabilities: Vec<String>,
     pub bindings: BTreeMap<String, Vec<String>>,
 }
@@ -1064,6 +1141,48 @@ pub fn verify_bundle(bundle: &Value) -> VerifyReport {
         );
     }
 
+    // Python library modules: exactly the versions the templates use, each
+    // with a source matching its checksum.
+    let mut used_modules: BTreeSet<(String, String)> = BTreeSet::new();
+    for t in templates.values() {
+        for u in crate::python_library::library_uses(&t["definition"]) {
+            used_modules.insert((u.module, u.version));
+        }
+    }
+    let mut carried_modules: BTreeSet<(String, String)> = BTreeSet::new();
+    for m in content["pythonModules"].as_array().into_iter().flatten() {
+        let key = (
+            m["name"].as_str().unwrap_or_default().to_string(),
+            m["version"].as_str().unwrap_or_default().to_string(),
+        );
+        let label = format!("Python library module {}@{}", key.0, key.1);
+        let source = m["source"].as_str().unwrap_or_default();
+        if m["sha256"].as_str() != Some(sha256_tag(source.as_bytes()).as_str()) {
+            r.problems
+                .push(format!("{label}: checksum does not match its source"));
+        }
+        let inspection = crate::python_library::inspect(source);
+        if !inspection.ok {
+            r.problems.push(format!(
+                "{label} cannot be used: {}",
+                inspection.errors.join("; ")
+            ));
+        }
+        if !carried_modules.insert(key.clone()) {
+            r.problems.push(format!("{label} appears twice"));
+        }
+        if !used_modules.contains(&key) {
+            r.problems.push(format!(
+                "{label} is not used by any template in the release"
+            ));
+        }
+    }
+    for (name, version) in used_modules.difference(&carried_modules) {
+        r.problems.push(format!(
+            "a template uses Python library module {name}@{version}, which the release does not carry"
+        ));
+    }
+
     let mut plan_keys = Vec::new();
     for p in content["plans"].as_array().into_iter().flatten() {
         let key = p["key"].as_str().unwrap_or_default().to_string();
@@ -1179,6 +1298,10 @@ pub fn verify_bundle(bundle: &Value) -> VerifyReport {
         plans: plan_keys,
         fixtures: fixture_count,
         transforms: expected_transforms.len(),
+        python_modules: carried_modules
+            .iter()
+            .map(|(n, v)| format!("{n}@{v}"))
+            .collect(),
         capabilities: capabilities.into_iter().collect(),
         bindings: BTreeMap::from([
             ("secrets".to_string(), secrets.into_iter().collect()),
@@ -1651,5 +1774,112 @@ mod tests {
         };
         let resolved = resolve_definition(&item["definition"], Some("salesforce"), &local).unwrap();
         assert_eq!(resolved["source"]["connectorId"], 7);
+    }
+
+    const PHONE_MODULE: &str =
+        "import re\n\ndef normalize_phone(value, row, default_country='PT'):\n    return re.sub(r'[^0-9+]', '', value or '')\n";
+
+    fn with_library_step(mut t: Vec<TemplateSource>) -> Vec<TemplateSource> {
+        t[0].definition["mapping"]["payload"]["phone"] = json!({"$from": "name", "$steps": [
+            {"fn": "builtin.trim"},
+            {"lib": {"module": "hotel_helpers", "version": "1.2.0", "function": "normalize_phone"}}
+        ]});
+        t
+    }
+
+    fn phone_module() -> PythonModuleSource {
+        PythonModuleSource {
+            name: "hotel_helpers".into(),
+            version: "1.2.0".into(),
+            source: PHONE_MODULE.into(),
+        }
+    }
+
+    #[test]
+    fn library_modules_travel_with_the_templates_that_use_them() {
+        let (t, _) = sources();
+        // Without library steps the content has no pythonModules key at all,
+        // so earlier bundles keep their digest.
+        let plain = build_bundle(&t, &[], &[], &bindings(), &ProvenanceInput::default()).unwrap();
+        assert!(plain["content"].get("pythonModules").is_none());
+
+        let t = with_library_step(t);
+        let err = build_bundle(&t, &[], &[], &bindings(), &ProvenanceInput::default()).unwrap_err();
+        assert!(
+            err.iter().any(|p| p.contains("hotel_helpers@1.2.0")),
+            "{err:?}"
+        );
+
+        let unused = PythonModuleSource {
+            version: "9".into(),
+            ..phone_module()
+        };
+        let b = build_bundle_with_modules(
+            &t,
+            &[],
+            &[],
+            &[phone_module(), unused],
+            &bindings(),
+            &ProvenanceInput::default(),
+        )
+        .expect("bundle builds");
+        let modules = b["content"]["pythonModules"].as_array().unwrap();
+        assert_eq!(modules.len(), 1, "only the used version travels");
+        assert_eq!(modules[0]["source"], PHONE_MODULE);
+        let report = verify_bundle(&b);
+        assert!(report.ok, "{:?}", report.problems);
+        assert_eq!(report.summary.python_modules, vec!["hotel_helpers@1.2.0"]);
+        assert!(report
+            .summary
+            .capabilities
+            .contains(&"transform:python_library".to_string()));
+    }
+
+    #[test]
+    fn tampered_or_missing_library_modules_are_rejected() {
+        let (t, _) = sources();
+        let t = with_library_step(t);
+        let b = build_bundle_with_modules(
+            &t,
+            &[],
+            &[],
+            &[phone_module()],
+            &bindings(),
+            &ProvenanceInput::default(),
+        )
+        .unwrap();
+        let reseal = |mut b: Value| {
+            b["digest"] = Value::String(content_digest(&b["content"]));
+            b
+        };
+
+        let mut changed = b.clone();
+        changed["content"]["pythonModules"][0]["source"] =
+            json!(format!("{PHONE_MODULE}\nX = 1\n"));
+        let r = verify_bundle(&reseal(changed));
+        assert!(r
+            .problems
+            .iter()
+            .any(|p| p.contains("checksum does not match its source")));
+
+        let mut dropped = b.clone();
+        dropped["content"]["pythonModules"] = json!([]);
+        let r = verify_bundle(&reseal(dropped));
+        assert!(
+            r.problems.iter().any(|p| p.contains("does not carry")),
+            "{:?}",
+            r.problems
+        );
+
+        let mut unsafe_code = b.clone();
+        let evil = "import os\ndef normalize_phone(value, row):\n    return os.getcwd()\n";
+        unsafe_code["content"]["pythonModules"][0]["source"] = json!(evil);
+        unsafe_code["content"]["pythonModules"][0]["sha256"] = json!(sha256_tag(evil.as_bytes()));
+        let r = verify_bundle(&reseal(unsafe_code));
+        assert!(
+            r.problems.iter().any(|p| p.contains("import of 'os'")),
+            "{:?}",
+            r.problems
+        );
     }
 }

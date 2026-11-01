@@ -59,34 +59,8 @@ def inspect_source(source: str) -> dict[str, Any]:
         where = f"line {exc.lineno}: " if exc.lineno else ""
         return _result([f"SyntaxError: {where}{exc.msg}"], [], [])
 
-    imports: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                imports.add(alias.name)
-                if alias.name not in ALLOWED_IMPORTS:
-                    errors.append(_import_error(node, alias.name))
-        elif isinstance(node, ast.ImportFrom):
-            name = ("." * node.level) + (node.module or "")
-            imports.add(name)
-            if node.level or name not in ALLOWED_IMPORTS:
-                errors.append(_import_error(node, name))
-        elif isinstance(node, ast.ClassDef):
-            errors.append(f"line {node.lineno}: classes are not supported; use functions")
-        elif isinstance(node, (ast.AsyncFunctionDef, ast.Await, ast.AsyncFor, ast.AsyncWith)):
-            errors.append(f"line {node.lineno}: async code is not supported")
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            errors.append(f"line {node.lineno}: global and nonlocal are not supported")
-
-    for node in tree.body:
-        constant_expr = isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        if not isinstance(node, _TOP_LEVEL_ALLOWED) or (
-            isinstance(node, ast.Expr) and not constant_expr
-        ):
-            errors.append(
-                f"line {node.lineno}: only imports, constants and functions are allowed at "
-                f"the top level of a module (found {type(node).__name__.lower()})"
-            )
+    imports = _check_nodes(tree, errors)
+    _check_top_level(tree, errors)
 
     compiled = compile_restricted_exec(source)
     errors.extend(compiled.errors)
@@ -109,7 +83,45 @@ def inspect_source(source: str) -> dict[str, Any]:
     return _result(errors, functions, sorted(imports))
 
 
-def _result(errors: list[str], functions: list[dict[str, Any]], imports: list[str]) -> dict[str, Any]:
+def _check_nodes(tree: ast.AST, errors: list[str]) -> set[str]:
+    """Imports, classes, async and global/nonlocal anywhere in the module."""
+    imports: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.add(alias.name)
+                if alias.name not in ALLOWED_IMPORTS:
+                    errors.append(_import_error(node, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            name = ("." * node.level) + (node.module or "")
+            imports.add(name)
+            if node.level or name not in ALLOWED_IMPORTS:
+                errors.append(_import_error(node, name))
+        elif isinstance(node, ast.ClassDef):
+            errors.append(f"line {node.lineno}: classes are not supported; use functions")
+        elif isinstance(node, ast.AsyncFunctionDef | ast.Await | ast.AsyncFor | ast.AsyncWith):
+            errors.append(f"line {node.lineno}: async code is not supported")
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            errors.append(f"line {node.lineno}: global and nonlocal are not supported")
+    return imports
+
+
+def _check_top_level(tree: ast.Module, errors: list[str]) -> None:
+    """Only imports, constants (and docstrings) and functions at the top level."""
+    for node in tree.body:
+        constant_expr = isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        if not isinstance(node, _TOP_LEVEL_ALLOWED) or (
+            isinstance(node, ast.Expr) and not constant_expr
+        ):
+            errors.append(
+                f"line {node.lineno}: only imports, constants and functions are allowed at "
+                f"the top level of a module (found {type(node).__name__.lower()})"
+            )
+
+
+def _result(
+    errors: list[str], functions: list[dict[str, Any]], imports: list[str]
+) -> dict[str, Any]:
     seen: list[str] = []
     for e in errors:
         if e not in seen:
@@ -150,9 +162,9 @@ def _default(node: ast.expr | None) -> Any:
         value = ast.literal_eval(node)
     except (ValueError, SyntaxError, TypeError):
         return ast.unparse(node)
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if isinstance(value, str | int | float | bool) or value is None:
         return value
-    if isinstance(value, (list, tuple, dict)):
+    if isinstance(value, list | tuple | dict):
         try:
             json.dumps(value)
             return list(value) if isinstance(value, tuple) else value

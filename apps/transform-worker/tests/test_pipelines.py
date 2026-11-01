@@ -21,7 +21,8 @@ def normalize_phone(value, row, default_country="PT"):
     if not digits:
         raise ValueError("no digits")
     if not digits.startswith("+"):
-        digits = {"PT": "+351", "JP": "+81"}[row.get("country") or default_country] + digits.lstrip("0")
+        code = {"PT": "+351", "JP": "+81"}[row.get("country") or default_country]
+        digits = code + digits.lstrip("0")
     return digits
 '''
 MODULES = {"hotel_helpers@1.2.0": PHONE_MODULE}
@@ -105,11 +106,15 @@ def test_preview_reports_value_after_each_step(no_leaked_children):
 def test_templates_without_steps_render_as_before():
     tpl = {"mapping": {"payload": {"a": {"$from": "x"}, "b": {"$const": 2}, "c": "lit"}}}
     assert transforms.build_payload({"x": 1}, tpl) == {"a": 1, "b": 2, "c": "lit"}
-    assert transforms.render_py_expressions({"a": 1, "n": {"k": [1]}}, {}) == {"a": 1, "n": {"k": [1]}}
+    nested = {"a": 1, "n": {"k": [1]}}
+    assert transforms.render_py_expressions(nested, {}) == nested
 
 
 def test_library_refs_are_collected_from_payloads():
-    payload = {"a": {"$value": 1, "$steps": [PHONE_STEP, {"fn": "builtin.trim"}]}, "b": [{"$literal": {"$steps": []}}]}
+    payload = {
+        "a": {"$value": 1, "$steps": [PHONE_STEP, {"fn": "builtin.trim"}]},
+        "b": [{"$literal": {"$steps": []}}],
+    }
     assert pipelines.library_refs(payload) == {("hotel_helpers", "1.2.0")}
 
 
