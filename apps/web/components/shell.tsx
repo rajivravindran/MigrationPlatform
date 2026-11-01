@@ -3,6 +3,7 @@
 import { clsx } from "clsx";
 import {
   Boxes,
+  Braces,
   Cable,
   CalendarClock,
   ChevronDown,
@@ -33,6 +34,7 @@ const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>
   packages: Boxes,
   campaigns: GitFork,
   templates: FileStack,
+  python: Braces,
   connectors: Cable,
   schedules: CalendarClock,
   releases: Tag,
@@ -156,7 +158,8 @@ export function Topbar() {
   const inDetail = /^\/(jobs|batches)\/\d+/.test(pathname ?? "");
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-      <div className="flex h-14 items-center gap-4 px-4 sm:px-6">
+      {/* 3.5rem including the border, which the page frame and layout subtract. */}
+      <div className="flex h-[calc(3.5rem-1px)] items-center gap-4 px-4 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2.5 text-[15px] font-semibold tracking-tight text-slate-950">
           <Mark />
           <span className="hidden sm:inline">Migration Platform</span>

@@ -20,6 +20,13 @@ type Props = {
   /** Sample rows as JSON text; shared with the designer's file sampling. */
   rows: string;
   onRowsChange: (rows: string) => void;
+  /** Step response fixtures as JSON text per step; owned here unless given. */
+  responses?: Record<string, string>;
+  onResponsesChange?: (responses: Record<string, string>) => void;
+  /** Called with every preview result, so the designer can show it per field. */
+  onResult?: (result: PreviewResponse) => void;
+  /** Render without the surrounding card (inside a panel). */
+  bare?: boolean;
 };
 
 function parseJson(label: string, text: string): unknown {
@@ -39,9 +46,18 @@ function errorMessage(err: unknown) {
  * (Python sandbox included) with step-response fixtures, and saves/runs
  * named fixtures so mapping tests are repeatable.
  */
-export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChange }: Props) {
+export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChange, responses: givenResponses, onResponsesChange, onResult, bare }: Props) {
   const client = useQueryClient();
-  const [responses, setResponses] = useState<Record<string, string>>({});
+  const [ownResponses, setOwnResponses] = useState<Record<string, string>>({});
+  const responses = givenResponses ?? ownResponses;
+  const setResponses = (next: Record<string, string>) => {
+    setOwnResponses(next);
+    onResponsesChange?.(next);
+  };
+  const showResult = (r: PreviewResponse) => {
+    setResult(r);
+    onResult?.(r);
+  };
   const [fixtureId, setFixtureId] = useState<number | "">("");
   const [fixtureName, setFixtureName] = useState("");
   const [saveExpected, setSaveExpected] = useState(false);
@@ -73,7 +89,7 @@ export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChan
         body: JSON.stringify({ template, rows: parsedRows, responses: collectResponses() })
       });
     },
-    onSuccess: setResult,
+    onSuccess: showResult,
     onError: (err) => toast.error(errorMessage(err))
   });
 
@@ -107,7 +123,7 @@ export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChan
   const runSaved = useMutation({
     mutationFn: async (id: number) =>
       apiFetch<PreviewResponse>(`/rule-templates/${templateId}/fixtures/${id}/run`, { method: "POST" }),
-    onSuccess: setResult,
+    onSuccess: showResult,
     onError: (err) => toast.error(errorMessage(err))
   });
 
@@ -131,9 +147,10 @@ export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChan
 
   const selected = fixtures.data?.items.find((x) => x.id === fixtureId);
 
+  const Wrapper = bare ? "div" : Card;
   return (
-    <Card>
-      <h3 className="mb-1 text-sm font-semibold text-slate-900">Preview</h3>
+    <Wrapper className={bare ? "p-4" : undefined}>
+      {bare ? null : <h3 className="mb-1 text-sm font-semibold text-slate-900">Preview</h3>}
       <p className="mb-3 text-xs leading-relaxed text-slate-500">
         Renders sample rows exactly as a job would, with Python run in the isolated sandbox. Nothing is sent to the destination;
         responses of earlier steps come from the fixtures below.
@@ -164,7 +181,7 @@ export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChan
                   rows={3}
                   placeholder='{"id": "cus_123"}'
                   value={responses[step] ?? ""}
-                  onChange={(e) => setResponses((r) => ({ ...r, [step]: e.target.value }))}
+                  onChange={(e) => setResponses({ ...responses, [step]: e.target.value })}
                 />
               </FormField>
             ))}
@@ -227,6 +244,6 @@ export function PreviewPanel({ templateId, template, stepNames, rows, onRowsChan
           <PreviewResults result={result} />
         </div>
       ) : null}
-    </Card>
+    </Wrapper>
   );
 }

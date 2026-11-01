@@ -62,7 +62,7 @@ export function workspacesFor(role: Me["role"] | undefined): Workspace[] {
   }
 }
 
-export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "connectors" | "schedules" | "releases" | "settings" | "exceptions" };
+export type NavItem = { href: string; label: string; icon: "overview" | "migrations" | "packages" | "campaigns" | "templates" | "python" | "connectors" | "schedules" | "releases" | "settings" | "exceptions" };
 
 /** Sidebar areas per workspace, most-used first. */
 export function navFor(ws: Workspace): NavItem[] {
@@ -80,6 +80,7 @@ export function navFor(ws: Workspace): NavItem[] {
       return [
         { href: "/", label: "Overview", icon: "overview" },
         { href: "/templates", label: "Templates", icon: "templates" },
+        { href: "/python-library", label: "Python library", icon: "python" },
         { href: "/jobs", label: "Test runs", icon: "migrations" },
         { href: "/connectors", label: "Sources", icon: "connectors" },
         { href: "/releases", label: "Releases", icon: "releases" }
@@ -105,6 +106,7 @@ export function navFor(ws: Workspace): NavItem[] {
         { href: "/", label: "Overview", icon: "overview" },
         { href: "/connectors", label: "Connectors", icon: "connectors" },
         { href: "/templates", label: "Templates", icon: "templates" },
+        { href: "/python-library", label: "Python library", icon: "python" },
         { href: "/schedules", label: "Schedules", icon: "schedules" },
         { href: "/releases", label: "Releases", icon: "releases" },
         { href: "/settings", label: "Settings", icon: "settings" }

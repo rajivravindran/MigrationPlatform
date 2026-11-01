@@ -1,335 +1,58 @@
 "use client";
 
-import MonacoEditor from "@monaco-editor/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  FileUp,
-  AlertTriangle,
-  ChevronDown,
-  Pencil,
-  Plus,
-  Sparkles,
-  Trash2,
-  Wand2
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, FileUp } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState } from "react";
-import type { Edge, Node } from "reactflow";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { AddFieldDialog, ConfirmDialog, Dialog } from "@/components/mapper/Dialog";
-import { MappingCanvas } from "@/components/mapper/MappingCanvas";
-import { MappingList, buildMappingRows } from "@/components/mapper/MappingList";
-import { PreviewPanel } from "@/components/preview/PreviewPanel";
+import { FitPage, Panel } from "@/components/layout";
+import { AddFieldDialog, ConfirmDialog } from "@/components/mapper/Dialog";
+import { FieldPanel } from "@/components/mapper/FieldPanel";
+import { ImportModuleDialog } from "@/components/mapper/ImportModuleDialog";
+import { LibraryPanel } from "@/components/mapper/LibraryPanel";
+import { MapFieldDialog } from "@/components/mapper/MapFieldDialog";
 import {
-  NODE_KINDS,
-  bareName,
-  kindOfNode,
-  layoutY,
-  nodeIdFor,
-  parseRespNode,
-  respNodeId,
-  type FieldNodeData,
-  type NodeKind,
-  type StepUI,
-  type TargetKind
-} from "@/components/mapper/types";
-import { Badge, Breadcrumbs, Button, Card, ErrorState, Input, LoadingState, PageHeader, Textarea } from "@/components/ui";
+  STEP_NAME_RE,
+  addCall,
+  applySampleColumns,
+  callName,
+  calls,
+  callsReading,
+  clone,
+  fieldRows,
+  moveStep,
+  passingRecords,
+  removeCall,
+  removedDestinationKeys,
+  renameCall,
+  setRowNode,
+  sourceFieldNames,
+  sourceFields,
+  templateProblems,
+  updateRowSteps,
+  type FieldRow,
+  type PipelineStep,
+  type PreviewRow,
+  type TemplateJson
+} from "@/components/mapper/model";
+import { PipelineRows, type Selection } from "@/components/mapper/PipelineRows";
+import { SettingsPanel } from "@/components/mapper/SettingsPanel";
+import { StepPanel } from "@/components/mapper/StepPanel";
+import { Tabs } from "@/components/mapper/ui";
+import { PreviewPanel } from "@/components/preview/PreviewPanel";
+import type { PreviewResponse } from "@/components/preview/types";
+import { Badge, Breadcrumbs, Button, ErrorState, LoadingState } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
-
-type ValueExpr =
-  | string
-  | { $from: string }
-  | { $literal: string }
-  | { $fromResponse: string; path: string };
-
-type Destination = {
-  url: string;
-  method: string;
-  type?: string;
-  pathParams?: Record<string, ValueExpr>;
-  queryParams?: Record<string, ValueExpr | ValueExpr[]>;
-  headers?: Record<string, ValueExpr>;
-};
-
-type StepDef = {
-  name: string;
-  description?: string;
-  mapping?: { payload: Record<string, unknown> };
-  destination: Destination;
-  onFailure?: "stop" | "continue";
-};
-
-type TemplateSchema = {
-  id?: string;
-  version?: number;
-  name?: string;
-  source: { type: string; schema?: { name: string; type: string }[]; options?: Record<string, unknown> };
-  preprocess?: unknown[];
-  mapping?: { payload: Record<string, unknown> };
-  destination?: Destination;
-  steps?: StepDef[];
-};
+import { useCan } from "@/lib/can";
 
 type Template = {
   id: number;
+  template_key?: string;
   name: string;
   version: number;
   published: boolean;
-  schema_json: TemplateSchema;
-};
-
-const STEP_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-const SOURCE_TYPES = [
-  { value: "csv", label: "CSV" },
-  { value: "json", label: "JSON / JSON Lines" },
-  { value: "xml", label: "XML" }
-];
-
-function defaultSourceOptions(type: string): Record<string, unknown> {
-  return type === "csv" ? { header: true, delimiter: "," } : {};
-}
-
-function isValueExpr(v: unknown): boolean {
-  return typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).some((k) => k.startsWith("$"));
-}
-
-// Body fields are flat on the canvas; a dotted key ("data.guest.email") is a
-// nested object in the request body. These convert between the two shapes.
-function flattenPayload(payload: Record<string, unknown>, prefix = ""): Record<string, ValueExpr | ValueExpr[]> {
-  const out: Record<string, ValueExpr | ValueExpr[]> = {};
-  Object.entries(payload).forEach(([key, value]) => {
-    const path = prefix + key;
-    if (typeof value === "object" && value !== null && !Array.isArray(value) && !isValueExpr(value) && Object.keys(value).length > 0) {
-      Object.assign(out, flattenPayload(value as Record<string, unknown>, `${path}.`));
-    } else {
-      out[path] = value as ValueExpr | ValueExpr[];
-    }
-  });
-  return out;
-}
-
-function nestPayload(flat: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  Object.entries(flat).forEach(([path, value]) => {
-    const parts = path.split(".");
-    let node = out;
-    parts.slice(0, -1).forEach((part) => {
-      node = (node[part] ??= {}) as Record<string, unknown>;
-    });
-    node[parts[parts.length - 1]] = value;
-  });
-  return out;
-}
-
-/** Why a body key cannot be used alongside the existing ones, or null. */
-function bodyKeyProblem(name: string, existing: string[]): string | null {
-  if (name.split(".").some((part) => part === "")) return "Each part between dots needs a name, e.g. data.guest.email";
-  const clash = existing.find((other) => other.startsWith(`${name}.`) || name.startsWith(`${other}.`));
-  return clash ? `"${name}" and "${clash}" can't both be body fields: one would contain the other.` : null;
-}
-
-function bodyKeys(step: StepUI): string[] {
-  return step.nodes.filter((n) => kindOfNode(n.id) === "dst").map((n) => bareName(n.id));
-}
-
-function makeFieldNode(
-  kind: NodeKind,
-  name: string,
-  index: number,
-  opts?: { label?: string; fieldType?: string }
-): Node<FieldNodeData> {
-  return {
-    id: nodeIdFor(kind, name),
-    type: "field",
-    position: { x: NODE_KINDS[kind].x, y: layoutY(index) },
-    data: {
-      label: opts?.label ?? name,
-      kind,
-      fieldName: opts?.label ?? name,
-      fieldType: opts?.fieldType
-    }
-  };
-}
-
-function makeRespNode(step: string, path: string, index: number): Node<FieldNodeData> {
-  return {
-    id: respNodeId(step, path),
-    type: "field",
-    position: { x: NODE_KINDS.resp.x, y: layoutY(index) },
-    data: {
-      label: `${step} → ${path}`,
-      kind: "resp",
-      fieldName: path,
-      fieldType: `from ${step}`
-    }
-  };
-}
-
-function schemaSteps(schema: TemplateSchema): StepDef[] {
-  if (schema.steps && schema.steps.length > 0) return schema.steps;
-  return [
-    {
-      name: "main",
-      mapping: schema.mapping ?? { payload: {} },
-      destination: schema.destination ?? { url: "", method: "POST", type: "http" }
-    }
-  ];
-}
-
-function initSrcNodes(schema: TemplateSchema): Node<FieldNodeData>[] {
-  const source = schema.source.schema ?? [];
-  return source.map((field, i) =>
-    makeFieldNode("src", field.name, i, { fieldType: field.type, label: field.name })
-  );
-}
-
-function initStepUI(def: StepDef, srcCount: number): StepUI {
-  const nodes: Node<FieldNodeData>[] = [];
-  const edges: Edge[] = [];
-  const respSeen = new Map<string, number>();
-
-  const bind = (
-    kind: TargetKind,
-    bindings: Record<string, ValueExpr | ValueExpr[]>,
-    decorate?: (n: string) => string
-  ) => {
-    Object.keys(bindings).forEach((key) => {
-      const idx = nodes.filter((n) => kindOfNode(n.id) === kind).length;
-      nodes.push(
-        makeFieldNode(kind, key, idx, {
-          label: decorate ? decorate(key) : key
-        })
-      );
-      const exprs = Array.isArray(bindings[key])
-        ? (bindings[key] as ValueExpr[])
-        : [bindings[key] as ValueExpr];
-      exprs.forEach((expr, j) => {
-        if (typeof expr !== "object" || expr === null) return;
-        if ("$from" in expr) {
-          edges.push({
-            id: `e-${kind}-${expr.$from}-${key}-${j}`,
-            source: nodeIdFor("src", expr.$from),
-            target: nodeIdFor(kind, key),
-            animated: true
-          });
-        } else if ("$fromResponse" in expr) {
-          const rid = respNodeId(expr.$fromResponse, expr.path);
-          if (!respSeen.has(rid)) {
-            respSeen.set(rid, respSeen.size);
-            nodes.push(makeRespNode(expr.$fromResponse, expr.path, srcCount + respSeen.get(rid)!));
-          }
-          edges.push({
-            id: `e-${kind}-resp-${key}-${j}`,
-            source: rid,
-            target: nodeIdFor(kind, key),
-            animated: true
-          });
-        }
-      });
-    });
-  };
-
-  bind("dst", flattenPayload(def.mapping?.payload ?? {}));
-  bind("path", def.destination.pathParams ?? {}, (n) => `{${n}}`);
-  bind("query", def.destination.queryParams ?? {}, (n) => `?${n}`);
-  bind("hdr", def.destination.headers ?? {});
-
-  return {
-    name: def.name,
-    onFailure: def.onFailure,
-    nodes,
-    edges,
-    url: def.destination.url ?? "",
-    method: def.destination.method ?? "POST",
-    responseSchema: null
-  };
-}
-
-function deriveStepJson(step: StepUI): StepDef {
-  const collect = (kind: TargetKind) => {
-    const buckets: Record<string, ValueExpr[]> = {};
-    step.edges.forEach((edge) => {
-      if (kindOfNode(edge.target) !== kind) return;
-      const key = bareName(edge.target);
-      if (edge.source.startsWith("src:")) {
-        (buckets[key] ??= []).push({ $from: bareName(edge.source) });
-      } else if (edge.source.startsWith("resp:")) {
-        const parsed = parseRespNode(edge.source);
-        if (parsed) (buckets[key] ??= []).push({ $fromResponse: parsed.step, path: parsed.path });
-      }
-    });
-    const out: Record<string, ValueExpr | ValueExpr[]> = {};
-    step.nodes
-      .filter((n) => kindOfNode(n.id) === kind)
-      .forEach((n) => {
-        const key = bareName(n.id);
-        const exprs = buckets[key] ?? [];
-        if (kind === "query" && exprs.length > 1) out[key] = exprs;
-        else if (exprs.length >= 1) out[key] = exprs[0];
-      });
-    return out;
-  };
-
-  const payload = nestPayload(collect("dst"));
-  const pathParams = collect("path") as Record<string, ValueExpr>;
-  const queryParams = collect("query");
-  const headers = collect("hdr") as Record<string, ValueExpr>;
-
-  const destination: Destination = { type: "http", method: step.method, url: step.url };
-  if (Object.keys(pathParams).length) destination.pathParams = pathParams;
-  if (Object.keys(queryParams).length) destination.queryParams = queryParams;
-  if (Object.keys(headers).length) destination.headers = headers;
-
-  return {
-    name: step.name,
-    mapping: { payload },
-    destination,
-    ...(step.onFailure && step.onFailure !== "stop" ? { onFailure: step.onFailure } : {})
-  };
-}
-
-function deriveTemplateJson(
-  template: Template,
-  srcNodes: Node<FieldNodeData>[],
-  steps: StepUI[],
-  source: { type: string; options: Record<string, unknown> }
-): TemplateSchema {
-  const sourceFields = srcNodes
-    .filter((n) => n.id !== "src:__hint")
-    .map((n) => ({
-      name: bareName(n.id),
-      type: n.data.fieldType ?? "string"
-    }));
-
-  const base = {
-    id: template.schema_json.id ?? `rt_${template.id}`,
-    version: template.schema_json.version ?? template.version,
-    name: template.name,
-    source: {
-      type: source.type,
-      schema: sourceFields,
-      options: source.options
-    },
-    preprocess: template.schema_json.preprocess ?? []
-  };
-
-  // Always persist steps[] so step names (including the first) survive save.
-  // Legacy flat mapping+destination is still accepted on load via schemaSteps().
-  return { ...base, steps: steps.map(deriveStepJson) };
-}
-
-type SpecSummary = { id: number; name: string; source_url?: string };
-type Operation = {
-  operation_id: string;
-  method: string;
-  path: string;
-  url: string;
-  summary: string;
-  parameters: { name: string; in: string; required: boolean }[];
-  request_schema: { properties?: Record<string, unknown>; required?: string[] } | null;
-  response_schema: { properties?: Record<string, unknown> } | null;
+  schema_json: TemplateJson;
 };
 
 type SampleColumn = { name: string; type: string; nullable: boolean };
@@ -339,8 +62,6 @@ type SampleResponse = {
   rows: Record<string, unknown>[];
   row_count: number;
   truncated: boolean;
-  bytes_read: number;
-  source: { bucket: string; key: string };
 };
 type SampleSummary = { filename: string; format: string; rowCount: number; truncated: boolean };
 
@@ -353,320 +74,251 @@ function sniffFormat(filename: string): string | null {
   return null;
 }
 
+function errorMessage(err: unknown) {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function parseRows(text: string): Record<string, unknown>[] {
+  try {
+    const v = JSON.parse(text);
+    return Array.isArray(v) ? v.filter((r) => typeof r === "object" && r !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+type PanelId = "step" | "add" | "field" | "settings" | "preview";
+
 type DialogState =
   | { kind: "none" }
-  | { kind: "add-source" }
-  | { kind: "add-target"; targetKind: TargetKind }
-  | { kind: "add-resp" }
-  | { kind: "add-step" }
-  | { kind: "rename-step"; index: number }
-  | { kind: "import-spec"; stage: "url" | "name"; url?: string }
-  | { kind: "confirm-sample"; sample: SampleResponse; filename: string; existing: number }
-  | { kind: "confirm-remove-step"; index: number };
+  | { kind: "map-field" }
+  | { kind: "add-call" }
+  | { kind: "rename-call"; index: number }
+  | { kind: "confirm-remove-call"; index: number }
+  | { kind: "confirm-sample"; sample: SampleResponse; filename: string }
+  | { kind: "import-module" }
+  | { kind: "confirm-save"; removed: string[] };
 
+/** Rows previewed automatically; the API caps a preview at 20. */
+const PREVIEW_ROWS = 20;
+
+/**
+ * Template designer (DEF-006, DEF-007, DEF-010, DEF-014). The template JSON
+ * is the state; every destination value is a pipeline of transformation
+ * steps and the preview shows the value after each step for the sample
+ * record on screen.
+ */
 function Designer({ template }: { template: Template }) {
   const client = useQueryClient();
   const router = useRouter();
+  const canEdit = useCan("edit_template");
+  const canPublish = useCan("publish_template");
+  const canManageLibrary = useCan("manage_python_library");
 
-  const [srcNodes, setSrcNodes] = useState<Node<FieldNodeData>[]>(() => initSrcNodes(template.schema_json));
-  const [steps, setSteps] = useState<StepUI[]>(() => {
-    const src = initSrcNodes(template.schema_json).length;
-    return schemaSteps(template.schema_json).map((s) => initStepUI(s, src));
-  });
+  const loaded = useMemo<TemplateJson>(() => {
+    const t = clone(template.schema_json);
+    t.name = template.name;
+    return t;
+  }, [template]);
+  const [tpl, setTpl] = useState<TemplateJson>(loaded);
   const [active, setActive] = useState(0);
-  const [sourceType, setSourceType] = useState(template.schema_json.source.type ?? "csv");
-  const [sourceOptions, setSourceOptions] = useState<Record<string, unknown>>(
-    () => template.schema_json.source.options ?? defaultSourceOptions(template.schema_json.source.type ?? "csv")
-  );
-  const [dryRunRows,setDryRunRows] = useState('[{"email":"a@b.com","country":"usa"}]');
-  const [sampleSummary, setSampleSummary] = useState<SampleSummary | null>(null);
-  const [llmInstructions, setLlmInstructions] = useState("");
-  const [specId, setSpecId] = useState<number | null>(null);
-  const [operationId, setOperationId] = useState<string>("");
+  const [selection, setSelection] = useState<Selection>(null);
+  const [panel, setPanel] = useState<PanelId>("add");
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
-  const [respStep, setRespStep] = useState("");
-  const [respPath, setRespPath] = useState("$.id");
-  const [importUrl, setImportUrl] = useState("");
-  const [importName, setImportName] = useState("");
+  const [dryRunRows, setDryRunRows] = useState("[]");
+  const [responses, setResponses] = useState<Record<string, string>>({});
+  const [recordIdx, setRecordIdx] = useState(0);
+  const [sampleSummary, setSampleSummary] = useState<SampleSummary | null>(null);
+  const [preview, setPreview] = useState<PreviewResponse | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const previewSeq = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const step = steps[active];
+  const allCalls = calls(tpl);
+  const activeIndex = Math.min(active, allCalls.length - 1);
+  const call = allCalls[activeIndex];
+  const name = callName(call);
+  const rows = useMemo(() => fieldRows(call), [call]);
+  const sampleRows = useMemo(() => parseRows(dryRunRows), [dryRunRows]);
+  const record = sampleRows[Math.min(recordIdx, Math.max(0, sampleRows.length - 1))];
+  const previewRows = useMemo(() => (preview?.rows ?? []) as PreviewRow[], [preview]);
+  const previewRow = previewRows[Math.min(recordIdx, Math.max(0, previewRows.length - 1))];
+  const problems = useMemo(() => templateProblems(tpl), [tpl]);
+  const dirty = JSON.stringify(tpl) !== JSON.stringify(loaded);
 
-  const updateStep = useCallback(
-    (idx: number, patch: Partial<StepUI> | ((s: StepUI) => StepUI)) => {
-      setSteps((ss) =>
-        ss.map((s, i) => (i === idx ? (typeof patch === "function" ? patch(s) : { ...s, ...patch }) : s))
-      );
-    },
-    []
-  );
+  const selRow = rows.find((r) => r.id === selection?.rowId);
+  const selStep = selection?.step !== null && selection?.step !== undefined ? selRow?.steps[selection.step] : undefined;
+  const shownPanel: PanelId = panel === "step" && !selStep ? (selRow ? "field" : "add") : panel === "field" && !selRow ? "add" : panel;
 
-  const mappingRows = useMemo(
-    () => buildMappingRows(step.edges, srcNodes, step.nodes),
-    [step.edges, srcNodes, step.nodes]
-  );
+  // Live preview: the value after each step for the sample rows, re-run
+  // shortly after every change. Nothing is sent to the destination.
+  const previewInput = useMemo(() => {
+    const fixtures: Record<string, unknown> = {};
+    for (const [step, text] of Object.entries(responses)) {
+      if (!text.trim()) continue;
+      try {
+        fixtures[step] = JSON.parse(text);
+      } catch {
+        /* an unfinished fixture is ignored until it parses */
+      }
+    }
+    return JSON.stringify({ template: tpl, rows: sampleRows.slice(0, PREVIEW_ROWS), responses: fixtures });
+  }, [tpl, sampleRows, responses]);
+  useEffect(() => {
+    if (!canEdit || problems.length || sampleRows.length === 0) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
+    const id = ++previewSeq.current;
+    const timer = setTimeout(async () => {
+      setPreviewing(true);
+      try {
+        const res = await apiFetch<PreviewResponse>("/dry-run", { method: "POST", body: previewInput });
+        if (id === previewSeq.current) {
+          setPreview(res);
+          setPreviewError(null);
+        }
+      } catch (err) {
+        if (id === previewSeq.current) setPreviewError(errorMessage(err));
+      } finally {
+        if (id === previewSeq.current) setPreviewing(false);
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewInput, canEdit, problems.length, sampleRows.length]);
 
-  const changeSourceType = useCallback((type: string) => {
-    setSourceType(type);
-    setSourceOptions(defaultSourceOptions(type));
-  }, []);
+  /* ----------------------------------------------------------- editing */
 
-  const applySample = useCallback((sample: SampleResponse, filename: string) => {
-    const sampledType = sample.format === "ndjson" ? "json" : sample.format;
-    if (sampledType !== sourceType && SOURCE_TYPES.some((t) => t.value === sampledType)) changeSourceType(sampledType);
-    setSrcNodes(
-      sample.columns.map((col, i) =>
-        makeFieldNode("src", col.name, i, { fieldType: col.type, label: col.name })
-      )
-    );
-    const valid = new Set(sample.columns.map((c) => nodeIdFor("src", c.name)));
-    setSteps((ss) =>
-      ss.map((s) => ({ ...s, edges: s.edges.filter((e) => !e.source.startsWith("src:") || valid.has(e.source)) }))
-    );
-    setDryRunRows(JSON.stringify(sample.rows.slice(0, 5), null, 2));
+  const selectRow = (row: FieldRow) => {
+    setSelection({ rowId: row.id, step: null });
+    setPanel("field");
+  };
+  const selectStep = (row: FieldRow, index: number) => {
+    setSelection({ rowId: row.id, step: index });
+    setPanel("step");
+  };
+  const startAddStep = (row: FieldRow) => {
+    setSelection({ rowId: row.id, step: null });
+    setPanel("add");
+  };
+  const addStep = (step: PipelineStep) => {
+    if (!selRow || !selRow.canHaveSteps) return void toast.error("Choose + Step on a field first.");
+    const next = updateRowSteps(tpl, activeIndex, selRow, [...selRow.steps, step]);
+    setTpl(next);
+    setSelection({ rowId: selRow.id, step: selRow.steps.length });
+    setPanel("step");
+  };
+  const changeStep = (step: PipelineStep) => {
+    if (!selRow || selection?.step === null || selection?.step === undefined) return;
+    const steps = selRow.steps.map((s, i) => (i === selection.step ? step : s));
+    setTpl(updateRowSteps(tpl, activeIndex, selRow, steps));
+  };
+  const moveSelectedStep = (to: number) => {
+    if (!selRow || selection?.step === null || selection?.step === undefined) return;
+    setTpl(updateRowSteps(tpl, activeIndex, selRow, moveStep(selRow.steps, selection.step, to)));
+    setSelection({ rowId: selRow.id, step: to });
+  };
+  const removeSelectedStep = () => {
+    if (!selRow || selection?.step === null || selection?.step === undefined) return;
+    const steps = selRow.steps.filter((_, i) => i !== selection.step);
+    setTpl(updateRowSteps(tpl, activeIndex, selRow, steps));
+    setSelection({ rowId: selRow.id, step: null });
+    setPanel(steps.length ? "add" : "field");
+  };
+  const removeSelectedRow = () => {
+    if (!selRow) return;
+    setTpl(setRowNode(tpl, activeIndex, selRow.kind, selRow.path, undefined));
+    setSelection(null);
+    setPanel("add");
+  };
+  const writePython = () => addStep({ fn: "python", code: "result = value" });
+
+  const doAddCall = (callNameNew: string) => {
+    if (!STEP_NAME_RE.test(callNameNew)) return void toast.error("Call names use letters, numbers and _ and start with a letter or _.");
+    if (allCalls.some((c) => callName(c) === callNameNew)) return void toast.error("That call name is already used.");
+    setTpl(addCall(tpl, callNameNew));
+    setActive(allCalls.length);
+    setSelection(null);
+    setPanel("settings");
+  };
+  const doRenameCall = (index: number, newName: string) => {
+    const old = callName(allCalls[index]);
+    if (newName === old) return;
+    if (!STEP_NAME_RE.test(newName)) return void toast.error("Call names use letters, numbers and _ and start with a letter or _.");
+    if (allCalls.some((c, i) => i !== index && callName(c) === newName)) return void toast.error("That call name is already used.");
+    const readers = callsReading(tpl, old);
+    if (readers.length) return void toast.error(`${readers.join(", ")} read the response of "${old}"; change those fields first.`);
+    setTpl(renameCall(tpl, index, newName));
+  };
+  const doRemoveCall = (index: number) => {
+    const old = callName(allCalls[index]);
+    const readers = callsReading(tpl, old);
+    if (readers.length) return void toast.error(`${readers.join(", ")} read the response of "${old}"; change those fields first.`);
+    try {
+      setTpl(removeCall(tpl, index));
+      setActive((a) => Math.max(0, a > index ? a - 1 : Math.min(a, allCalls.length - 2)));
+      setSelection(null);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  /* ---------------------------------------------------------- sampling */
+
+  const applySample = (sample: SampleResponse, filename: string) => {
+    const type = sample.format === "ndjson" ? "json" : sample.format;
+    setTpl(applySampleColumns(tpl, sample.columns, ["csv", "json", "xml"].includes(type) ? type : undefined));
+    setDryRunRows(JSON.stringify(sample.rows.slice(0, PREVIEW_ROWS), null, 2));
+    setRecordIdx(0);
     setSampleSummary({ filename, format: sample.format, rowCount: sample.row_count, truncated: sample.truncated });
-  }, [sourceType, changeSourceType]);
-
+    toast.success(`Loaded ${sample.columns.length} columns from ${filename}${sample.truncated ? " (sample truncated)" : ""}`);
+  };
   const sample = useMutation({
     mutationFn: async (file: File) => {
       const format = sniffFormat(file.name);
       if (!format) throw new Error("Unsupported file type. Use .csv, .json, .ndjson, or .xml");
       const form = new FormData();
       form.append("file", file);
-      const uploadRes = await fetch("/api/files", {
-        method: "POST",
-        headers: { authorization: `Bearer ${getToken() ?? ""}` },
-        body: form
-      });
+      const uploadRes = await fetch("/api/files", { method: "POST", headers: { authorization: `Bearer ${getToken() ?? ""}` }, body: form });
       if (!uploadRes.ok) throw new Error(`upload failed: ${await uploadRes.text()}`);
       const { source_ref } = (await uploadRes.json()) as { source_ref: { bucket: string; key: string } };
-      return apiFetch<SampleResponse>("/files/sample", {
+      const res = await apiFetch<SampleResponse>("/files/sample", {
         method: "POST",
         body: JSON.stringify({ bucket: source_ref.bucket, key: source_ref.key, format, rows: 25 })
-      }).then((res) => ({ res, filename: file.name }));
+      });
+      return { res, filename: file.name };
     },
     onSuccess: ({ res, filename }) => {
-      const existing = srcNodes.filter((n) => n.id !== "src:__hint").length;
-      if (existing > 0) {
-        setDialog({ kind: "confirm-sample", sample: res, filename, existing });
-        return;
-      }
-      applySample(res, filename);
-      toast.success(
-        `Loaded ${res.columns.length} columns from ${filename}` + (res.truncated ? " (sample truncated)" : "")
-      );
+      if (sourceFields(tpl).length > 0) setDialog({ kind: "confirm-sample", sample: res, filename });
+      else applySample(res, filename);
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
+    onError: (err) => toast.error(errorMessage(err))
   });
 
-  const onSampleFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) sample.mutate(file);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
-  const addSourceField = (name: string) => {
-    const id = nodeIdFor("src", name);
-    if (srcNodes.some((n) => n.id === id)) return void toast.error("Field already exists");
-    setSrcNodes((ns) => [...ns, makeFieldNode("src", name, ns.length, { label: name, fieldType: "string" })]);
-  };
-
-  const addTargetKey = (kind: TargetKind, name: string) => {
-    const decorate =
-      kind === "path" ? (n: string) => `{${n}}` : kind === "query" ? (n: string) => `?${n}` : undefined;
-    const id = nodeIdFor(kind, name);
-    if (step.nodes.some((n) => n.id === id)) return void toast.error("Key already exists");
-    if (kind === "dst") {
-      const problem = bodyKeyProblem(name, bodyKeys(step));
-      if (problem) return void toast.error(problem);
-    }
-    const idx = step.nodes.filter((n) => kindOfNode(n.id) === kind).length;
-    updateStep(active, (s) => ({
-      ...s,
-      nodes: [...s.nodes, makeFieldNode(kind, name, idx, { label: decorate ? decorate(name) : name })]
-    }));
-  };
-
-  const addResponseRef = (stepName: string, path: string) => {
-    if (active === 0) return void toast.error("Response refs are only available from step 2 onward");
-    const earlier = steps.slice(0, active).map((s) => s.name);
-    if (!earlier.includes(stepName)) return void toast.error(`"${stepName}" is not an earlier step`);
-    if (!path.startsWith("$")) return void toast.error("JSONPath must start with $");
-    const id = respNodeId(stepName, path);
-    if (step.nodes.some((n) => n.id === id)) return void toast.error("Reference already exists");
-    const respCount = step.nodes.filter((n) => n.id.startsWith("resp:")).length;
-    updateStep(active, (s) => ({
-      ...s,
-      nodes: [...s.nodes, makeRespNode(stepName, path, srcNodes.length + respCount)]
-    }));
-  };
-
-  const addStep = (name: string) => {
-    if (!STEP_NAME_RE.test(name)) return void toast.error("Step names must match [A-Za-z_][A-Za-z0-9_]*");
-    if (steps.some((s) => s.name === name)) return void toast.error("Step name already used");
-    setSteps((ss) => [...ss, { name, nodes: [], edges: [], url: "", method: "POST", responseSchema: null }]);
-    setActive(steps.length);
-  };
-
-  const removeStep = (idx: number) => {
-    if (steps.length === 1) return void toast.error("A template needs at least one step");
-    const name = steps[idx].name;
-    const referenced = steps.some(
-      (s, i) => i !== idx && s.nodes.some((n) => parseRespNode(n.id)?.step === name)
-    );
-    if (referenced) return void toast.error(`Later steps reference "${name}"'s response; remove those refs first`);
-    setSteps((ss) => ss.filter((_, i) => i !== idx));
-    setActive((a) => Math.max(0, a > idx ? a - 1 : Math.min(a, steps.length - 2)));
-  };
-
-  const renameStep = (idx: number, newName: string) => {
-    if (!STEP_NAME_RE.test(newName)) return void toast.error("Step names must match [A-Za-z_][A-Za-z0-9_]*");
-    const oldName = steps[idx].name;
-    if (newName === oldName) return;
-    if (steps.some((s, i) => i !== idx && s.name === newName)) {
-      return void toast.error("Step name already used");
-    }
-    const referenced = steps.some(
-      (s, i) => i !== idx && s.nodes.some((n) => parseRespNode(n.id)?.step === oldName)
-    );
-    if (referenced) {
-      return void toast.error(
-        `Later steps reference "${oldName}" via Response refs; update or remove those refs before renaming`
-      );
-    }
-    setSteps((ss) => ss.map((s, i) => (i === idx ? { ...s, name: newName } : s)));
-    toast.success(`Renamed step to ${newName}`);
-  };
-
-  const specsQ = useQuery({
-    queryKey: ["openapi-specs"],
-    queryFn: () => apiFetch<{ items: SpecSummary[] }>("/openapi-specs")
-  });
-  const opsQ = useQuery({
-    queryKey: ["openapi-operations", specId],
-    queryFn: () => apiFetch<{ items: Operation[] }>(`/openapi-specs/${specId}/operations`),
-    enabled: specId !== null
-  });
-
-  const importSpec = useMutation({
-    mutationFn: async ({ url, name }: { url: string; name: string }) =>
-      apiFetch<{ id: number; operation_count: number }>("/openapi-specs", {
-        method: "POST",
-        body: JSON.stringify({ name, url })
-      }),
-    onSuccess: (res) => {
-      toast.success(`Imported spec with ${res.operation_count} operations`);
-      client.invalidateQueries({ queryKey: ["openapi-specs"] });
-      setSpecId(res.id);
-      setDialog({ kind: "none" });
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
-  });
-
-  const applyOperation = () => {
-    const op = opsQ.data?.items.find((o) => o.operation_id === operationId);
-    if (!op) return void toast.error("Pick an operation first");
-    if (!op.url.startsWith("http://") && !op.url.startsWith("https://")) {
-      return void toast.error(
-        `Operation URL is not absolute: ${op.url}. Re-import the spec or set the URL manually.`
-      );
-    }
-    updateStep(active, (s) => {
-      const nodes = [...s.nodes];
-      const have = new Set(nodes.map((n) => n.id));
-      const push = (kind: TargetKind, name: string, decorate?: (n: string) => string) => {
-        const id = nodeIdFor(kind, name);
-        if (have.has(id)) return;
-        have.add(id);
-        const idx = nodes.filter((n) => kindOfNode(n.id) === kind).length;
-        nodes.push(makeFieldNode(kind, name, idx, { label: decorate ? decorate(name) : name }));
-      };
-      op.parameters.forEach((p) => {
-        if (p.in === "path") push("path", p.name, (n) => `{${n}}`);
-        else if (p.in === "query" && p.required) push("query", p.name, (n) => `?${n}`);
-      });
-      const props = Object.keys(op.request_schema?.properties ?? {});
-      const required = new Set(op.request_schema?.required ?? []);
-      [...props]
-        .sort((a, b) => Number(required.has(b)) - Number(required.has(a)))
-        .slice(0, 24)
-        .forEach((name) => push("dst", name));
-      return { ...s, url: op.url, method: op.method, nodes, responseSchema: op.response_schema ?? null };
-    });
-    toast.success(`Applied ${op.method} ${op.path} to step "${step.name}"`);
-  };
-
-  const suggest = useMutation({
-    mutationFn: async () => {
-      const columns = srcNodes
-        .filter((n) => n.id !== "src:__hint")
-        .map((n) => ({ name: bareName(n.id), type: n.data.fieldType ?? "string" }));
-      if (columns.length === 0) throw new Error("Add source fields (or sample a file) first");
-      let rows: unknown[] = [];
-      try {
-        rows = JSON.parse(dryRunRows);
-      } catch {
-        rows = [];
-      }
-      return apiFetch<{ template: TemplateSchema; model: string; redacted: boolean }>("/mapping-suggestions", {
-        method: "POST",
-        body: JSON.stringify({
-          columns,
-          sample_rows: rows,
-          spec_id: specId,
-          operation_id: operationId || null,
-          instructions: llmInstructions || null,
-          source_type: sourceType
-        })
-      });
-    },
-    onSuccess: (res) => {
-      const src = initSrcNodes(res.template).length;
-      setSrcNodes(initSrcNodes(res.template));
-      setSteps(schemaSteps(res.template).map((s) => initStepUI(s, src)));
-      setActive(0);
-      toast.success(`Applied suggestion from ${res.model}${res.redacted ? " (samples were PII-redacted)" : ""}`);
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
-  });
-
-  const templateJson = useMemo(
-    () => deriveTemplateJson(template, srcNodes, steps, { type: sourceType, options: sourceOptions }),
-    [template, srcNodes, steps, sourceType, sourceOptions]
-  );
-  // Compare the mapping that would be saved. Canvas layout events (node
-  // measurement and dragging) must not count, or Publish stays disabled.
-  const savedJson = useRef(JSON.stringify(templateJson));
-  const dirty = JSON.stringify(templateJson) !== savedJson.current;
-  const validationErrors = useMemo(() => {
-    const issues: string[] = [];
-    if (srcNodes.filter((node) => node.id !== "src:__hint").length === 0) issues.push("Add at least one source field.");
-    steps.forEach((item, index) => {
-      if (!/^https?:\/\//.test(item.url)) issues.push(`Step ${index + 1} (${item.name}) needs an absolute HTTP(S) destination URL.`);
-      const targets = item.nodes.filter((node) => ["dst", "path", "query", "hdr"].includes(kindOfNode(node.id) ?? ""));
-      if (targets.length === 0) issues.push(`Step ${index + 1} (${item.name}) has no destination fields.`);
-      if (targets.some((target) => !item.edges.some((edge) => edge.target === target.id))) issues.push(`Step ${index + 1} (${item.name}) has unmapped destination fields.`);
-      const keys = bodyKeys(item);
-      const clash = keys.map((key, i) => bodyKeyProblem(key, keys.slice(0, i))).find(Boolean);
-      if (clash) issues.push(`Step ${index + 1} (${item.name}): ${clash}`);
-    });
-    return issues;
-  }, [srcNodes, steps]);
+  /* ------------------------------------------------------ save/publish */
 
   const save = useMutation({
     mutationFn: async () =>
       apiFetch<{ id: number; version: number }>(`/rule-templates/${template.id}/versions`, {
         method: "POST",
-        body: JSON.stringify({ name: template.name, schema_json: templateJson })
+        body: JSON.stringify({ name: template.name, schema_json: tpl })
       }),
     onSuccess: (row) => {
       toast.success(`Saved as v${row.version} (draft). Publish it to use it in jobs.`);
       client.invalidateQueries({ queryKey: ["templates"] });
+      client.invalidateQueries({ queryKey: ["python-modules"] });
       router.replace(`/templates/${row.id}`);
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
+    onError: (err) => toast.error(errorMessage(err))
   });
-
+  const requestSave = () => {
+    const removed = removedDestinationKeys(loaded, tpl);
+    if (removed.length) setDialog({ kind: "confirm-save", removed });
+    else save.mutate();
+  };
   const publish = useMutation({
     mutationFn: async () => apiFetch(`/rule-templates/${template.id}/publish`, { method: "POST" }),
     onSuccess: () => {
@@ -674,556 +326,252 @@ function Designer({ template }: { template: Template }) {
       client.invalidateQueries({ queryKey: ["template", String(template.id)] });
       client.invalidateQueries({ queryKey: ["templates"] });
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
+    onError: (err) => toast.error(errorMessage(err))
   });
 
-  const targetPrompts: Record<TargetKind, { title: string; placeholder: string; hint: string }> = {
-    dst: {
-      title: "Add payload key",
-      placeholder: "contactEmail or data.contact.email",
-      hint: "Appears in the JSON request body. Dots nest it: data.contact.email is sent as {\"data\": {\"contact\": {\"email\": …}}}."
-    },
-    path: {
-      title: "Add path parameter",
-      placeholder: "userId",
-      hint: "Must match a {name} segment in the URL."
-    },
-    query: {
-      title: "Add query parameter",
-      placeholder: "region",
-      hint: "Appended to the URL as ?name=…"
-    },
-    hdr: {
-      title: "Add header",
-      placeholder: "X-Tenant-Id",
-      hint: "Sent as an HTTP request header."
-    }
-  };
+  /* ------------------------------------------------------------ status */
 
-  const earlierSteps = steps.slice(0, active).map((s) => s.name);
+  const passing = passingRecords(previewRows);
+  const status = previewing ? (
+    <span className="text-slate-500">Previewing…</span>
+  ) : problems.length ? (
+    <span className="text-amber-800">{problems.length} thing{problems.length === 1 ? "" : "s"} to fix · {problems[0]}</span>
+  ) : previewError ? (
+    <span className="text-rose-700" title={previewError}>Preview failed: {previewError}</span>
+  ) : !canEdit ? (
+    <span className="text-slate-500">Read-only</span>
+  ) : sampleRows.length === 0 ? (
+    <span className="text-slate-500">Sample a file to see values after each step</span>
+  ) : preview ? (
+    <span className={passing.pass === passing.total ? "font-semibold text-emerald-700" : "font-semibold text-rose-700"}>
+      {passing.pass === passing.total ? `All ${passing.total} sample records pass` : `${passing.pass} of ${passing.total} sample records pass`}
+    </span>
+  ) : null;
+
+  const tabs: { id: PanelId; label: string; disabled?: boolean }[] = [
+    { id: "step", label: "Step", disabled: !selStep },
+    { id: "add", label: "Add a transformation" },
+    { id: "field", label: "Field", disabled: !selRow },
+    { id: "settings", label: "Settings" },
+    { id: "preview", label: "Preview" }
+  ];
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={template.name}
-        description="Map source fields into one or more ordered destination calls. Save changes as a new draft version, then publish that version for jobs and schedules."
-        eyebrow={<Breadcrumbs items={[{ label: "Templates", href: "/templates" }, { label: template.name }]} />}
-        actions={<>
-          <Badge tone={template.published ? "ok" : "warn"}>{template.published ? "published" : "draft"}</Badge>
-          <span className="text-sm text-slate-500">v{template.version}</span>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,.tsv,.json,.ndjson,.jsonl,.xml"
-            className="hidden"
-            onChange={onSampleFileChosen}
-          />
-          <Button variant="ghost" onClick={() => fileInputRef.current?.click()} disabled={sample.isPending}>
-            <FileUp className="mr-1.5 h-3.5 w-3.5" />
-            {sample.isPending ? "Sampling…" : "Sample file"}
-          </Button>
-          <Button variant="secondary" onClick={() => save.mutate()} disabled={save.isPending || !dirty || validationErrors.length > 0}>
-            {save.isPending ? "Saving…" : "Save new version"}
-          </Button>
-          <Button onClick={() => window.confirm(`Publish ${template.name} v${template.version}? Jobs and schedules can use it immediately.`) && publish.mutate()} disabled={publish.isPending || template.published || dirty || validationErrors.length > 0}>
-            {publish.isPending ? "Publishing…" : "Publish version"}
-          </Button>
-        </>}
-      />
-
-      {dirty ? <div className="rounded border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">You have unsaved changes. Save a new version before publishing.</div> : null}
-      {validationErrors.length ? (
-        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-          <div className="flex items-center gap-2 font-medium text-amber-950"><AlertTriangle className="h-4 w-4" />Resolve {validationErrors.length} validation issue{validationErrors.length === 1 ? "" : "s"}</div>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-900">{validationErrors.map((issue) => <li key={issue}>{issue}</li>)}</ul>
-        </div>
-      ) : null}
-
-      {sampleSummary ? (
-        <div className="flex items-center gap-2 text-xs text-slate-600">
-          <Badge tone={sampleSummary.truncated ? "warn" : "ok"}>{sampleSummary.format.toUpperCase()}</Badge>
-          <span>
-            Sampled {sampleSummary.rowCount} row{sampleSummary.rowCount === 1 ? "" : "s"} from{" "}
-            <code className="rounded bg-slate-100 px-1.5 py-0.5">{sampleSummary.filename}</code>
-            {sampleSummary.truncated ? " · file was larger than the 8 MiB sample window" : ""}
-          </span>
-        </div>
-      ) : null}
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        {/* Main mapper */}
-        <Card className="!p-0 overflow-hidden">
-          {/* Step tabs */}
-          <div
-            className="flex items-center gap-1 border-b border-slate-200 bg-white px-3 pt-3"
-            data-testid="step-tabs"
-          >
-            {steps.map((s, i) => (
-              <div key={s.name} className="flex items-center">
-                <button
-                  type="button"
-                  className={
-                    "rounded-t-lg px-3 py-2 text-sm font-medium transition " +
-                    (i === active
-                      ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200"
-                      : "text-slate-500 hover:bg-slate-50")
-                  }
-                  onClick={() => setActive(i)}
-                >
-                  <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-200 text-[11px] font-semibold text-slate-600">
-                    {i + 1}
-                  </span>
-                  {s.name}
-                </button>
-                <button
-                  type="button"
-                  className="mb-1 ml-0.5 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-brand-700"
-                  title={`Rename step ${s.name}`}
-                  onClick={() => setDialog({ kind: "rename-step", index: i })}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                {steps.length > 1 ? (
-                  <button
-                    type="button"
-                    className="mb-1 ml-0.5 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    title={`Remove step ${s.name}`}
-                    onClick={() => setDialog({ kind: "confirm-remove-step", index: i })}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-              </div>
-            ))}
-            <button
-              type="button"
-              className="mb-1 ml-1 inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm text-slate-500 hover:bg-slate-100"
-              onClick={() => setDialog({ kind: "add-step" })}
-              title="Add a chained call that can reference earlier responses"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Step
-            </button>
+    <FitPage
+      header={
+        <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <Breadcrumbs items={[{ label: "Templates", href: "/templates" }, { label: template.name }]} />
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="truncate text-2xl font-semibold tracking-tight text-slate-950">{template.name}</h1>
+              <Badge tone={template.published ? "ok" : "warn"}>
+                {template.published ? "published" : "draft"} v{template.version}
+                {dirty ? " · unsaved" : ""}
+              </Badge>
+            </div>
           </div>
-
-          {/* Palette */}
-          <div className="flex flex-wrap gap-1.5 border-b border-slate-100 bg-slate-50/80 px-3 py-2">
-            <Button variant="ghost" className="!bg-white !shadow-sm ring-1 ring-slate-200" onClick={() => setDialog({ kind: "add-source" })}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> Source
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600" title={sampleSummary ? `${sampleSummary.rowCount} rows in ${sampleSummary.filename}` : undefined}>
+              {sampleSummary ? `Sample: ${sampleSummary.filename}` : "Sample rows"} · record <strong className="text-slate-900">{sampleRows.length ? Math.min(recordIdx, sampleRows.length - 1) + 1 : 0}</strong> of {sampleRows.length}
+            </span>
+            <Button variant="secondary" size="sm" aria-label="Previous sample record" disabled={recordIdx <= 0} onClick={() => setRecordIdx((i) => Math.max(0, i - 1))}>
+              <ChevronLeft className="h-4 w-4" aria-hidden />
             </Button>
-            <Button variant="ghost" className="!bg-white !shadow-sm ring-1 ring-slate-200" onClick={() => setDialog({ kind: "add-target", targetKind: "dst" })}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> Body field
+            <Button variant="secondary" size="sm" aria-label="Next sample record" disabled={recordIdx >= sampleRows.length - 1} onClick={() => setRecordIdx((i) => Math.min(sampleRows.length - 1, i + 1))}>
+              <ChevronRight className="h-4 w-4" aria-hidden />
             </Button>
-            <Button variant="ghost" className="!bg-white !shadow-sm ring-1 ring-slate-200" onClick={() => setDialog({ kind: "add-target", targetKind: "path" })}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> Path
+            <input ref={fileInputRef} type="file" accept=".csv,.tsv,.json,.ndjson,.jsonl,.xml" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) sample.mutate(f); e.target.value = ""; }} />
+            <Button variant="secondary" onClick={() => fileInputRef.current?.click()} disabled={sample.isPending}>
+              <FileUp className="h-3.5 w-3.5" aria-hidden />
+              {sample.isPending ? "Sampling…" : "Sample file"}
             </Button>
-            <Button variant="ghost" className="!bg-white !shadow-sm ring-1 ring-slate-200" onClick={() => setDialog({ kind: "add-target", targetKind: "query" })}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> Query
-            </Button>
-            <Button variant="ghost" className="!bg-white !shadow-sm ring-1 ring-slate-200" onClick={() => setDialog({ kind: "add-target", targetKind: "hdr" })}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> Header
-            </Button>
-            {active > 0 ? (
+            {canEdit ? (
+              <Button variant="secondary" onClick={requestSave} disabled={save.isPending || !dirty || problems.length > 0} title={problems[0]}>
+                {save.isPending ? "Saving…" : "Save version"}
+              </Button>
+            ) : null}
+            {canPublish ? (
               <Button
-                variant="ghost"
-                className="!bg-emerald-50 !text-emerald-800 !shadow-sm ring-1 ring-emerald-200"
-                onClick={() => {
-                  setRespStep(earlierSteps[earlierSteps.length - 1] ?? "");
-                  setRespPath("$.id");
-                  setDialog({ kind: "add-resp" });
-                }}
+                onClick={() => window.confirm(`Publish ${template.name} v${template.version}? Jobs and schedules can use it immediately.`) && publish.mutate()}
+                disabled={publish.isPending || template.published || dirty || problems.length > 0}
+                title={dirty ? "Save the version first" : undefined}
               >
-                <Plus className="mr-1 h-3.5 w-3.5" /> Response ref
+                {publish.isPending ? "Publishing…" : "Publish"}
               </Button>
             ) : null}
           </div>
-
-          <div className="h-[640px]">
-            <p className="sr-only">Connect a source field to a destination field using the mapping canvas. The mapping list below provides a text summary.</p>
-            <MappingCanvas
-              resetKey={`${active}:${step.name}`}
-              srcNodes={srcNodes}
-              stepNodes={step.nodes}
-              edges={step.edges}
-              onSrcNodesChange={setSrcNodes}
-              onStepNodesChange={(nodes) => updateStep(active, { nodes })}
-              onEdgesChange={(edges) => updateStep(active, { edges })}
-            />
-          </div>
-
-          <div className="border-t border-slate-200 bg-white p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-800">
-                Mappings
-                <span className="ml-2 text-xs font-normal text-slate-500">
-                  {mappingRows.length} connection{mappingRows.length === 1 ? "" : "s"}
-                </span>
-              </h3>
-            </div>
-            <MappingList
-              rows={mappingRows}
-              onRemove={(edgeId) =>
-                updateStep(active, (s) => ({ ...s, edges: s.edges.filter((e) => e.id !== edgeId) }))
-              }
-            />
-          </div>
-        </Card>
-
-        {/* Side panel */}
-        <div className="space-y-4">
-          <Card>
-            <h3 className="mb-3 text-sm font-semibold text-slate-900">Source file</h3>
-            <label htmlFor="source-type" className="mb-1 block text-xs font-medium text-slate-600">File type</label>
-            <select
-              id="source-type"
-              className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-              value={sourceType}
-              onChange={(e) => changeSourceType(e.target.value)}
-            >
-              {SOURCE_TYPES.some((t) => t.value === sourceType) ? null : <option value={sourceType}>{sourceType}</option>}
-              {SOURCE_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>{t.label}</option>
-              ))}
-            </select>
-            {sourceType === "xml" ? (
-              <>
-                <label htmlFor="record-tag" className="mb-1 mt-3 block text-xs font-medium text-slate-600">Record tag</label>
-                <Input
-                  id="record-tag"
-                  value={typeof sourceOptions.recordTag === "string" ? sourceOptions.recordTag : ""}
-                  onChange={(e) => {
-                    const next = { ...sourceOptions };
-                    delete next.recordTag;
-                    if (e.target.value.trim()) next.recordTag = e.target.value.trim();
-                    setSourceOptions(next);
-                  }}
-                  placeholder="record"
-                />
-              </>
-            ) : null}
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              Jobs only accept files of this type. Sampling a file sets it for you.
-              {sourceType === "xml" ? " Each element with the record tag is one row." : ""}
-            </p>
-          </Card>
-
-          <Card>
-            <h3 className="mb-3 text-sm font-semibold text-slate-900">
-              Destination
-              <span className="ml-1.5 font-normal text-slate-500">· {step.name}</span>
-            </h3>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Method</label>
-            <select
-              className="mb-3 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-              value={step.method}
-              onChange={(e) => updateStep(active, { method: e.target.value })}
-            >
-              {["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-            <label className="mb-1 block text-xs font-medium text-slate-600">URL</label>
-            <Input
-              value={step.url}
-              onChange={(e) => updateStep(active, { url: e.target.value })}
-              placeholder="https://api.example.com/v1/resource"
-            />
-            <label className="mb-1 mt-3 block text-xs font-medium text-slate-600">
-              On failure
-            </label>
-            <select
-              className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
-              value={step.onFailure ?? "stop"}
-              onChange={(e) =>
-                updateStep(active, {
-                  onFailure: e.target.value === "continue" ? "continue" : "stop"
-                })
-              }
-            >
-              <option value="stop">Stop chain (default)</option>
-              <option value="continue">Continue to next steps</option>
-            </select>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              Applies after this step definitively fails (4xx or retries exhausted). The row is still
-              marked failed if any step failed.
-            </p>
-          </Card>
-
-          <Card>
-            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-              <Wand2 className="h-4 w-4 text-brand-600" />
-              OpenAPI operation
-            </h3>
-            <div className="space-y-2">
-              <div className="flex gap-2">
-                <select
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm"
-                  value={specId ?? ""}
-                  onChange={(e) => {
-                    setSpecId(e.target.value ? Number(e.target.value) : null);
-                    setOperationId("");
-                  }}
-                >
-                  <option value="">— pick a spec —</option>
-                  {(specsQ.data?.items ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setImportUrl("");
-                    setImportName("");
-                    setDialog({ kind: "import-spec", stage: "url" });
-                  }}
-                  disabled={importSpec.isPending}
-                >
-                  Import…
-                </Button>
-              </div>
-              {specId !== null ? (
-                <select
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm"
-                  value={operationId}
-                  onChange={(e) => setOperationId(e.target.value)}
-                >
-                  <option value="">— pick an operation —</option>
-                  {(opsQ.data?.items ?? []).map((o) => (
-                    <option key={o.operation_id} value={o.operation_id}>
-                      {o.method} {o.path}
-                      {o.summary ? ` — ${o.summary}` : ""}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              <Button className="w-full" onClick={applyOperation} disabled={!operationId}>
-                Apply to “{step.name}”
-              </Button>
-              <p className="text-xs leading-relaxed text-slate-500">
-                Fills URL, method, body keys, and path/query params from the operation schema.
-              </p>
-            </div>
-          </Card>
-
-          <Card>
-            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-              <Sparkles className="h-4 w-4 text-amber-500" />
-              AI mapping
-            </h3>
-            <Textarea
-              rows={3}
-              placeholder='Optional guidance, e.g. "create the contact first, then attach the address"'
-              value={llmInstructions}
-              onChange={(e) => setLlmInstructions(e.target.value)}
-            />
-            <Button className="mt-2 w-full" onClick={() => suggest.mutate()} disabled={suggest.isPending}>
-              {suggest.isPending ? "Thinking…" : "Suggest mapping"}
-            </Button>
-            <p className="mt-2 text-xs leading-relaxed text-slate-500">
-              Uses your org LLM + sample rows (PII-redacted). Review and dry-run before publishing.
-            </p>
-          </Card>
-
-          <details className="group rounded-lg border border-slate-200 bg-white shadow-sm">
-            <summary className="flex cursor-pointer list-none items-center justify-between p-4 text-sm font-semibold text-slate-900">Advanced template JSON <ChevronDown className="h-4 w-4 transition group-open:rotate-180" /></summary>
-            <div className="border-t border-slate-100 p-3">
-            <MonacoEditor theme="vs-dark"
-              height="180px"
-              language="json"
-              value={JSON.stringify(templateJson, null, 2)}
-              options={{ readOnly: true, minimap: { enabled: false }, fontSize: 11, scrollBeyondLastLine: false }}
-            />
-            <p className="mt-2 text-xs text-slate-500">Read-only representation generated from the visual designer.</p>
-            </div>
-          </details>
-
-          <PreviewPanel
-            templateId={template.id}
-            template={templateJson}
-            stepNames={steps.map((s) => s.name)}
-            rows={dryRunRows}
-            onRowsChange={setDryRunRows}
-          />
         </div>
+      }
+    >
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_380px] min-[1400px]:grid-cols-[minmax(0,1fr)_420px]">
+        <Panel bodyClassName="flex flex-col" className="min-h-[320px]">
+          <Tabs
+            tabs={allCalls.map((c, i) => ({ id: String(i), label: `${i + 1} · ${callName(c)}` }))}
+            value={String(activeIndex)}
+            onChange={(id) => {
+              setActive(Number(id));
+              setSelection(null);
+              setPanel("add");
+            }}
+            trailing={
+              <>
+                {canEdit ? <button type="button" className="text-[13px] text-brand-700 hover:underline" onClick={() => setDialog({ kind: "add-call" })}>+ Call</button> : null}
+                <span className="truncate text-xs text-slate-500" title={String(call.destination && (call.destination as Record<string, unknown>).url)}>
+                  {String((call.destination as Record<string, unknown> | undefined)?.method ?? "POST")} {String((call.destination as Record<string, unknown> | undefined)?.url ?? "") || "no URL yet"}
+                </span>
+              </>
+            }
+          />
+          <PipelineRows
+            tpl={tpl}
+            call={name}
+            rows={rows}
+            record={record}
+            previewRow={previewRow}
+            selection={selection}
+            canEdit={canEdit}
+            onSelectRow={selectRow}
+            onSelectStep={selectStep}
+            onAddStep={startAddStep}
+            onMapField={() => setDialog({ kind: "map-field" })}
+            status={status}
+          />
+        </Panel>
+
+        <Panel bodyClassName="flex flex-col" className="min-h-[320px]">
+          <Tabs tabs={tabs} value={shownPanel} onChange={(id) => setPanel(id as PanelId)} />
+          {shownPanel === "step" && selRow && selStep && selection?.step !== null && selection?.step !== undefined ? (
+            <StepPanel
+              key={`${selRow.id}:${selection.step}`}
+              row={selRow}
+              index={selection.step}
+              step={selStep}
+              stepCount={selRow.steps.length}
+              call={name}
+              previewRows={previewRows}
+              canEdit={canEdit}
+              onChange={changeStep}
+              onMove={moveSelectedStep}
+              onRemove={removeSelectedStep}
+            />
+          ) : null}
+          {shownPanel === "add" ? (
+            <LibraryPanel
+              row={selRow && selRow.canHaveSteps ? selRow : null}
+              canEdit={canEdit}
+              canManage={canManageLibrary}
+              onAdd={addStep}
+              onImport={() => setDialog({ kind: "import-module" })}
+              onWritePython={writePython}
+            />
+          ) : null}
+          {shownPanel === "field" && selRow ? (
+            <FieldPanel key={selRow.id} tpl={tpl} callIndex={activeIndex} row={selRow} record={record} canEdit={canEdit} onChange={setTpl} onRemove={removeSelectedRow} />
+          ) : null}
+          {shownPanel === "settings" ? (
+            <SettingsPanel
+              tpl={tpl}
+              active={activeIndex}
+              canEdit={canEdit}
+              problems={problems}
+              sampleRowsText={dryRunRows}
+              onChange={setTpl}
+              onAddCall={() => setDialog({ kind: "add-call" })}
+              onRenameCall={(index) => setDialog({ kind: "rename-call", index })}
+              onRemoveCall={(index) => setDialog({ kind: "confirm-remove-call", index })}
+            />
+          ) : null}
+          {shownPanel === "preview" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <PreviewPanel
+                bare
+                templateId={template.id}
+                template={tpl}
+                stepNames={allCalls.map(callName)}
+                rows={dryRunRows}
+                onRowsChange={(text) => {
+                  setDryRunRows(text);
+                  setRecordIdx(0);
+                }}
+                responses={responses}
+                onResponsesChange={setResponses}
+                onResult={setPreview}
+              />
+            </div>
+          ) : null}
+        </Panel>
       </div>
 
-      {/* Dialogs */}
-      <AddFieldDialog
-        open={dialog.kind === "add-source"}
-        title="Add source field"
-        description="A column from your CSV/JSON/XML input."
-        placeholder="email"
+      <MapFieldDialog
+        open={dialog.kind === "map-field"}
+        call={call}
+        fields={sourceFieldNames(tpl)}
         onClose={() => setDialog({ kind: "none" })}
-        onSubmit={addSourceField}
+        onSubmit={(kind, path, node) => {
+          setTpl(setRowNode(tpl, activeIndex, kind, path, node));
+          setSelection({ rowId: `${kind}:${kind === "body" ? JSON.stringify(path) : path[0]}`, step: null });
+          setPanel(kind === "body" ? "add" : "field");
+        }}
       />
-
-      {dialog.kind === "add-target" ? (
-        <AddFieldDialog
-          open
-          title={targetPrompts[dialog.targetKind].title}
-          description={targetPrompts[dialog.targetKind].hint}
-          placeholder={targetPrompts[dialog.targetKind].placeholder}
-          onClose={() => setDialog({ kind: "none" })}
-          onSubmit={(name) => addTargetKey(dialog.targetKind, name)}
-        />
-      ) : null}
-
       <AddFieldDialog
-        open={dialog.kind === "add-step"}
-        title="Add step"
-        description="Chained API call that can reference earlier step responses."
-        label="Step name"
-        placeholder={`step${steps.length + 1}`}
-        defaultValue={`step${steps.length + 1}`}
+        open={dialog.kind === "add-call"}
+        title="Add a call"
+        description="A further request per record; it can read the responses of earlier calls."
+        label="Call name"
+        placeholder={`call${allCalls.length + 1}`}
+        defaultValue={`call${allCalls.length + 1}`}
         hint="Letters, numbers, underscore. Must start with a letter or _."
-        validate={(v) => (STEP_NAME_RE.test(v) ? null : "Invalid step name")}
+        validate={(v) => (STEP_NAME_RE.test(v) ? null : "Invalid call name")}
         onClose={() => setDialog({ kind: "none" })}
-        onSubmit={addStep}
+        onSubmit={doAddCall}
       />
-
-      {dialog.kind === "rename-step" ? (
+      {dialog.kind === "rename-call" ? (
         <AddFieldDialog
           open
-          title="Rename step"
-          description="Must stay unique. Remove Response refs that point at the old name first."
-          label="Step name"
-          defaultValue={steps[dialog.index]?.name ?? ""}
+          title="Rename call"
+          label="Call name"
+          defaultValue={callName(allCalls[dialog.index])}
           hint="Letters, numbers, underscore. Must start with a letter or _."
-          validate={(v) => (STEP_NAME_RE.test(v) ? null : "Invalid step name")}
-          onClose={() => setDialog({ kind: "none" })}
-          onSubmit={(name) => renameStep(dialog.index, name)}
+          validate={(v) => (STEP_NAME_RE.test(v) ? null : "Invalid call name")}
           submitLabel="Rename"
-        />
-      ) : null}
-
-      <Dialog
-        open={dialog.kind === "add-resp"}
-        title="Add response reference"
-        description="Pull a value from an earlier step's JSON response."
-        onClose={() => setDialog({ kind: "none" })}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setDialog({ kind: "none" })}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                addResponseRef(respStep, respPath);
-                setDialog({ kind: "none" });
-              }}
-            >
-              Add
-            </Button>
-          </>
-        }
-      >
-        <label className="block text-xs font-medium text-slate-600">Earlier step</label>
-        <select
-          className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm"
-          value={respStep}
-          onChange={(e) => setRespStep(e.target.value)}
-        >
-          {earlierSteps.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-        <label className="block text-xs font-medium text-slate-600">JSONPath</label>
-        <Input value={respPath} onChange={(e) => setRespPath(e.target.value)} placeholder="$.id" />
-      </Dialog>
-
-      <Dialog
-        open={dialog.kind === "import-spec" && dialog.stage === "url"}
-        title="Import OpenAPI spec"
-        description="Paste a public OpenAPI 3.x JSON URL."
-        onClose={() => setDialog({ kind: "none" })}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setDialog({ kind: "none" })}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                if (!importUrl.trim()) return;
-                try {
-                  const host = new URL(importUrl).hostname;
-                  setImportName(host);
-                } catch {
-                  setImportName("imported-spec");
-                }
-                setDialog({ kind: "import-spec", stage: "name", url: importUrl.trim() });
-              }}
-            >
-              Next
-            </Button>
-          </>
-        }
-      >
-        <label className="block text-xs font-medium text-slate-600">Spec URL</label>
-        <Input
-          value={importUrl}
-          onChange={(e) => setImportUrl(e.target.value)}
-          placeholder="https://petstore3.swagger.io/api/v3/openapi.json"
-        />
-      </Dialog>
-
-      <Dialog
-        open={dialog.kind === "import-spec" && dialog.stage === "name"}
-        title="Name this spec"
-        onClose={() => setDialog({ kind: "none" })}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setDialog({ kind: "import-spec", stage: "url" })}>
-              Back
-            </Button>
-            <Button
-              disabled={importSpec.isPending || !importName.trim()}
-              onClick={() =>
-                importSpec.mutate({
-                  url: (dialog.kind === "import-spec" && dialog.url) || importUrl,
-                  name: importName.trim()
-                })
-              }
-            >
-              {importSpec.isPending ? "Importing…" : "Import"}
-            </Button>
-          </>
-        }
-      >
-        <label className="block text-xs font-medium text-slate-600">Display name</label>
-        <Input value={importName} onChange={(e) => setImportName(e.target.value)} />
-      </Dialog>
-
-      {dialog.kind === "confirm-sample" ? (
-        <ConfirmDialog
-          open
-          title="Replace source fields?"
-          description={`Replace ${dialog.existing} existing source field${dialog.existing === 1 ? "" : "s"} with ${dialog.sample.columns.length} columns from ${dialog.filename}? Mapping edges to removed fields will be dropped.`}
-          confirmLabel="Replace"
-          danger
           onClose={() => setDialog({ kind: "none" })}
-          onConfirm={() => {
-            applySample(dialog.sample, dialog.filename);
-            toast.success(`Loaded ${dialog.sample.columns.length} columns from ${dialog.filename}`);
-          }}
+          onSubmit={(v) => doRenameCall(dialog.index, v)}
         />
       ) : null}
-
-      {dialog.kind === "confirm-remove-step" ? (
+      {dialog.kind === "confirm-remove-call" ? (
         <ConfirmDialog
           open
-          title={`Remove step “${steps[dialog.index]?.name}”?`}
-          description="Its mappings will be deleted. This cannot be undone."
+          title={`Remove call “${callName(allCalls[dialog.index])}”?`}
+          description="Its mapped fields and transformations are deleted from this draft."
           confirmLabel="Remove"
           danger
           onClose={() => setDialog({ kind: "none" })}
-          onConfirm={() => removeStep(dialog.index)}
+          onConfirm={() => doRemoveCall(dialog.index)}
         />
       ) : null}
-    </div>
+      {dialog.kind === "confirm-sample" ? (
+        <ConfirmDialog
+          open
+          title="Replace the source fields?"
+          description={`Replace ${sourceFields(tpl).length} source field${sourceFields(tpl).length === 1 ? "" : "s"} with the ${dialog.sample.columns.length} columns of ${dialog.filename}? Mapped fields are kept; any that read a column the file does not have are flagged.`}
+          confirmLabel="Replace"
+          onClose={() => setDialog({ kind: "none" })}
+          onConfirm={() => applySample(dialog.sample, dialog.filename)}
+        />
+      ) : null}
+      {dialog.kind === "confirm-save" ? (
+        <ConfirmDialog
+          open
+          title="Save without these destination settings?"
+          description={`This version drops settings the loaded version had: ${dialog.removed.join(", ")}. Save anyway?`}
+          confirmLabel="Save anyway"
+          danger
+          onClose={() => setDialog({ kind: "none" })}
+          onConfirm={() => save.mutate()}
+        />
+      ) : null}
+      <ImportModuleDialog open={dialog.kind === "import-module"} onClose={() => setDialog({ kind: "none" })} />
+    </FitPage>
   );
 }
 
@@ -1235,5 +583,5 @@ export default function TemplatePage({ params }: { params: { id: string } }) {
   if (isLoading) return <LoadingState label="Loading template designer" />;
   if (error) return <ErrorState error={error} />;
   if (!data) return null;
-  return <Designer template={data} />;
+  return <Designer key={data.id} template={data} />;
 }
