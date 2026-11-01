@@ -42,6 +42,16 @@ type Config struct {
 	// be unchanged before its workflow is checked.
 	ReconcileInterval   time.Duration
 	ReconcileStaleAfter time.Duration
+
+	// Row chunks (DEF-012): RowChunks lets runs process rows in
+	// ProcessRowChunk activities; RowChunksMaxActive bounds the chunks of
+	// one run in flight; RowChunksPerWorker is this process's activity
+	// slots on the chunk task queue; RowChunkRowSlots bounds the rows this
+	// process runs at once across chunks.
+	RowChunks          bool
+	RowChunksMaxActive int
+	RowChunksPerWorker int
+	RowChunkRowSlots   int
 }
 
 func Load() (Config, error) {
@@ -99,6 +109,25 @@ func Load() (Config, error) {
 	}
 	if cfg.ReconcileStaleAfter, err = time.ParseDuration(getenv("RECONCILE_STALE_AFTER", "5m")); err != nil || cfg.ReconcileStaleAfter <= 0 {
 		return cfg, errors.New("RECONCILE_STALE_AFTER must be a positive duration")
+	}
+
+	switch getenv("ROW_CHUNKS", "on") {
+	case "on", "true":
+		cfg.RowChunks = true
+	case "off", "false":
+	default:
+		return cfg, errors.New("ROW_CHUNKS must be on or off")
+	}
+	if cfg.RowChunksMaxActive, err = strconv.Atoi(getenv("ROW_CHUNKS_MAX_ACTIVE", "8")); err != nil ||
+		cfg.RowChunksMaxActive <= 0 || cfg.RowChunksMaxActive > 64 {
+		return cfg, errors.New("ROW_CHUNKS_MAX_ACTIVE must be an integer from 1 to 64")
+	}
+	if cfg.RowChunksPerWorker, err = strconv.Atoi(getenv("ROW_CHUNKS_PER_WORKER", "16")); err != nil ||
+		cfg.RowChunksPerWorker <= 0 || cfg.RowChunksPerWorker > 256 {
+		return cfg, errors.New("ROW_CHUNKS_PER_WORKER must be an integer from 1 to 256")
+	}
+	if cfg.RowChunkRowSlots, err = strconv.Atoi(getenv("ROW_CHUNK_ROW_SLOTS", "256")); err != nil || cfg.RowChunkRowSlots < 0 {
+		return cfg, errors.New("ROW_CHUNK_ROW_SLOTS must be a non-negative integer (0 = no worker-wide limit)")
 	}
 	return cfg, nil
 }

@@ -37,6 +37,9 @@ type Checkpoint struct {
 	Processed    int64 `json:"processed"`
 	Failed       int64 `json:"failed"`
 	Unresolved   int64 `json:"unresolved,omitempty"`
+	// Chunks carries the job's chunk counters and workers across runs
+	// (DEF-008/DEF-012). Absent in checkpoints written before them.
+	Chunks *ChunkCheckpoint `json:"chunks,omitempty"`
 }
 
 func (c Checkpoint) validate() error {

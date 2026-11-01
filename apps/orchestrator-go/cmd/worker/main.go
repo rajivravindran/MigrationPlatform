@@ -111,7 +111,13 @@ func main() {
 		MaxResponseBytes: cfg.MaxResponseBytes,
 		LicenseCheckURL:  cfg.APIInternalURL + "/internal/license/authorize",
 		BridgeToken:      cfg.BridgeToken,
+		ChunkRowSlots:    cfg.RowChunkRowSlots,
 	}
+	if cfg.RowChunks {
+		deps.Chunking = &activities.RowChunking{Enabled: true, MaxActiveChunks: cfg.RowChunksMaxActive}
+	}
+	logger.Info("row chunks", "enabled", cfg.RowChunks, "maxActiveChunks", cfg.RowChunksMaxActive,
+		"chunksPerWorker", cfg.RowChunksPerWorker, "rowSlots", cfg.RowChunkRowSlots)
 	acts := activities.NewActivities(deps)
 	if cfg.AllowPrivateDestinations {
 		logger.Warn("ALLOW_PRIVATE_DESTINATIONS is enabled; SSRF egress guard is OFF (dev only)")
@@ -120,6 +126,11 @@ func main() {
 	w := worker.New(c, taskQueueMigration, worker.Options{
 		MaxConcurrentActivityExecutionSize: cfg.ActivityConcurrency,
 		WorkerStopTimeout:                  30 * time.Second,
+		// Activities always go through the shared task queue, so a job's
+		// row chunks are picked up by every worker, not handed back to the
+		// worker that holds the workflow (eager dispatch, when a server
+		// enables it). DEF-012.
+		DisableEagerActivities: true,
 	})
 
 	w.RegisterWorkflow(workflows.MigrationWorkflow)
@@ -210,16 +221,34 @@ func main() {
 	}
 	go reconciler.Run(ctx)
 
+	// Row chunks run on their own task queue with their own slots, so a
+	// job's chunks spread over every replica and never crowd out the
+	// control-plane activities above (DEF-012). The queue is polled even
+	// with ROW_CHUNKS=off: runs started while chunks were on finish the
+	// way they started.
+	wc := worker.New(c, activities.TaskQueueRowChunks, worker.Options{
+		MaxConcurrentActivityExecutionSize: cfg.RowChunksPerWorker,
+		WorkerStopTimeout:                  30 * time.Second,
+		DisableWorkflowWorker:              true,
+	})
+	wc.RegisterActivityWithOptions(acts.ProcessRowChunk, activities.RegisterOptions("ProcessRowChunk"))
+	if err := wc.Start(); err != nil {
+		logger.Error("row chunk worker failed to start", "err", err)
+		os.Exit(1)
+	}
+
 	go func() {
 		<-ctx.Done()
 		logger.Info("shutdown signal received; stopping worker")
 		w.Stop()
 	}()
 
-	logger.Info("worker starting", "taskQueue", taskQueueMigration)
+	logger.Info("worker starting", "taskQueue", taskQueueMigration, "chunkTaskQueue", activities.TaskQueueRowChunks)
 	if err := w.Run(worker.InterruptCh()); err != nil && !errors.Is(err, context.Canceled) {
+		wc.Stop()
 		logger.Error("worker exited with error", "err", err)
 		os.Exit(1)
 	}
+	wc.Stop()
 	logger.Info("worker stopped cleanly")
 }

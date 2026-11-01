@@ -181,7 +181,9 @@ func TestMigrationWorkflowContinuesAsNewFromCheckpoint(t *testing.T) {
 	next := continuedInput(t, env)
 	require.NotNil(t, next.Checkpoint)
 	require.Equal(t, Checkpoint{Version: 1, SourceVersion: "etag-1", Offset: connectors.Offset{Items: 500},
-		NextRowIndex: 500, Processed: 500}, *next.Checkpoint)
+		NextRowIndex: 500, Processed: 500,
+		// One 500-row batch processed in the workflow, reported as a chunk.
+		Chunks: &ChunkCheckpoint{Created: 1, Done: 1, RowsDispatched: 500}}, *next.Checkpoint)
 	require.EqualValues(t, 7, next.RuleTemplateVersion, "the loaded template version is pinned")
 
 	env2 := newPagedEnv(t, src, false)

@@ -96,6 +96,14 @@ type CallEndpointOutput struct {
 }
 
 func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (CallEndpointOutput, error) {
+	info := activity.GetInfo(ctx)
+	return a.callEndpoint(ctx, in, fmt.Sprintf("%s:%s:%d", info.WorkflowExecution.RunID, info.ActivityID, info.Attempt))
+}
+
+// callEndpoint is one attempt at one operation. attemptID names the attempt
+// in the ledger: CallEndpoint uses its activity attempt, a row chunk
+// (chunk.go) one id per call attempt inside the chunk activity.
+func (a *Activities) callEndpoint(ctx context.Context, in CallEndpointInput, attemptID string) (CallEndpointOutput, error) {
 	started := time.Now()
 	mode := in.DeliveryMode
 	if mode == "" {
@@ -121,9 +129,7 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 		return CallEndpointOutput{Error: err.Error()}, err
 	}
 
-	info := activity.GetInfo(ctx)
 	op := operationRef{JobID: in.JobID, RowIndex: in.RowIndex, StepIndex: in.StepIndex, StepName: in.StepName}
-	attemptID := fmt.Sprintf("%s:%s:%d", info.WorkflowExecution.RunID, info.ActivityID, info.Attempt)
 	begun, err := a.ledger.begin(ctx, beginInput{
 		Op: op, AttemptID: attemptID, OperationKey: in.IdempotencyKey,
 		Intent: attemptIntent{
