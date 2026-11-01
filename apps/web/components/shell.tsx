@@ -47,8 +47,7 @@ const ICONS: Record<NavItem["icon"], React.ComponentType<{ className?: string }>
   releases: Tag,
   activity: History,
   settings: Settings,
-  exceptions: ListChecks,
-  activity: History
+  exceptions: ListChecks
 };
 
 function Mark() {
