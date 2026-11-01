@@ -49,20 +49,43 @@ are implemented via Temporal **Schedules**.
 2. **Ingest**: 500-row batches. The connector streams from the registered
    source; a typed checkpoint (`offset`, `nextRowIndex`, totals, source
    version) is carried through continue-as-new when history grows.
-3. **There is no shard fan-out.** `ProcessShardWorkflow` is registered but
-   only calls `MigrationWorkflow`. One job is one workflow run at a time.
-   By default rows are processed one at a time, in source order.
-   A template may declare `execution: {"rows": "independent",
-   "maxParallelRows": N}` (N ≤ 64, default 4): then up to N rows of the
-   ingested chunk are in flight at once, each in its own workflow
-   coroutine (`workflows/parallel_rows.go`). Steps within a row stay
-   strictly ordered; operation identities, idempotency keys and attempt
-   ids are the same as in the sequential loop, so redelivery is resolved
-   by the operation ledger exactly as before. The checkpoint advances only
-   after the whole chunk returns; after the first error no further row is
-   dispatched and in-flight rows finish. The path is gated by
-   `workflow.GetVersion("parallel-independent-rows")`, consulted only for
-   templates that declare independence, so other histories are unchanged.
+3. **Row chunks (DEF-009 / DEF-012).** One job is one workflow run at a
+   time, but its rows are not processed by that workflow. Each ingested
+   batch (≤ 500 rows) is handed to one `ProcessRowChunk` activity on the
+   `migration-row-chunks` task queue, which every orchestrator replica
+   polls, so the chunks of one job spread over every worker and the
+   per-row Temporal round trips (one activity per call and per outcome)
+   become plain function calls inside the activity
+   (`activities/chunk.go`, `workflows/chunked_rows.go`). The workflow reads
+   the next batch while chunks run and records only one activity per
+   chunk, so its history stays bounded; before it continues as new it
+   drains every chunk it dispatched, so the checkpoint never skips or
+   repeats a row.
+   - Templates without `execution.rows = "independent"` keep strict source
+     order: one chunk at a time, one row in flight, each row's outcome
+     recorded before the next starts. Such a job uses one worker at a time.
+   - Templates that declare `execution: {"rows": "independent",
+     "maxParallelRows": N}` (N ≤ 64, default 4) run up to
+     `ROW_CHUNKS_MAX_ACTIVE` chunks at once, each with up to N rows in
+     flight; the coordinated destination quota (below) is the only rate
+     limiter.
+   - Operation identities, idempotency keys and the row/step attempt ids
+     are the same as in the per-row loop, so a chunk retried after worker
+     loss (heartbeat timeout) skips the rows the lost attempt recorded,
+     replays receipts for operations it sent and sends nothing twice (ADR
+     0003). A pause cancels the running chunks: no further row starts,
+     rows in flight finish, the rest run first after the resume.
+   - Templates whose payloads use `$py` stay on the per-row path inside
+     the workflow (`workflows/parallel_rows.go` for independent rows):
+     their expressions are evaluated on the Python task queue. So does a
+     deployment with `ROW_CHUNKS=off`, and every history recorded before
+     the change (`workflow.GetVersion("row-chunks")`, consulted only when
+     `LoadTemplate` reports chunks enabled).
+   - Live progress (DEF-008): the `job_rows` trigger keeps
+     `jobs.totals_json` counts exact per row (migration 0027); the
+     workflow writes `totals_json.execution` (mode, chunks created / active
+     / done / total, workers) at most every 2 s; the API's sampler reads
+     those counts for rate and ETA, never scanning `job_rows`.
    The legacy `concurrency` field is accepted and not enforced.
 4. **Per-row**:
    1. Template preprocess (if any) runs on the Python transform worker.
@@ -151,8 +174,12 @@ after 10 minutes idle.
 
 | Knob                               | Where                          | Default |
 | ---------------------------------- | ------------------------------ | ------- |
-| Ingest batch size                  | Workflow constant              | 500     |
-| Rows in flight per job             | Template `execution`           | 1 (sequential); 4 when `rows: independent`; max 64 |
+| Ingest batch size (= chunk size)   | Workflow constant              | 500     |
+| Rows in flight per chunk           | Template `execution`           | 1 (sequential); 4 when `rows: independent`; max 64 |
+| Row chunks                         | `ROW_CHUNKS`                   | `on` (`off`: rows run inside the workflow) |
+| Chunks of one job in flight        | `ROW_CHUNKS_MAX_ACTIVE`        | 8 (max 64; sequential templates always 1) |
+| Chunk activities per worker        | `ROW_CHUNKS_PER_WORKER`        | 16 (the `migration-row-chunks` queue's activity slots) |
+| Rows in flight per worker          | `ROW_CHUNK_ROW_SLOTS`          | 256 (0 = per-chunk limit only) |
 | Destination quota per account      | Template `destination.quota` (`key`, `requestsPerSecond`, `burst`) | deployment default |
 | Destination quota mode             | `DESTINATION_QUOTA_MODE`       | `coordinated` (`local`, `off`) |
 | Default quota rate / burst         | `DESTINATION_QUOTA_DEFAULT_RPS` / `_BURST` (fall back to `DESTINATION_RPS` / `DESTINATION_BURST`) | 50 / 100 |
