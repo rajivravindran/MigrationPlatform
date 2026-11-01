@@ -21,10 +21,10 @@ user.
 | DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | open | 2026-10-24 |
 | DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | open | 2026-10-24 |
 | DEF-007 | Sampling types phone numbers as `integer` | S3 | open | 2026-10-24 |
-| DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | open | 2026-10-24 |
+| DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | fixed | 2026-10-24 |
 | DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | open | 2026-10-24 |
 | DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
-| DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | open | 2026-10-24 |
+| DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | fixed | 2026-10-24 |
 | DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | open | 2026-10-24 |
 | DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | open | 2026-10-30 |
 | DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | open | 2026-10-30 |
@@ -333,7 +333,7 @@ and lets the user change it.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-01, WS2) |
 | **Severity** | S1 (operators cannot monitor large migrations) |
 | **Found** | 2026-10-24. Reported on job 3 (8 rows, page showed 0 everywhere while running). Reproduced at scale with a 20,000-row probe job in a separate org, polled every 5 s for 400 s, then cancelled. |
 | **Area** | `apps/orchestrator-go/internal/workflows/checkpoint.go` (`maxBatchSize = 500`), job totals, `apps/web/app/jobs/[id]/page.tsx` |
@@ -382,6 +382,29 @@ From the moment a job starts, the operator sees:
    finish time.
 3. A failing row is visible on the page within 10 s of failing.
 4. The job page stays responsive for a 1,000,000-row job.
+
+**Fix (2026-11-01, WS2).** The job page (`apps/web/app/jobs/[id]/page.tsx`)
+now follows the approved `Main.dc.html`: a progress band with "x of y ·
+%", a bar, ETA (with the clock time it completes), current rate and elapsed
+time, five counters (succeeded, failed, unresolved, in flight, remaining),
+and a side column with records per second against the destination's quota,
+the latest failures as they happen and the run details. It polls the new
+`GET /jobs/{id}/progress` (`apps/api/src/routes/jobs_live.rs`) every 5 s.
+The total comes from `jobs.expected_rows` (counted at start, P7) or the
+run's `totals_json.expected`; the rate is records reaching an outcome per
+second over the last minute of progress samples; the ETA is the BL-008 one
+when it is reliable, else a projection from the current rate marked `~`.
+Counts move per row: with the engine's per-row totals trigger (migration
+`0027_live_job_progress`, WS5) `totals_json` is live; without it the API
+counts an active job's `job_rows` (`counts_source: "job_rows"`), so the
+page works either way. Records are paged server-side (`GET
+/jobs/{id}/rows?page=`, 10–20 rows per screen, filter chips with counts,
+search by row number, value or error) and never loaded all at once.
+Verified by `apps/api/tests/jobs_ui.rs`
+(`running_jobs_capacity_progress_and_activity`: expected, done, in flight,
+rate, estimated ETA, series, and row-count fallback on a job whose
+published totals lag; `job_rows_page_with_counts_search_and_recent`) and
+unit tests in `jobs_live.rs`; the web build and lint pass.
 
 ---
 
@@ -481,13 +504,32 @@ DEF-009), Exceptions grouped by cause, a read-only Executive overview
 3. The same rule is applied to the other pages, starting with the template
    designer and the Overview.
 
+**Fix (Jobs and Exceptions pages, WS2).** The Jobs list, the job page and
+Exceptions are built on the shared no-scroll frame (`FitPage`, `Panel`,
+`Pager`, `usePageSize` in `apps/web/components/layout.tsx`): the header
+keeps its height, panels take the rest and page their own content, so
+nothing scrolls at 1440×900 or 1280×800 (below the `md` breakpoint pages
+flow normally for phones). Jobs (`Migrations.dc.html`): "Running now" on
+top, then "All jobs" paged by `GET /jobs?page=&page_size=` with status
+chips that carry counts, a search box and a template filter. Job page
+(`Main.dc.html`): records, activity and reconciliation are tabs in one
+fixed panel; records and activity are paged (`GET /jobs/{id}/rows?page=`,
+`GET /jobs/{id}/activity?page=`); a record opens in a side drawer
+inspector. Exceptions (`Exceptions.dc.html`): causes on the left (`GET
+/exceptions/groups`), the selected cause's records on the right, paged
+(`GET /exceptions?group=&page=`), with a suggested fix and bulk retry,
+assign and resolve (`POST /exceptions/bulk`); scopes Open / Assigned to me
+/ Resolved. Verified by `apps/api/tests/jobs_ui.rs` (paging, counts,
+search, groups and bulk actions) and the web build; the other pages are in
+other worktrees.
+
 ---
 
 ### DEF-011 — No view of the jobs running in parallel and how they share a destination
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (design proposed) |
+| **Status** | `fixed` (2026-11-01, WS2) |
 | **Severity** | S2 (operators cannot see concurrent load or explain slowdowns) |
 | **Found** | 2026-10-24, product owner review of the designs |
 | **Area** | `apps/web/app/jobs/page.tsx`, quota metrics (P5) |
@@ -514,6 +556,25 @@ History stays below, paginated.
    now within 5 s, and the capacity bar shows each one's share.
 2. When one finishes, the other's share and ETA update.
 3. The panel stays at the top of the Jobs page without scrolling.
+
+**Fix (2026-11-01, WS2).** The Jobs page (`apps/web/app/jobs/page.tsx`)
+opens with a **Running now** panel, as in `Migrations.dc.html`: every
+pending, running or paused job with destination, progress bar and "x of y
+· %", rate, failures and ETA, "N in parallel" and the combined rate in the
+title, three rows at a time with a pager, refreshed every 5 s from `GET
+/jobs/running`. Under it, a capacity bar per destination from `GET
+/destinations/capacity` ("mock-crs:8099 · limit 50/s · 97% used — shared by
+2 jobs"), split per job in distinct colours with each job's share in
+records per second; the two busiest destinations are shown. A destination
+is the template's `destination.quota.key`, else the URL host; its limit is
+the declared `requestsPerSecond` (the lowest when several steps share a
+key) or the orchestrator default, marked "(default)"; a job's share counts
+one call per step per record. The job page's throughput chart names the
+other jobs sharing its destination and how much of the limit is used.
+History stays below, paged. Verified by `apps/api/tests/jobs_ui.rs`
+(`running_jobs_capacity_progress_and_activity`: two jobs on one quota key
+share its limit, a default limit is marked as such, a paused job is listed
+but draws nothing) and `jobs_live.rs` unit tests; the web build passes.
 
 ---
 
