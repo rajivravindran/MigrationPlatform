@@ -1,5 +1,6 @@
 //! migration-api library. Shared by the main HTTP binary and the admin CLI.
 
+pub mod activity;
 pub mod admission;
 pub mod config;
 pub mod db;
@@ -19,7 +20,9 @@ pub mod security;
 pub mod sources;
 pub mod state;
 pub mod telemetry;
+pub mod template_versions;
 pub mod temporal;
+pub mod user_admin;
 
 pub fn build_router(state: state::AppState) -> axum::Router {
     use axum::Router;
@@ -30,6 +33,9 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::health::router())
         .merge(routes::auth::router())
         .merge(routes::templates::router())
+        .merge(routes::template_versions::router())
+        .merge(routes::activity::router())
+        .merge(routes::rerun::router())
         .merge(routes::files::router())
         .merge(routes::connectors::router())
         .merge(routes::jobs::router())
@@ -51,6 +57,9 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::specs::router())
         .merge(routes::llm::router())
         .merge(routes::license::router())
+        .layer(axum::middleware::from_fn(
+            security::audit::capture_client_ip,
+        ))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .layer(axum::middleware::from_fn(

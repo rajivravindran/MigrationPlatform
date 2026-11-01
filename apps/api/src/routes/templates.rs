@@ -27,7 +27,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/rule-templates/:id/versions",
-            get(list_versions).post(create_version),
+            get(super::template_versions::list_versions).post(create_version),
         )
         .route("/rule-templates/:id/publish", post(publish_template))
 }
@@ -223,14 +223,18 @@ async fn list_templates(
         .await?
     } else {
         // One row per template_key: the latest version matching the optional
-        // published filter. With published=true this returns the newest
-        // *published* version even when a more recent draft exists, which is
-        // what job creation needs.
+        // published filter. With published=true this is the template's
+        // *active* version (DEF-016) — what new uploads use — even when a
+        // newer published version or a draft exists.
         sqlx::query_as(
-            "SELECT DISTINCT ON (template_key) id, org_id, template_key, version, name, schema_json, published, created_by, created_at
-             FROM rule_templates
-             WHERE org_id = $1 AND ($2::bool IS NULL OR published = $2)
-             ORDER BY template_key, version DESC LIMIT $3",
+            "SELECT DISTINCT ON (t.template_key) t.id, t.org_id, t.template_key, t.version, t.name, t.schema_json, t.published, t.created_by, t.created_at
+             FROM rule_templates t
+             LEFT JOIN template_active_versions a ON a.org_id = t.org_id AND a.template_key = t.template_key
+             WHERE t.org_id = $1 AND ($2::bool IS NULL OR t.published = $2)
+             ORDER BY t.template_key,
+                      CASE WHEN $2 IS TRUE AND a.rule_template_id = t.id THEN 0 ELSE 1 END,
+                      t.version DESC
+             LIMIT $3",
         )
         .bind(claims.org)
         .bind(q.published)
@@ -278,15 +282,12 @@ async fn create_template(
         _ => ApiError::Database(e),
     })?;
 
-    record_audit(
+    crate::template_versions::audit_version_event(
         &state.db,
         claims.org,
         &claims.sub,
-        "rule_template",
-        Some(row.id.to_string()),
+        &row,
         "create",
-        None,
-        Some(&serde_json::to_value(&row)?),
     )
     .await?;
     Ok(Json(row))
@@ -306,31 +307,6 @@ async fn get_template(
     .fetch_optional(&state.db)
     .await?;
     row.map(Json).ok_or(ApiError::NotFound)
-}
-
-async fn list_versions(
-    State(state): State<AppState>,
-    AuthUser(claims): AuthUser,
-    Path(id): Path<i64>,
-) -> ApiResult<Json<ListResponse>> {
-    let key: Option<String> =
-        sqlx::query_scalar("SELECT template_key FROM rule_templates WHERE id = $1 AND org_id = $2")
-            .bind(id)
-            .bind(claims.org)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some(key) = key else {
-        return Err(ApiError::NotFound);
-    };
-    let rows: Vec<RuleTemplateRow> = sqlx::query_as(
-        "SELECT id, org_id, template_key, version, name, schema_json, published, created_by, created_at
-         FROM rule_templates WHERE org_id = $1 AND template_key = $2 ORDER BY version DESC",
-    )
-    .bind(claims.org)
-    .bind(key)
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(ListResponse { items: rows }))
 }
 
 async fn create_version(
@@ -364,15 +340,12 @@ async fn create_version(
     .bind(created_by)
     .fetch_one(&state.db)
     .await?;
-    record_audit(
+    crate::template_versions::audit_version_event(
         &state.db,
         claims.org,
         &claims.sub,
-        "rule_template",
-        Some(row.id.to_string()),
+        &row,
         "create_version",
-        None,
-        Some(&serde_json::to_value(&row)?),
     )
     .await?;
     Ok(Json(row))
@@ -394,15 +367,12 @@ async fn publish_template(
     .fetch_optional(&state.db)
     .await?;
     let row = row.ok_or(ApiError::NotFound)?;
-    record_audit(
+    crate::template_versions::audit_version_event(
         &state.db,
         claims.org,
         &claims.sub,
-        "rule_template",
-        Some(row.id.to_string()),
+        &row,
         "publish",
-        None,
-        Some(&serde_json::to_value(&row)?),
     )
     .await?;
     Ok(Json(row))

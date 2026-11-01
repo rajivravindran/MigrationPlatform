@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod auth;
 pub mod batches;
 pub mod campaigns;
@@ -18,8 +19,10 @@ pub mod preflight;
 pub mod reconciliation;
 pub mod releases;
 pub mod reports;
+pub mod rerun;
 pub mod row_corrections;
 pub mod schedules;
 pub mod secrets;
 pub mod specs;
+pub mod template_versions;
 pub mod templates;

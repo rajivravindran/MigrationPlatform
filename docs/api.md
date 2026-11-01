@@ -35,12 +35,64 @@ Returns the caller's user record + role. Used by the UI for RBAC gating.
 
 | Method | Path                              | Role         | Purpose                                  |
 | ------ | --------------------------------- | ------------ | ---------------------------------------- |
-| GET    | `/rule-templates`                 | viewer+      | List templates, one row per `template_key` (latest version). Filters: `?published=true` (latest *published* version per key), `?template_key=...` (all versions of one key). |
+| GET    | `/rule-templates`                 | viewer+      | List templates, one row per `template_key` (latest version). Filters: `?published=true` (the **active** version per key, DEF-016 — what new uploads use), `?template_key=...` (all versions of one key). |
 | POST   | `/rule-templates`                 | editor       | Create a new template (draft).           |
 | GET    | `/rule-templates/{id}`            | viewer+      | Fetch one.                               |
 | PUT    | `/rule-templates/{id}`            | editor       | Save a new version (bumps `version`).    |
 | POST   | `/rule-templates/{id}/publish`    | editor       | Publish version `N` — only published templates can be used in jobs/schedules. |
 | DELETE | `/rule-templates/{id}`            | admin        | Soft-delete (publishes are archived).    |
+
+### Versions and the active version (DEF-016)
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET  | `/rule-templates/{id}/versions` | viewer+ | Every version of the template `{id}` belongs to, newest first. |
+| POST | `/rule-templates/{id}/versions` | editor | Save a new draft version (body `{name, schema_json}`). |
+| POST | `/rule-templates/{id}/activate` | editor, admin | Make published version `{id}` the active version. Body `{ "reason": "…" }` (required, shown in Activity). `409` for a draft or for the version that is already active. Returns `{ "active": {…} }`. |
+| GET  | `/rule-templates/{id}/jobs` | viewer+ | Jobs that ran version `{id}` (`?scope=version`, default) or any version of the template (`?scope=template`), newest first, with their file. `?page`, `?page_size` (≤ 100). Returns `{items, total, page, page_size}`; each item `{id, rule_template_id, rule_template_version, status, execution_mode, source_ref, filename, records, created_at, finished_at, campaign_id}`. |
+| GET  | `/rule-templates/{id}/activity` | viewer+ | The template's Activity across all its versions (see [Activity](#activity-audit-trail-def-015)). |
+
+`GET /rule-templates/{id}/versions` returns:
+
+```json
+{
+  "template_key": "rt_guest",
+  "name": "CRS Guest Migration",
+  "active": { "rule_template_id": 41, "version": 1, "activated_at": "…",
+              "activated_by": 2, "activated_by_name": "dana@example.com",
+              "reason": "v2 sends codes CRS rejects" },
+  "items": [
+    { "id": 42, "org_id": 1, "template_key": "rt_guest", "version": 2, "name": "CRS Guest Migration",
+      "published": true, "active": false,
+      "created_by": "dana@example.com", "created_by_id": 2,
+      "created_at": "…", "published_at": "…",
+      "summary": "1 mapping change, speed changed",
+      "changes": [ { "what": "last_name → profile.lastName", "before": "no transformation", "after": "Upper case" },
+                   { "what": "Speed", "before": "one record at a time", "after": "16 records in parallel" } ],
+      "jobs_count": 3 }
+  ]
+}
+```
+
+`changes` compares each version with the one before it (for v1: what it
+contains). It covers mappings added, removed or changed, each field's
+transformation steps (`$steps` on a mapping value, read generically, and
+`preprocess` steps per field), destination method/URL, sign-in **type** and
+delivery mode (never secret names or values), calls added or removed, speed,
+concurrency and retries.
+
+**What follows the active version.** Every template has one active version
+(organization + `template_key`). New uploads (the web picks the template from
+`?published=true`), schedules with `follow_active_version` (the default, also
+for existing schedules), plan steps that name a default template, package
+stages that do not pin a version, and release export use it. A job keeps the
+version it was created with. A schedule keeps the version it was created with
+only when `schedules.follow_active_version` is false. Publishing a version
+**newer** than the active one makes it active; activating an older one is a
+rollback until a newer version is published or another is activated.
+Release activation makes the release's version active. Server code resolves
+it with `template_versions::active_for_key` / `active_for_template`; the
+orchestrator with `activities.ActiveFirstOrderSQL`.
 
 Request body validates against `packages/rule-schema/schema/rule-template.schema.json`.
 The `destination.url`, `destination.pathParams`, `destination.queryParams`,
@@ -68,6 +120,8 @@ and `destination.headers` fields support per-row templating — see
 | POST   | `/jobs/{id}/rows/{row_index}/preview`      | operator | Test executions only: payloads a retry would send. |
 | POST   | `/jobs/{id}/rows/{row_index}/inputs/{revision}/retry` | operator | Test executions only: retry just this row from a revision. |
 | GET    | `/jobs/{id}/rows/{row_index}/attempts`     | viewer+  | Correction retries (with the evidence each replaced) and operation-ledger sends for the row. |
+| POST   | `/jobs/{id}/rerun`                         | operator | **Run again** (DEF-016): a new job on the same `source_ref` (no re-upload), in the same campaign. Body `{ "rule_template_id"?: <a published version of the same template; default the job's own>, "execution_mode"?: "test" \| "standard" }`. Returns `{ "job": <job>, "rerun_of": <id>, "warning": "Records already sent by job #N will be sent again…" }`: idempotency keys are per job, so the destination sees duplicates unless it de-duplicates itself. Recorded in Activity as `job rerun` on the new job, linked from the original job's Activity. `400` for another template's version, a draft, or a source that can no longer be resolved. |
+| GET    | `/jobs/{id}/activity`                      | viewer+  | The job's Activity, including its records' corrections and exceptions and its re-runs. |
 
 Rows in `GET /jobs/{id}/rows` carry `input_revision` (`null` = the record as
 read).
@@ -138,6 +192,68 @@ at dispatch.
   and step outcome it replaces) and becomes `succeeded`, `failed` or
   `unresolved` when the worker records the row outcome. Audited as
   `job_row` / `correction_retry`.
+
+## Activity (audit trail, DEF-015)
+
+Every change is recorded in `audit_log`: who (the actor's name, email and
+role **as they were at the time**, so the trail survives a user being
+deleted), when, the item (`entity`, `entity_id`), the `action`, a readable
+`summary` and `changes` (`[{what, before, after}]`), and the client IP
+(first `X-Forwarded-For` hop, else `X-Real-IP`, else the peer address).
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET | `/activity` | admin | The organization's trail, newest first. Filters: `actor` (a user id, or text matched against name/email), `entity` (one or comma-separated), `entity_id`, `action` (one or comma-separated), `from` / `to` (RFC 3339 or `YYYY-MM-DD`; a `to` date includes that whole day), `q` (summary, item id, action, actor, after-JSON), `campaign_id` (the campaign and the jobs and records in it), `page` (1-based), `page_size` (default 25, max 200). |
+| GET | `/activity/export.csv` | admin | Same filters, streamed as CSV (`id,time,actor,actor_email,actor_role,entity,entity_id,action,summary,changes,ip,seq,hash`). |
+| GET | `/activity/actors` | admin | People in the trail, for the Who filter: `{items: [{actor, name, email, entries}]}`. |
+| GET | `/activity/verify` | admin | Re-checks the hash chain: `{ok, checked, first_seq, last_seq, head_hash, problems: []}`. |
+| GET | `/jobs/{id}/activity`, `/rule-templates/{id}/activity`, `/releases/{id}/activity` | anyone who can see the item | One item's trail, same paging and filters. |
+
+```json
+{
+  "items": [
+    { "id": 24186, "ts": "2026-10-30T14:58:07Z",
+      "actor": { "id": 3, "name": "dana", "email": "dana@example.com", "role": "editor", "kind": "user" },
+      "entity": "rule_template", "entity_id": "42", "action": "publish",
+      "summary": "Published CRS Guest Migration v3 — 2 mapping changes, speed changed since v2; now the active version",
+      "changes": [ { "what": "last_name → profile.lastName", "before": "no transformation", "after": "Upper case" } ],
+      "ip": "10.0.4.33", "seq": 812, "hash": "…" }
+  ],
+  "total": 2418, "page": 1, "page_size": 25, "retention_days": 2555
+}
+```
+
+`actor.kind` is `user`, `system` (the platform itself), `cli`
+(`migration-admin`) or `anonymous` (a failed sign-in).
+
+**What is recorded** — in addition to the changes listed under each API:
+job start, pause, resume (with the status change), cancel, retries and
+**Run again**; template create, new version and publish (with the readable
+diff against the previous version) and **active-version changes** (with the
+reason); sign-ins and failed sign-ins (`auth login` / `auth login_failed`:
+the email attempted and why, never the password; a failed sign-in for an
+email with no account is recorded only when the installation has one
+organization); file uploads (`source upload`: name, size, sha256); users
+created or changed with `migration-admin create-user` (`user create` /
+`user update`, never the password).
+
+**Append-only and tamper-evident.** Database triggers reject `UPDATE`,
+`DELETE` and `TRUNCATE` on `audit_log`. Each organization's entries form a
+hash chain: `seq` is the position, `prev_hash` the previous entry's hash,
+`hash` = sha256 of the canonical entry (`audit_log_canonical`); the chain
+head is kept in `audit_chain_heads`. `GET /activity/verify` or
+`migration-admin audit-verify --org <id>` re-checks every hash, link and
+sequence number and the head; record `head_hash` elsewhere to also detect a
+rewrite of the whole chain.
+
+**Retention.** `AUDIT_RETENTION_DAYS` (default 2555 = 7 years). Nothing is
+removed automatically. `migration-admin audit-prune --org <id> [--days n]`
+is the retention job: it removes the oldest entries past the retention
+period as a prefix of the chain, in one transaction, and records an
+`audit_log prune` entry (who ran it, how many, the hash the remaining chain
+is anchored to). The append-only trigger also stops an organization that
+has activity from being deleted (its entries would cascade); that is
+deliberate.
 
 ## Reconciliation and evidence (R11, ADR 0006)
 
@@ -336,6 +452,12 @@ inference rules, and limits.
 | POST   | `/schedules/{id}/resume`          | operator | |
 | POST   | `/schedules/{id}/trigger`         | operator | Fires "now". |
 | GET    | `/schedules/{id}/runs`            | viewer+  | Last N runs from `schedule_runs`. |
+
+A schedule's `rule_template_id` / `rule_template_version` name the template
+and the version it was created with. Each file it picks up runs the
+template's **active version** (DEF-016) unless the schedule's
+`follow_active_version` column is false (default true; not yet settable
+through the API), in which case it keeps the created version.
 
 ## Releases (promotion between installations)
 
