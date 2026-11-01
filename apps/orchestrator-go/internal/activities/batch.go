@@ -193,7 +193,7 @@ type StagedFile struct {
 	// histories recorded before it.
 	SHA256 string `json:"sha256,omitempty"`
 	// TemplateVersion/TemplateDigest are a v2 manifest's template pin; zero
-	// and empty for v1, which binds the latest published version.
+	// and empty for v1, which binds the active version (DEF-016).
 	TemplateVersion int32                 `json:"templateVersion,omitempty"`
 	TemplateDigest  string                `json:"templateDigest,omitempty"`
 	Requires        []batch.DependencyRef `json:"requires,omitempty"`
@@ -561,15 +561,15 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 			deps = []string{}
 		}
 
-		// The pinned version (v2), else the latest published version; used
-		// only when this stage has no binding yet.
+		// The pinned version (v2), else the template's active version
+		// (DEF-016); used only when this stage has no binding yet.
 		var latestID int64
 		var latestVer int32
 		err := tx.QueryRow(ctx, `
-			SELECT id, version FROM rule_templates
-			WHERE org_id = $1 AND template_key = $2 AND published = true
-			  AND ($3::int = 0 OR version = $3)
-			ORDER BY version DESC LIMIT 1`,
+			SELECT t.id, t.version FROM rule_templates t
+			WHERE t.org_id = $1 AND t.template_key = $2 AND t.published = true
+			  AND ($3::int = 0 OR t.version = $3)
+			ORDER BY `+ActiveFirstOrderSQL+` LIMIT 1`,
 			in.OrgID, st.TemplateKey, st.TemplateVersion,
 		).Scan(&latestID, &latestVer)
 		if errors.Is(err, pgx.ErrNoRows) && st.TemplateVersion > 0 {

@@ -639,7 +639,13 @@ func (a *Activities) RoutePlanFile(ctx context.Context, in RoutePlanFileInput) (
 			return RoutePlanFileOutput{}, err
 		}
 	} else {
-		bind.TemplateID, bind.TemplateVersion = in.FallbackTemplateID, in.FallbackTemplateVersion
+		// The schedule's template: its active version when the schedule
+		// follows it (DEF-016).
+		id, version, err := scheduleTemplateBinding(ctx, tx, in.OrgID, in.ScheduleID, in.FallbackTemplateID, in.FallbackTemplateVersion)
+		if err != nil {
+			return RoutePlanFileOutput{}, err
+		}
+		bind.TemplateID, bind.TemplateVersion = id, version
 		if err := bind.checkFormat(ctx, tx, in.Filename); err != nil {
 			return RoutePlanFileOutput{}, err
 		}
@@ -739,7 +745,7 @@ type planRunBinding struct {
 }
 
 // resolveTemplate binds templateKey — the version a v2 manifest pinned, else
-// the latest published version — and checks the file's format against the
+// the template's active version (DEF-016) — and checks the file's format against the
 // template's source type. A pinned digest must match the bound version.
 func (b *planRunBinding) resolveTemplate(ctx context.Context, tx pgx.Tx, templateKey string, pin batch.TemplatePin, filename string) error {
 	if templateKey == "" {
@@ -748,10 +754,10 @@ func (b *planRunBinding) resolveTemplate(ctx context.Context, tx pgx.Tx, templat
 	}
 	var digest string
 	err := tx.QueryRow(ctx, `
-		SELECT id, version, `+TemplateDigestSQL+` FROM rule_templates
-		WHERE org_id = $1 AND template_key = $2 AND published = true
-		  AND ($3::int = 0 OR version = $3)
-		ORDER BY version DESC LIMIT 1`, b.OrgID, templateKey, pin.Version,
+		SELECT t.id, t.version, `+TemplateDigestSQL+` FROM rule_templates t
+		WHERE t.org_id = $1 AND t.template_key = $2 AND t.published = true
+		  AND ($3::int = 0 OR t.version = $3)
+		ORDER BY `+ActiveFirstOrderSQL+` LIMIT 1`, b.OrgID, templateKey, pin.Version,
 	).Scan(&b.TemplateID, &b.TemplateVersion, &digest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		b.Failure = fmt.Sprintf("template %q has no published version", templateKey)
