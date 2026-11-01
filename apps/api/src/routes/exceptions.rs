@@ -44,10 +44,10 @@ pub const KINDS: [&str; 5] = [
 
 /// Candidate exceptions for an organization, optionally one job ($2) and one
 /// row ($3). Each branch uses an index: failing row statuses
-/// (job_rows_status_idx) and discrepancies of the current reconciliation run
+/// (job_rows_status_row_idx, migration 0021) and discrepancies of the current reconciliation run
 /// (reconciliation_rows_verdict_idx). Reconciliation verdicts count only
 /// while the run still describes the job's outcomes.
-const BASE: &str = "
+pub(crate) const BASE: &str = "
 WITH cur AS (
   SELECT j.id AS job_id, run.id AS run_id, run.revision
   FROM jobs j
@@ -133,6 +133,13 @@ pub struct ListQuery {
     pub limit: Option<i64>,
     /// `{job_id}:{row_index}` from the previous page.
     pub cursor: Option<String>,
+    /// One cause group (`GET /exceptions/groups` key). With `group` or
+    /// `page` the list is paged by offset: `{items, total, page, page_size}`.
+    pub group: Option<String>,
+    /// `open` (default), `mine` or `resolved`; used with `group` / `page`.
+    pub scope: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
 }
 
 struct Filters {
@@ -204,6 +211,9 @@ async fn list_exceptions(
     AuthUser(claims): AuthUser,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
+    if q.group.is_some() || q.page.is_some() {
+        return crate::routes::exception_groups::list_page(&state, &claims, &q).await;
+    }
     let f = filters(&q, &claims.sub)?;
     let (cursor_job, cursor_row) = parse_cursor(q.cursor.as_deref())?;
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
@@ -409,7 +419,7 @@ pub struct ResolveBody {
 
 const MAX_REASON: usize = 2000;
 
-fn reason_of(reason: &str) -> ApiResult<String> {
+pub(crate) fn reason_of(reason: &str) -> ApiResult<String> {
     let reason = reason.trim();
     if reason.is_empty() {
         return Err(ApiError::BadRequest("a reason is required".into()));

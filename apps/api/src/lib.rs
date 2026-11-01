@@ -1,6 +1,7 @@
 //! migration-api library. Shared by the main HTTP binary and the admin CLI.
 
 pub mod admission;
+pub mod archive;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -33,8 +34,11 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::files::router())
         .merge(routes::connectors::router())
         .merge(routes::jobs::router())
+        .merge(routes::jobs_live::router())
+        .merge(routes::template_match::router())
         .merge(routes::reconciliation::router())
         .merge(routes::exceptions::router())
+        .merge(routes::exception_groups::router())
         .merge(routes::row_corrections::router())
         .merge(routes::secrets::router())
         .merge(routes::batches::router())
