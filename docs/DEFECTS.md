@@ -14,11 +14,11 @@ user.
 
 | ID | Title | Severity | Status | Found |
 |----|-------|----------|--------|-------|
-| DEF-001 | No visible way to reach Jobs; naming differs across the UI | S2 | open | 2026-10-24 |
-| DEF-002 | Executive view offers operational actions instead of read-only status | S2 | open | 2026-10-24 |
-| DEF-003 | Executive overview does not say what was migrated | S2 | open | 2026-10-24 |
-| DEF-004 | "Reconciled 100%" shown when no reconciliation was run | S2 | open | 2026-10-24 |
-| DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | open | 2026-10-24 |
+| DEF-001 | No visible way to reach Jobs; naming differs across the UI | S2 | fixed | 2026-10-24 |
+| DEF-002 | Executive view offers operational actions instead of read-only status | S2 | fixed | 2026-10-24 |
+| DEF-003 | Executive overview does not say what was migrated | S2 | fixed | 2026-10-24 |
+| DEF-004 | "Reconciled 100%" shown when no reconciliation was run | S2 | fixed | 2026-10-24 |
+| DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | fixed | 2026-10-24 |
 | DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | open | 2026-10-24 |
 | DEF-007 | Sampling types phone numbers as `integer` | S3 | open | 2026-10-24 |
 | DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | open | 2026-10-24 |
@@ -39,7 +39,7 @@ user.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (core flow blocked for a new user; reachable by URL or other labels) |
 | **Found** | 2026-10-24, fresh-stack walkthrough (build template → run job) as `admin` |
 | **Area** | `apps/web/lib/workspace.tsx` (`navFor`), `components/shell.tsx` (Topbar), `app/jobs/**` |
@@ -89,13 +89,36 @@ Switch to the operator workspace and use **Migrations**, or open
 3. A published template page links to the start-run page with that template
    preselected.
 
+**Fix (2026-10-31, WS1)**
+
+- Sidebar per workspace (`lib/workspace.tsx` `navFor`), as in the approved
+  designs: operator and coordinator: Overview, Plans, **Jobs**, Exceptions,
+  Packages, Schedules; designer: Overview, Templates, Python library, **Jobs**,
+  Sources, Releases; executive: Overview, Campaigns (read-only progress);
+  admin: Overview, Connections, Credentials, Templates, **Jobs**, Releases,
+  Activity, Settings. Every workspace that shows Templates shows Jobs. The
+  active item is the longest matching path (`activeNavHref`).
+- Top bar: the "Operations overview / Migration details" tabs are gone;
+  navigation lives only in the sidebar.
+- `/batches` is titled **Packages** in its list, detail ("Package #N"),
+  breadcrumbs, empty state and the legacy `Nav`; routes unchanged.
+- "Start a migration" / "Upload package" buttons in WS1 pages are **Upload a
+  file** and link to `/jobs?upload=1` (the Jobs page opens the dialog, WS2).
+  The templates list has **Run** on published templates
+  (`/jobs?upload=1&template=<id>`). Job links read "Job #N".
+- `outcomeLabel` (`lib/identity.ts`) says **Completed** for a succeeded job
+  instead of "Reconciled" (DEF-004 wording).
+
+**Evidence:** `npx tsc --noEmit` and `npx next lint` clean; layout check
+(Playwright, see DEF-010 note) on every WS1 page in each workspace.
+
 ---
 
 ### DEF-002 — Executive view offers operational actions instead of read-only status
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (wrong audience for actions; server still enforces roles) |
 | **Found** | 2026-10-24, fresh-stack walkthrough as `admin` in the Executive workspace |
 | **Area** | `apps/web/lib/workspace.tsx` (`navFor("executive")`), `app/batches/page.tsx`, `app/jobs/page.tsx`, `app/plans/page.tsx`, `app/page.tsx`, `components/shell.tsx` (`CampaignContextBar`) |
@@ -141,13 +164,32 @@ cannot perform them.
 3. The Executive sidebar contains only status views (for example Overview and
    a read-only progress view), decided with the product owner.
 
+**Fix (2026-10-31, WS1)**
+
+- Every action button in WS1 pages is shown only when `useCan(action)` allows
+  it; `useCan` returns false for every action in the Executive workspace and
+  for roles the API would refuse. New actions in `lib/can.ts`:
+  `manage_connectors`, `delete_connectors`, `manage_schedules`,
+  `manage_settings`, `set_sla_targets`, `retry_notifications`.
+- Top bar: **New campaign** uses `useCan("manage_campaigns")`; a **Read-only
+  view** pill shows while the Executive workspace is active.
+- Executive sidebar: Overview and Campaigns only (both read-only). The
+  overview has no action buttons; opening a campaign only changes which
+  campaign the overview shows.
+- A `viewer` (Executive only) sees no create, start, retry, edit or build
+  button in WS1 pages, including empty states; the build-package, schedule
+  and plan-editor pages explain the role instead of offering a form.
+
+**Evidence:** code review of every `Button` in WS1 files; layout check run
+as `admin` in the Executive workspace shows no action buttons.
+
 ---
 
 ### DEF-003 — Executive overview does not say what was migrated
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (the executive cannot tell what happened) |
 | **Found** | 2026-10-24, after running the 8-guest CRS migration (job 1) as a standalone job |
 | **Area** | `apps/web/app/page.tsx` (`ExecutiveHome`), `apps/api/src/routes/reports.rs` (`/reports/executive`) |
@@ -185,13 +227,35 @@ not only packages. Totals are traceable to that list. Keep it read-only
    campaign picker.
 3. No item on the overview offers an action that changes data.
 
+**Fix (2026-10-31, WS1)**
+
+`GET /reports/executive` now returns `objects` (one row per business object,
+i.e. template key, paged server-side with `objects_page` /
+`objects_page_size`): name, source file pattern or last file, destination
+host, planned, migrated %, reconciled %, status (Complete / Running /
+Waiting / Scheduled / Failed / Cancelled) and finished-at or ETA; plus
+`attention` (blocked or failed plan steps and packages with their reason,
+records awaiting correction, stalled or at-risk jobs), `forecast` and
+`throughput.daily_committed_rows` (last 7 days). `ExecutiveHome` was rebuilt
+to `Executive.dc.html`: headline status, five totals with a reconciled /
+migrated-not-checked bar, the paged "What is being migrated" table (rows open
+`/jobs?template=<id>`), Needs attention and Records migrated per day (with a
+24-hour view). It follows the campaign picker and has no action buttons.
+Standalone jobs are included (grouping is by template, not package).
+
+**Evidence:** `apps/api/tests/executive_report.rs`
+`reconciled_counts_only_matched_rows_of_the_current_completed_run` asserts
+the object row (name, last file, destination host, planned, percentages,
+status, finished time), paging (page size 1, page 2, past the end) and
+campaign scoping.
+
 ---
 
 ### DEF-004 — "Reconciled 100%" shown when no reconciliation was run
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (overstates assurance to the audience that signs off) |
 | **Found** | 2026-10-24, same run; job 1 has `reconciliation_revision = 0` (never reconciled) |
 | **Area** | `apps/api/src/routes/reports.rs` (`reconciled_rows`), `apps/web/app/page.tsx` |
@@ -219,13 +283,28 @@ figure is useful, it gets its own label.
 3. A reconciliation with discrepancies lowers the figure by the mismatched,
    missing or unverifiable records.
 
+**Fix (2026-10-31, WS1)**
+
+`rows.reconciled` counts only the `matched` rows of each job's current,
+completed reconciliation run (`jobs.reconciliation_revision` > 0 and that
+`reconciliation_runs` row's status `completed`, from its `counts_json`).
+Jobs never reconciled contribute 0 and appear in `rows.not_yet_reconciled`;
+the old figure is kept as `rows.completed_clean`. The overview labels it
+"not yet reconciled" until a reconciliation runs, and succeeded jobs read
+**Completed**, not "Reconciled".
+
+**Evidence:** `reconciled_counts_only_matched_rows_of_the_current_completed_run`:
+a clean job never reconciled reports 0 reconciled (0%) with 8 migrated; a
+stale run does not count; a clean completed run gives 100%; a later run with
+6 of 8 matched gives 75%.
+
 ---
 
 ### DEF-005 — "Committed rows per hour" stays empty after a short migration
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S3 (chart misses real work; totals are unaffected) |
 | **Found** | 2026-10-24, same run: 8 rows committed within the hour, chart says "No committed rows measured in the last 24 hours" |
 | **Area** | `apps/api/src/routes/reports.rs` (hourly trend query), progress sampling in the orchestrator |
@@ -249,6 +328,23 @@ job's first sample as starting from zero.
 1. A migration that finishes in a few seconds shows its rows in the current
    hour.
 2. A long migration's rows are not double-counted.
+
+**Fix (2026-10-31, WS1)**
+
+The hourly (and new daily) committed-rows series treat each job's samples as
+a series that starts from zero when the job started inside the window (from
+its last earlier sample otherwise), keep single-sample jobs, and add a
+finished job's final count at `finished_at`. A job that ended between
+samples, or before the first sample, is counted; when a final sample is also
+written at the finish (WS5) it adds nothing, so rows are never counted twice.
+Buckets follow the viewer's time zone (`?tz=`).
+
+**Evidence:** `committed_rows_include_one_sample_and_unsampled_jobs_without_double_counting`:
+a running job with one sample (5 rows) shows 5; a job with no samples that
+finished with 8 adds 8; a sampled job (3, 7, finished at 10) adds 10 and
+still 10 after a final sample at the finish; a job that started 30 h ago
+counts only the 40 rows committed inside the 24 h window; the daily series
+has 7 days with today's total.
 
 ---
 
@@ -480,6 +576,22 @@ DEF-009), Exceptions grouped by cause, a read-only Executive overview
    loaded all at once.
 3. The same rule is applied to the other pages, starting with the template
    designer and the Overview.
+
+**Partial fix (2026-10-31, WS1: general pages)**
+
+The workspace home pages (operator, coordinator, designer, admin, executive),
+Campaigns, Packages (list, detail, build), Plans (list, detail), Schedules
+(list, detail, new), Connections / Sources, Settings, Notifications and the
+Templates list now use `FitPage` + `Panel`: lists page to the height of
+their panel (`Pager`, or the API cursor for Packages), long detail views
+are tabs, and forms scroll inside a fixed panel. `<main>` uses the full
+width beside the 188 px sidebar (24 px side padding). Below the `md`
+breakpoint pages flow and scroll normally. The job page and designer are
+WS2 / WS3.
+
+**Evidence:** Playwright layout check (scrollHeight ≤ innerHeight, no
+horizontal scroll) at 1440×900 and 1280×800 on every page above, light and
+dark.
 
 ---
 

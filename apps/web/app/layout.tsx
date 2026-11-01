@@ -30,7 +30,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <Sidebar />
                 <div className="min-w-0 flex-1">
                   <MobileNav />
-                  <main id="main-content" className="mx-auto max-w-[1180px] px-4 py-6 sm:px-8 lg:py-8">
+                  {/* Full width beside the 188px sidebar (approved designs, DEF-010);
+                      vertical padding matches FitPage's height budget. */}
+                  <main id="main-content" className="mx-auto max-w-[1760px] px-4 py-6 sm:px-6 lg:py-8">
                     {children}
                   </main>
                 </div>

@@ -227,6 +227,58 @@ export function ErrorState({ title = "Couldn’t load this page", error, retry }
   );
 }
 
+/**
+ * Previous / Next footer for lists the API pages by cursor (no total).
+ * Mirrors `Pager` from components/layout for the same look.
+ */
+export function CursorPager({ page, hasNext, onPrevious, onNext, shown, className }: {
+  page: number;
+  hasNext: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+  shown: number;
+  className?: string;
+}) {
+  return (
+    <div className={clsx("flex shrink-0 items-center gap-2 border-t border-slate-200 px-3 py-2 text-[13px] text-slate-600", className)}>
+      <span>{shown === 0 ? "Nothing to show" : `Page ${page} · ${shown} shown`}</span>
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={onPrevious}>Previous</Button>
+        <Button variant="secondary" size="sm" disabled={!hasNext} onClick={onNext}>Next</Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Rows of `rowHeight` px that fit an element (at least 3). Like
+ * `usePageSize` from components/layout, but a callback ref, so it also
+ * measures an element that first renders after data or the account loads.
+ * `rowHeight` 1 measures the height in pixels.
+ */
+export function useFitRows(rowHeight: number, fallback: number) {
+  const [size, setSize] = React.useState(fallback);
+  const observer = React.useRef<ResizeObserver | null>(null);
+  const ref = React.useCallback(
+    (el: HTMLElement | null) => {
+      observer.current?.disconnect();
+      observer.current = null;
+      if (!el || typeof ResizeObserver === "undefined") return;
+      const o = new ResizeObserver(([entry]) => setSize(Math.max(3, Math.floor(entry.contentRect.height / rowHeight))));
+      o.observe(el);
+      observer.current = o;
+    },
+    [rowHeight]
+  );
+  React.useEffect(() => () => observer.current?.disconnect(), []);
+  return { ref, size };
+}
+
+/** Client-side page of an in-memory list (for lists the API returns whole). */
+export function pageOf<T>(items: T[], page: number, size: number): T[] {
+  return items.slice((page - 1) * size, page * size);
+}
+
 export function LoadingState({ label = "Loading" }: { label?: string }) {
   return <div role="status" className="animate-pulse rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-500">{label}…</div>;
 }
@@ -243,7 +295,7 @@ const NAV = [
   { href: "/connectors", label: "Connectors", icon: Cable },
   { href: "/schedules", label: "Schedules", icon: CalendarClock },
   { href: "/jobs", label: "Jobs", icon: Activity },
-  { href: "/batches", label: "Batches", icon: Boxes },
+  { href: "/batches", label: "Packages", icon: Boxes },
   { href: "/settings", label: "Settings", icon: Settings }
 ] as const;
 

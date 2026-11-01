@@ -57,7 +57,8 @@ export function outcomeLabel(status: string, totals?: { failed?: number; unresol
   const unresolved = totals?.unresolved ?? 0;
   switch (status) {
     case "succeeded":
-      return { label: "Reconciled", tone: "ok" };
+      // DEF-004: finishing without failures is not reconciliation.
+      return { label: "Completed", tone: "ok" };
     case "failed":
       return unresolved > 0 ? { label: "Needs attention", tone: "warn" } : { label: "Needs attention", tone: "fail" };
     case "cancelled":
