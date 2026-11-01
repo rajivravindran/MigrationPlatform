@@ -23,7 +23,7 @@ user.
 | DEF-007 | Sampling types phone numbers as `integer` | S3 | fixed | 2026-10-24 |
 | DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | fixed | 2026-10-24 |
 | DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | fixed | 2026-10-24 |
-| DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
+| DEF-010 | Pages need scrolling; long lists are not paginated | S2 | fixed | 2026-10-24 |
 | DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | fixed | 2026-10-24 |
 | DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | fixed | 2026-10-24 |
 | DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | fixed | 2026-10-30 |
@@ -661,7 +661,7 @@ mode (acceptance 3; the engine now reports it in
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (design proposed) |
+| **Status** | `fixed` (2026-11-02; WS1 general pages, WS2 Jobs and Exceptions, WS3 designer) |
 | **Severity** | S2 (key information sits below the fold) |
 | **Found** | 2026-10-24, job page and template designer during the CRS walkthrough |
 | **Area** | `apps/web/app/jobs/[id]/page.tsx` first; then the other list and detail pages |
@@ -743,6 +743,16 @@ assign and resolve (`POST /exceptions/bulk`); scopes Open / Assigned to me
 / Resolved. Verified by `apps/api/tests/jobs_ui.rs` (paging, counts,
 search, groups and bulk actions) and the web build; the other pages are in
 other worktrees.
+
+**Fix (designer and Python library pages, WS3).** The template designer
+(`apps/web/app/templates/[id]/page.tsx`) and the Python library page are
+built on the same `FitPage` / `Panel` / `Pager` frame: field pipelines page
+inside their panel, the right-hand Step / Add / Field / Settings / Preview
+panels are tabs in one fixed column, and the sample record pager replaces
+scrolling through records. Verified in headless Chromium at 1440×900 and
+1280×800, light and dark, on every designer panel and the library page
+(no page scroll, no horizontal scroll). With WS1 and WS2 this closes every
+page listed under "What happens".
 
 ---
 
