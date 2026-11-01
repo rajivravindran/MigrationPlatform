@@ -25,16 +25,19 @@ type PreprocessStep struct {
 	Code  string         `json:"code,omitempty"`
 }
 
+// Auth names how a destination authenticates. SecretRef names an
+// organization destination secret (for oauth2_client: the client secret).
+// TokenURL, ClientID, Scope, Audience and ClientAuth ("basic" | "post",
+// default basic) configure the OAuth2 client-credentials token request.
 type Auth struct {
 	Type       string `json:"type"`
 	SecretRef  string `json:"secretRef,omitempty"`
 	HeaderName string `json:"headerName,omitempty"`
-	// OAuth2 client credentials (type oauth2_client): SecretRef holds the
-	// client secret used at TokenURL.
-	TokenURL string `json:"tokenUrl,omitempty"`
-	ClientID string `json:"clientId,omitempty"`
-	Scope    string `json:"scope,omitempty"`
-	Audience string `json:"audience,omitempty"`
+	TokenURL   string `json:"tokenUrl,omitempty"`
+	ClientID   string `json:"clientId,omitempty"`
+	Scope      string `json:"scope,omitempty"`
+	Audience   string `json:"audience,omitempty"`
+	ClientAuth string `json:"clientAuth,omitempty"`
 }
 
 // Destination is the HTTP target for each row. URL/path/query/headers may be

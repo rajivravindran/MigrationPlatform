@@ -440,6 +440,11 @@ type StartWatchObjectJobOutput struct {
 	WorkflowID string `json:"workflowId"`
 	Created    bool   `json:"created"` // false if idempotent conflict (already exists)
 	SourceID   int64  `json:"sourceId"`
+	// RuleTemplateID/Version is the template binding the job was created
+	// with: the template's active version when the schedule follows it
+	// (DEF-016). Zero from workers that predate it.
+	RuleTemplateID      int64 `json:"ruleTemplateId,omitempty"`
+	RuleTemplateVersion int32 `json:"ruleTemplateVersion,omitempty"`
 }
 
 // WatchWorkflowID is the legacy workflow id for a watched object: it names
@@ -482,15 +487,17 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 	defer tx.Rollback(ctx)
 
 	if legacyID := WatchWorkflowID(in.OrgID, in.Bucket, in.Key, in.ETag); legacyID != workflowID {
-		var legacyJobID, legacySourceID int64
+		var legacyJobID, legacySourceID, legacyTplID int64
+		var legacyTplVer int32
 		err := tx.QueryRow(ctx, `
-			SELECT j.id, COALESCE((j.source_ref->>'source_id')::bigint, 0)
+			SELECT j.id, COALESCE((j.source_ref->>'source_id')::bigint, 0), j.rule_template_id, j.rule_template_version
 			FROM jobs j
 			WHERE j.temporal_workflow_id = $1 AND j.org_id = $2 AND j.schedule_id = $3`,
-			legacyID, in.OrgID, in.ScheduleID).Scan(&legacyJobID, &legacySourceID)
+			legacyID, in.OrgID, in.ScheduleID).Scan(&legacyJobID, &legacySourceID, &legacyTplID, &legacyTplVer)
 		switch {
 		case err == nil:
-			return StartWatchObjectJobOutput{JobID: legacyJobID, WorkflowID: legacyID, Created: false, SourceID: legacySourceID}, nil
+			return StartWatchObjectJobOutput{JobID: legacyJobID, WorkflowID: legacyID, Created: false, SourceID: legacySourceID,
+				RuleTemplateID: legacyTplID, RuleTemplateVersion: legacyTplVer}, nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return StartWatchObjectJobOutput{}, fmt.Errorf("look up legacy watch job: %w", err)
 		}
@@ -520,6 +527,13 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 		return StartWatchObjectJobOutput{}, err
 	}
 
+	// New uploads to a schedule use the template's active version unless
+	// the schedule pins its version (DEF-016).
+	tplID, tplVer, err := scheduleTemplateBinding(ctx, tx, in.OrgID, in.ScheduleID, in.RuleTemplateID, in.RuleTemplateVersion)
+	if err != nil {
+		return StartWatchObjectJobOutput{}, err
+	}
+
 	var jobID int64
 	existed := false
 	err = tx.QueryRow(ctx, `
@@ -527,11 +541,13 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 			VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now())
 			ON CONFLICT (temporal_workflow_id) DO NOTHING
 			RETURNING id`,
-		in.OrgID, in.RuleTemplateID, in.RuleTemplateVersion, in.ScheduleID, srcJSON, workflowID,
+		in.OrgID, tplID, tplVer, in.ScheduleID, srcJSON, workflowID,
 	).Scan(&jobID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existed = true
-		err = tx.QueryRow(ctx, `SELECT id FROM jobs WHERE temporal_workflow_id = $1`, workflowID).Scan(&jobID)
+		// A redelivery keeps the binding the job was created with.
+		err = tx.QueryRow(ctx, `SELECT id, rule_template_id, rule_template_version FROM jobs WHERE temporal_workflow_id = $1`,
+			workflowID).Scan(&jobID, &tplID, &tplVer)
 	}
 	if err != nil {
 		return StartWatchObjectJobOutput{}, fmt.Errorf("insert job: %w", err)
@@ -555,7 +571,8 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 	if err = tx.Commit(ctx); err != nil {
 		return StartWatchObjectJobOutput{}, err
 	}
-	return StartWatchObjectJobOutput{JobID: jobID, WorkflowID: workflowID, Created: !existed, SourceID: sourceID}, nil
+	return StartWatchObjectJobOutput{JobID: jobID, WorkflowID: workflowID, Created: !existed, SourceID: sourceID,
+		RuleTemplateID: tplID, RuleTemplateVersion: tplVer}, nil
 }
 
 // MarkJobRunningInput marks a pending watch job as running after child start.

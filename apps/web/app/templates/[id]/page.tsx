@@ -41,6 +41,7 @@ import { SettingsPanel } from "@/components/mapper/SettingsPanel";
 import { StepPanel } from "@/components/mapper/StepPanel";
 import { Tabs } from "@/components/mapper/ui";
 import { PreviewPanel } from "@/components/preview/PreviewPanel";
+import { TemplateTabs } from "@/components/template-tabs";
 import type { PreviewResponse } from "@/components/preview/types";
 import { Badge, Breadcrumbs, Button, ErrorState, LoadingState } from "@/components/ui";
 import { apiFetch, getToken } from "@/lib/api";
@@ -371,6 +372,7 @@ function Designer({ template }: { template: Template }) {
             </div>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            <TemplateTabs templateId={template.id} current="design" />
             <span className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600" title={sampleSummary ? `${sampleSummary.rowCount} rows in ${sampleSummary.filename}` : undefined}>
               {sampleSummary ? `Sample: ${sampleSummary.filename}` : "Sample rows"} · record <strong className="text-slate-900">{sampleRows.length ? Math.min(recordIdx, sampleRows.length - 1) + 1 : 0}</strong> of {sampleRows.length}
             </span>
@@ -563,7 +565,7 @@ function Designer({ template }: { template: Template }) {
         <ConfirmDialog
           open
           title="Save without these destination settings?"
-          description={`This version drops settings the loaded version had: ${dialog.removed.join(", ")}. Save anyway?`}
+          description={`This version drops settings the loaded version had: ${dialog.removed.join(", ")}.${dialog.removed.some((r) => r.endsWith(": auth")) ? " Calls without auth are sent without a credential." : ""} Save anyway?`}
           confirmLabel="Save anyway"
           danger
           onClose={() => setDialog({ kind: "none" })}

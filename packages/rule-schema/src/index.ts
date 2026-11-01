@@ -37,6 +37,39 @@ export type ValueExpr = z.infer<typeof ValueExprSchema>;
 
 export const QueryParamValueSchema = z.union([ValueExprSchema, z.array(ValueExprSchema)]);
 
+/**
+ * Destination authentication. `secretRef` names an organization destination
+ * secret (write-only; resolved at call time). For `oauth2_client` it names the
+ * client secret; the token comes from `tokenUrl` (client credentials grant),
+ * is cached until a minute before expiry and is refreshed once on a 401.
+ */
+export const AuthSchema = z
+  .object({
+    type: z.enum(["bearer", "basic", "api_key", "oauth2_client"]),
+    secretRef: z
+      .string()
+      .regex(/^[A-Za-z0-9_.-]{1,128}$/)
+      .optional(),
+    headerName: z.string().optional(),
+    tokenUrl: z.string().min(1).optional(),
+    clientId: z.string().min(1).optional(),
+    scope: z.string().optional(),
+    audience: z.string().optional(),
+    clientAuth: z.enum(["basic", "post"]).optional()
+  })
+  .strict();
+export type Auth = z.infer<typeof AuthSchema>;
+
+/**
+ * Fields an auth block lacks for its type (oauth2_client needs tokenUrl,
+ * clientId and secretRef). Kept out of AuthSchema so it stays a plain object
+ * schema; RuleTemplateSchema applies it to every destination.
+ */
+export function missingAuthFields(auth: Auth | undefined): string[] {
+  if (!auth || auth.type !== "oauth2_client") return [];
+  return (["tokenUrl", "clientId", "secretRef"] as const).filter((f) => !auth[f]);
+}
+
 export const DestinationSchema = z.object({
   type: z.literal("http"),
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
@@ -44,22 +77,7 @@ export const DestinationSchema = z.object({
   pathParams: z.record(ValueExprSchema).optional(),
   queryParams: z.record(QueryParamValueSchema).optional(),
   headers: z.record(ValueExprSchema).optional(),
-  auth: z
-    .object({
-      type: z.enum(["bearer", "basic", "api_key", "oauth2_client"]),
-      secretRef: z
-        .string()
-        .regex(/^[A-Za-z0-9_.-]{1,128}$/)
-        .optional(),
-      headerName: z.string().optional(),
-      /** oauth2_client: token endpoint, client id, scope and audience. */
-      tokenUrl: z.string().url().optional(),
-      clientId: z.string().min(1).optional(),
-      scope: z.string().optional(),
-      audience: z.string().optional()
-    })
-    .strict()
-    .optional(),
+  auth: AuthSchema.optional(),
   idempotencyKey: z.any().optional(),
   idempotencyHeader: z.string().optional(),
   delivery: z
@@ -272,7 +290,23 @@ export const ChainRuleTemplateSchema = RuleTemplateBase.extend({
 // Chain shape is tried first so that a template carrying `steps` is always
 // interpreted as a chain (the authoritative JSON Schema rejects templates
 // with both shapes present; Zod is the advisory client-side mirror).
-export const RuleTemplateSchema = z.union([ChainRuleTemplateSchema, SingleRuleTemplateSchema]);
+export const RuleTemplateSchema = z
+  .union([ChainRuleTemplateSchema, SingleRuleTemplateSchema])
+  .superRefine((tpl, ctx) => {
+    const destinations: [(string | number)[], z.infer<typeof DestinationSchema>][] =
+      "steps" in tpl && tpl.steps
+        ? tpl.steps.map((s, i) => [["steps", i, "destination"], s.destination])
+        : [[["destination"], (tpl as z.infer<typeof SingleRuleTemplateSchema>).destination]];
+    for (const [path, d] of destinations) {
+      for (const field of missingAuthFields(d.auth)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "auth", field],
+          message: `${field} is required for oauth2_client`
+        });
+      }
+    }
+  });
 
 export type RuleTemplate = z.infer<typeof RuleTemplateSchema>;
 

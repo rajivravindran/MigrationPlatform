@@ -14,22 +14,22 @@ user.
 
 | ID | Title | Severity | Status | Found |
 |----|-------|----------|--------|-------|
-| DEF-001 | No visible way to reach Jobs; naming differs across the UI | S2 | open | 2026-10-24 |
-| DEF-002 | Executive view offers operational actions instead of read-only status | S2 | open | 2026-10-24 |
-| DEF-003 | Executive overview does not say what was migrated | S2 | open | 2026-10-24 |
-| DEF-004 | "Reconciled 100%" shown when no reconciliation was run | S2 | open | 2026-10-24 |
-| DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | open | 2026-10-24 |
+| DEF-001 | No visible way to reach Jobs; naming differs across the UI | S2 | fixed | 2026-10-24 |
+| DEF-002 | Executive view offers operational actions instead of read-only status | S2 | fixed | 2026-10-24 |
+| DEF-003 | Executive overview does not say what was migrated | S2 | fixed | 2026-10-24 |
+| DEF-004 | "Reconciled 100%" shown when no reconciliation was run | S2 | fixed | 2026-10-24 |
+| DEF-005 | "Committed rows per hour" stays empty after a short migration | S3 | fixed | 2026-10-24 |
 | DEF-006 | Designer cannot add transformations (builtins or Python) | S1 | fixed | 2026-10-24 |
 | DEF-007 | Sampling types phone numbers as `integer` | S3 | fixed | 2026-10-24 |
-| DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | open | 2026-10-24 |
+| DEF-008 | Running job shows no live progress, total, percentage or ETA | S1 | fixed | 2026-10-24 |
 | DEF-009 | Default throughput is about 5 records/second (one row at a time) | S1 | open | 2026-10-24 |
 | DEF-010 | Pages need scrolling; long lists are not paginated | S2 | open | 2026-10-24 |
-| DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | open | 2026-10-24 |
+| DEF-011 | No view of the jobs running in parallel and how they share a destination | S2 | fixed | 2026-10-24 |
 | DEF-012 | One job cannot use more than one backend instance (~25 records/s ceiling) | S1 | open | 2026-10-24 |
-| DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | open | 2026-10-30 |
-| DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | open | 2026-10-30 |
-| DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | open | 2026-10-30 |
-| DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | open | 2026-10-30 |
+| DEF-013 | No UI to set destination authentication or store its token; OAuth2 not supported | S1 | fixed | 2026-10-30 |
+| DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | fixed | 2026-10-30 |
+| DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | fixed | 2026-11-02 |
+| DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | fixed | 2026-11-02 |
 
 ---
 
@@ -39,7 +39,7 @@ user.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (core flow blocked for a new user; reachable by URL or other labels) |
 | **Found** | 2026-10-24, fresh-stack walkthrough (build template → run job) as `admin` |
 | **Area** | `apps/web/lib/workspace.tsx` (`navFor`), `components/shell.tsx` (Topbar), `app/jobs/**` |
@@ -89,13 +89,36 @@ Switch to the operator workspace and use **Migrations**, or open
 3. A published template page links to the start-run page with that template
    preselected.
 
+**Fix (2026-10-31, WS1)**
+
+- Sidebar per workspace (`lib/workspace.tsx` `navFor`), as in the approved
+  designs: operator and coordinator: Overview, Plans, **Jobs**, Exceptions,
+  Packages, Schedules; designer: Overview, Templates, Python library, **Jobs**,
+  Sources, Releases; executive: Overview, Campaigns (read-only progress);
+  admin: Overview, Connections, Credentials, Templates, **Jobs**, Releases,
+  Activity, Settings. Every workspace that shows Templates shows Jobs. The
+  active item is the longest matching path (`activeNavHref`).
+- Top bar: the "Operations overview / Migration details" tabs are gone;
+  navigation lives only in the sidebar.
+- `/batches` is titled **Packages** in its list, detail ("Package #N"),
+  breadcrumbs, empty state and the legacy `Nav`; routes unchanged.
+- "Start a migration" / "Upload package" buttons in WS1 pages are **Upload a
+  file** and link to `/jobs?upload=1` (the Jobs page opens the dialog, WS2).
+  The templates list has **Run** on published templates
+  (`/jobs?upload=1&template=<id>`). Job links read "Job #N".
+- `outcomeLabel` (`lib/identity.ts`) says **Completed** for a succeeded job
+  instead of "Reconciled" (DEF-004 wording).
+
+**Evidence:** `npx tsc --noEmit` and `npx next lint` clean; layout check
+(Playwright, see DEF-010 note) on every WS1 page in each workspace.
+
 ---
 
 ### DEF-002 — Executive view offers operational actions instead of read-only status
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (wrong audience for actions; server still enforces roles) |
 | **Found** | 2026-10-24, fresh-stack walkthrough as `admin` in the Executive workspace |
 | **Area** | `apps/web/lib/workspace.tsx` (`navFor("executive")`), `app/batches/page.tsx`, `app/jobs/page.tsx`, `app/plans/page.tsx`, `app/page.tsx`, `components/shell.tsx` (`CampaignContextBar`) |
@@ -141,13 +164,32 @@ cannot perform them.
 3. The Executive sidebar contains only status views (for example Overview and
    a read-only progress view), decided with the product owner.
 
+**Fix (2026-10-31, WS1)**
+
+- Every action button in WS1 pages is shown only when `useCan(action)` allows
+  it; `useCan` returns false for every action in the Executive workspace and
+  for roles the API would refuse. New actions in `lib/can.ts`:
+  `manage_connectors`, `delete_connectors`, `manage_schedules`,
+  `manage_settings`, `set_sla_targets`, `retry_notifications`.
+- Top bar: **New campaign** uses `useCan("manage_campaigns")`; a **Read-only
+  view** pill shows while the Executive workspace is active.
+- Executive sidebar: Overview and Campaigns only (both read-only). The
+  overview has no action buttons; opening a campaign only changes which
+  campaign the overview shows.
+- A `viewer` (Executive only) sees no create, start, retry, edit or build
+  button in WS1 pages, including empty states; the build-package, schedule
+  and plan-editor pages explain the role instead of offering a form.
+
+**Evidence:** code review of every `Button` in WS1 files; layout check run
+as `admin` in the Executive workspace shows no action buttons.
+
 ---
 
 ### DEF-003 — Executive overview does not say what was migrated
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (the executive cannot tell what happened) |
 | **Found** | 2026-10-24, after running the 8-guest CRS migration (job 1) as a standalone job |
 | **Area** | `apps/web/app/page.tsx` (`ExecutiveHome`), `apps/api/src/routes/reports.rs` (`/reports/executive`) |
@@ -185,13 +227,35 @@ not only packages. Totals are traceable to that list. Keep it read-only
    campaign picker.
 3. No item on the overview offers an action that changes data.
 
+**Fix (2026-10-31, WS1)**
+
+`GET /reports/executive` now returns `objects` (one row per business object,
+i.e. template key, paged server-side with `objects_page` /
+`objects_page_size`): name, source file pattern or last file, destination
+host, planned, migrated %, reconciled %, status (Complete / Running /
+Waiting / Scheduled / Failed / Cancelled) and finished-at or ETA; plus
+`attention` (blocked or failed plan steps and packages with their reason,
+records awaiting correction, stalled or at-risk jobs), `forecast` and
+`throughput.daily_committed_rows` (last 7 days). `ExecutiveHome` was rebuilt
+to `Executive.dc.html`: headline status, five totals with a reconciled /
+migrated-not-checked bar, the paged "What is being migrated" table (rows open
+`/jobs?template=<id>`), Needs attention and Records migrated per day (with a
+24-hour view). It follows the campaign picker and has no action buttons.
+Standalone jobs are included (grouping is by template, not package).
+
+**Evidence:** `apps/api/tests/executive_report.rs`
+`reconciled_counts_only_matched_rows_of_the_current_completed_run` asserts
+the object row (name, last file, destination host, planned, percentages,
+status, finished time), paging (page size 1, page 2, past the end) and
+campaign scoping.
+
 ---
 
 ### DEF-004 — "Reconciled 100%" shown when no reconciliation was run
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S2 (overstates assurance to the audience that signs off) |
 | **Found** | 2026-10-24, same run; job 1 has `reconciliation_revision = 0` (never reconciled) |
 | **Area** | `apps/api/src/routes/reports.rs` (`reconciled_rows`), `apps/web/app/page.tsx` |
@@ -219,13 +283,28 @@ figure is useful, it gets its own label.
 3. A reconciliation with discrepancies lowers the figure by the mismatched,
    missing or unverifiable records.
 
+**Fix (2026-10-31, WS1)**
+
+`rows.reconciled` counts only the `matched` rows of each job's current,
+completed reconciliation run (`jobs.reconciliation_revision` > 0 and that
+`reconciliation_runs` row's status `completed`, from its `counts_json`).
+Jobs never reconciled contribute 0 and appear in `rows.not_yet_reconciled`;
+the old figure is kept as `rows.completed_clean`. The overview labels it
+"not yet reconciled" until a reconciliation runs, and succeeded jobs read
+**Completed**, not "Reconciled".
+
+**Evidence:** `reconciled_counts_only_matched_rows_of_the_current_completed_run`:
+a clean job never reconciled reports 0 reconciled (0%) with 8 migrated; a
+stale run does not count; a clean completed run gives 100%; a later run with
+6 of 8 matched gives 75%.
+
 ---
 
 ### DEF-005 — "Committed rows per hour" stays empty after a short migration
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` |
 | **Severity** | S3 (chart misses real work; totals are unaffected) |
 | **Found** | 2026-10-24, same run: 8 rows committed within the hour, chart says "No committed rows measured in the last 24 hours" |
 | **Area** | `apps/api/src/routes/reports.rs` (hourly trend query), progress sampling in the orchestrator |
@@ -249,6 +328,23 @@ job's first sample as starting from zero.
 1. A migration that finishes in a few seconds shows its rows in the current
    hour.
 2. A long migration's rows are not double-counted.
+
+**Fix (2026-10-31, WS1)**
+
+The hourly (and new daily) committed-rows series treat each job's samples as
+a series that starts from zero when the job started inside the window (from
+its last earlier sample otherwise), keep single-sample jobs, and add a
+finished job's final count at `finished_at`. A job that ended between
+samples, or before the first sample, is counted; when a final sample is also
+written at the finish (WS5) it adds nothing, so rows are never counted twice.
+Buckets follow the viewer's time zone (`?tz=`).
+
+**Evidence:** `committed_rows_include_one_sample_and_unsampled_jobs_without_double_counting`:
+a running job with one sample (5 rows) shows 5; a job with no samples that
+finished with 8 adds 8; a sampled job (3, 7, finished at 10) adds 10 and
+still 10 after a final sample at the finish; a job that started 30 h ago
+counts only the 40 rows committed inside the 24 h window; the daily series
+has 7 days with today's total.
 
 ---
 
@@ -384,7 +480,7 @@ Verified: `cargo test` (`phone_numbers_and_padded_codes_are_strings`:
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-01, WS2) |
 | **Severity** | S1 (operators cannot monitor large migrations) |
 | **Found** | 2026-10-24. Reported on job 3 (8 rows, page showed 0 everywhere while running). Reproduced at scale with a 20,000-row probe job in a separate org, polled every 5 s for 400 s, then cancelled. |
 | **Area** | `apps/orchestrator-go/internal/workflows/checkpoint.go` (`maxBatchSize = 500`), job totals, `apps/web/app/jobs/[id]/page.tsx` |
@@ -433,6 +529,29 @@ From the moment a job starts, the operator sees:
    finish time.
 3. A failing row is visible on the page within 10 s of failing.
 4. The job page stays responsive for a 1,000,000-row job.
+
+**Fix (2026-11-01, WS2).** The job page (`apps/web/app/jobs/[id]/page.tsx`)
+now follows the approved `Main.dc.html`: a progress band with "x of y ·
+%", a bar, ETA (with the clock time it completes), current rate and elapsed
+time, five counters (succeeded, failed, unresolved, in flight, remaining),
+and a side column with records per second against the destination's quota,
+the latest failures as they happen and the run details. It polls the new
+`GET /jobs/{id}/progress` (`apps/api/src/routes/jobs_live.rs`) every 5 s.
+The total comes from `jobs.expected_rows` (counted at start, P7) or the
+run's `totals_json.expected`; the rate is records reaching an outcome per
+second over the last minute of progress samples; the ETA is the BL-008 one
+when it is reliable, else a projection from the current rate marked `~`.
+Counts move per row: with the engine's per-row totals trigger (migration
+`0027_live_job_progress`, WS5) `totals_json` is live; without it the API
+counts an active job's `job_rows` (`counts_source: "job_rows"`), so the
+page works either way. Records are paged server-side (`GET
+/jobs/{id}/rows?page=`, 10–20 rows per screen, filter chips with counts,
+search by row number, value or error) and never loaded all at once.
+Verified by `apps/api/tests/jobs_ui.rs`
+(`running_jobs_capacity_progress_and_activity`: expected, done, in flight,
+rate, estimated ETA, series, and row-count fallback on a job whose
+published totals lag; `job_rows_page_with_counts_search_and_recent`) and
+unit tests in `jobs_live.rs`; the web build and lint pass.
 
 ---
 
@@ -532,13 +651,48 @@ DEF-009), Exceptions grouped by cause, a read-only Executive overview
 3. The same rule is applied to the other pages, starting with the template
    designer and the Overview.
 
+**Partial fix (2026-10-31, WS1: general pages)**
+
+The workspace home pages (operator, coordinator, designer, admin, executive),
+Campaigns, Packages (list, detail, build), Plans (list, detail), Schedules
+(list, detail, new), Connections / Sources, Settings, Notifications and the
+Templates list now use `FitPage` + `Panel`: lists page to the height of
+their panel (`Pager`, or the API cursor for Packages), long detail views
+are tabs, and forms scroll inside a fixed panel. `<main>` uses the full
+width beside the 188 px sidebar (24 px side padding). Below the `md`
+breakpoint pages flow and scroll normally. The job page and designer are
+WS2 / WS3.
+
+**Evidence:** Playwright layout check (scrollHeight ≤ innerHeight, no
+horizontal scroll) at 1440×900 and 1280×800 on every page above, light and
+dark.
+
+**Fix (Jobs and Exceptions pages, WS2).** The Jobs list, the job page and
+Exceptions are built on the shared no-scroll frame (`FitPage`, `Panel`,
+`Pager`, `usePageSize` in `apps/web/components/layout.tsx`): the header
+keeps its height, panels take the rest and page their own content, so
+nothing scrolls at 1440×900 or 1280×800 (below the `md` breakpoint pages
+flow normally for phones). Jobs (`Migrations.dc.html`): "Running now" on
+top, then "All jobs" paged by `GET /jobs?page=&page_size=` with status
+chips that carry counts, a search box and a template filter. Job page
+(`Main.dc.html`): records, activity and reconciliation are tabs in one
+fixed panel; records and activity are paged (`GET /jobs/{id}/rows?page=`,
+`GET /jobs/{id}/timeline?page=`); a record opens in a side drawer
+inspector. Exceptions (`Exceptions.dc.html`): causes on the left (`GET
+/exceptions/groups`), the selected cause's records on the right, paged
+(`GET /exceptions?group=&page=`), with a suggested fix and bulk retry,
+assign and resolve (`POST /exceptions/bulk`); scopes Open / Assigned to me
+/ Resolved. Verified by `apps/api/tests/jobs_ui.rs` (paging, counts,
+search, groups and bulk actions) and the web build; the other pages are in
+other worktrees.
+
 ---
 
 ### DEF-011 — No view of the jobs running in parallel and how they share a destination
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (design proposed) |
+| **Status** | `fixed` (2026-11-01, WS2) |
 | **Severity** | S2 (operators cannot see concurrent load or explain slowdowns) |
 | **Found** | 2026-10-24, product owner review of the designs |
 | **Area** | `apps/web/app/jobs/page.tsx`, quota metrics (P5) |
@@ -565,6 +719,25 @@ History stays below, paginated.
    now within 5 s, and the capacity bar shows each one's share.
 2. When one finishes, the other's share and ETA update.
 3. The panel stays at the top of the Jobs page without scrolling.
+
+**Fix (2026-11-01, WS2).** The Jobs page (`apps/web/app/jobs/page.tsx`)
+opens with a **Running now** panel, as in `Migrations.dc.html`: every
+pending, running or paused job with destination, progress bar and "x of y
+· %", rate, failures and ETA, "N in parallel" and the combined rate in the
+title, three rows at a time with a pager, refreshed every 5 s from `GET
+/jobs/running`. Under it, a capacity bar per destination from `GET
+/destinations/capacity` ("mock-crs:8099 · limit 50/s · 97% used — shared by
+2 jobs"), split per job in distinct colours with each job's share in
+records per second; the two busiest destinations are shown. A destination
+is the template's `destination.quota.key`, else the URL host; its limit is
+the declared `requestsPerSecond` (the lowest when several steps share a
+key) or the orchestrator default, marked "(default)"; a job's share counts
+one call per step per record. The job page's throughput chart names the
+other jobs sharing its destination and how much of the limit is used.
+History stays below, paged. Verified by `apps/api/tests/jobs_ui.rs`
+(`running_jobs_capacity_progress_and_activity`: two jobs on one quota key
+share its limit, a default limit is marked as such, a paused job is listed
+but draws nothing) and `jobs_live.rs` unit tests; the web build passes.
 
 ---
 
@@ -624,7 +797,7 @@ limit is reached. The job page shows how many workers/chunks are active
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-01, WS4) |
 | **Severity** | S1 (most real destination APIs need a token; today that needs curl and JSON) |
 | **Found** | 2026-10-30, product owner question "what if some APIs need an authorization token?" |
 | **Area** | `apps/web/app/templates/[id]/page.tsx` (designer), settings pages, `apps/api/src/routes` (`/secrets`), USER_HANDBOOK §9 |
@@ -677,13 +850,57 @@ limit is reached. The job page shows how many workers/chunks are active
 3. An OAuth2 destination runs a long job across a token expiry without
    failures.
 
+**Fix (2026-11-01, WS4)**
+
+- **Settings → Destination credentials** (`/settings/destination-credentials`,
+  `apps/web/app/settings/destination-credentials/page.tsx`): paged,
+  searchable list with type hint, last rotated and by whom, which templates
+  use each credential (`used_by`), add / rotate / revoke (write-only value,
+  confirmation on revoke) and **Test** against a template that uses it or a
+  destination typed in. Admin-only actions through `useCan`; editors see the
+  list. Fits the window without page scrolling (FitPage, Pager).
+- **Designer → Destination → Authentication**: None / Bearer / Basic / API
+  key (header name) / OAuth2 client credentials (token URL, client id,
+  scope, audience, client auth), a credential dropdown fed by `GET /secrets`
+  and a **Test connection** button (`apps/web/app/templates/[id]/page.tsx`).
+- API: `GET /secrets` returns metadata (`kind`, `label`,
+  `updated_by_email`, `used_by`, `total`) with `limit`/`offset`/`q`/
+  `include_revoked`; `PUT /secrets/{name}` takes an optional `label`
+  (migration `0025_destination_credentials.sql`). `POST /destinations/test`
+  runs the check in the orchestrator over its internal bridge
+  (`POST /v1/destinations/test`) with the same egress guard as real calls:
+  OAuth2 runs only the token request, other auth a HEAD/GET; never a write.
+  Audited without values.
+- OAuth2 client credentials end to end: schema (`tokenUrl`, `clientId`,
+  `scope`, `audience`, `clientAuth` in `packages/rule-schema`, Rust, Go and
+  Python types), save-time validation (https token URL, http only with
+  `ALLOW_PRIVATE_DESTINATIONS`), and the orchestrator package
+  `internal/oauth2cc` (per worker token cache keyed by org / token URL /
+  client / scope / audience / secret digest, refresh a minute before
+  `expires_in`, one refresh and retry on a 401, retryable vs non-retryable
+  token failures, nothing sent when the token request fails). Secrets and
+  tokens are redacted from receipts, errors, logs and history.
+- Verified: Rust unit tests (`validate_auth`, `probe_body`, label rules,
+  golden OAuth2 round trip) and the Docker route suite
+  `apps/api/tests/destination_credentials.rs` (metadata, used-by, paging,
+  search, audit never holds a value, OAuth2 validation, test connection
+  through the bridge with RBAC and audit); Go `internal/oauth2cc`,
+  `oauth_endpoint_test.go` (token fetched once and reused, refresh once on
+  401, 16 concurrent calls share one token, invalid client / token endpoint
+  down / revoked secret, probe status mapping, no leaks), bridge route test
+  and the `integration`-tagged resolver test; Python and TS golden fixtures
+  (`golden_oauth2.json`); harness fixture `tests/harness/destination/oauth.go`
+  with the new `destination-oauth2` live scenario (token cached per job,
+  expiry mid-job, invalid client, revoked secret, Test connection never
+  writes, no secret or token in history, rows or logs).
+
 ---
 
 ### DEF-014 — Saving in the designer drops destination auth, idempotency header and quota
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (found in code; not yet reproduced in the browser) |
+| **Status** | `fixed` (2026-11-01, WS4) |
 | **Severity** | S1 (silently removes authentication and duplicate protection) |
 | **Found** | 2026-10-30, reading `deriveStepJson` while answering the auth question |
 | **Area** | `apps/web/app/templates/[id]/page.tsx` (`deriveStepJson`) |
@@ -722,13 +939,31 @@ setting says so before saving.
 2. A designer round-trip (load, save without changes) produces an
    identical destination block.
 
+**Fix (2026-11-01, WS4)**
+
+- The JSON shaping moved out of the page into `apps/web/lib/template-json.ts`.
+  `initStepUI` now keeps every destination key the designer does not edit
+  (`idempotencyKey`, `idempotencyHeader`, `quota`, `delivery`, `lookup`, …)
+  in `StepUI.destinationExtras` and step keys such as `description` in
+  `stepExtras`; `deriveStepJson` starts from those and overlays only what
+  the designer edits (method, URL, path/query/header keys, body mapping and
+  the new auth block). The Destination card lists what it keeps ("Also kept
+  on save: idempotencyHeader (Idempotency-Key) · quota (crm-prod, 12.5 req/s)").
+- Authentication is edited explicitly (DEF-013). A save that would remove
+  the authentication a step was loaded with asks for confirmation first.
+- Verified: `apps/web/lib/template-json.test.ts` (`npm test` in `apps/web`,
+  Node's test runner): load → save without changes is deep-equal to the
+  original steps; moving a field keeps auth, idempotency key and header,
+  quota, delivery and description; designer edits win; removing auth drops
+  only auth; OAuth2 and legacy single-destination templates round-trip.
+
 ---
 
 ### DEF-015 — Audit trail is recorded but cannot be viewed, shows no changes, and has gaps
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` |
+| **Status** | `fixed` (2026-11-02, WS6) |
 | **Severity** | S2 (compliance and cutover sign-off need "who did what, when, and what changed") |
 | **Found** | 2026-10-30, product owner question; checked the `audit_log` table on the local stack and the API code |
 | **Area** | `apps/api/src/security/audit.rs`, `audit_log` table, routes, web |
@@ -782,13 +1017,61 @@ Jobs also store `created_by`. Example from this stack: `job 4 create` and
 3. An auditor exports last month's activity for a campaign as CSV without
    SQL access.
 
+**Fix (2026-11-02, WS6)**
+
+- **Storage** (migration 0029): `audit_log` keeps the actor's name, email
+  and role as they were (filled by an insert trigger from `users` for every
+  writer, so it survives the user being deleted), the client IP, and a
+  readable `summary` + `changes` (`[{what, before, after}]`, computed by the
+  API at write time: `activity::describe`, template diffs in
+  `activity::template_diff`). Older rows and orchestrator rows are described
+  at read time.
+- **Append-only**: triggers reject UPDATE, DELETE and TRUNCATE. **Hash
+  chain** per organization (`seq`, `prev_hash`, `hash` = sha256 of
+  `audit_log_canonical`, head in `audit_chain_heads`, existing rows
+  back-filled); `GET /activity/verify` / `migration-admin audit-verify`.
+- **Retention** (chosen: an explicit, audited job, not automatic):
+  `AUDIT_RETENTION_DAYS` (default 2555 = 7 years); `migration-admin
+  audit-prune` removes the oldest prefix past retention in one transaction and
+  records an `audit_log prune` entry that anchors the remaining chain.
+- **Gaps closed**: sign-in and failed sign-in (email attempted, IP, reason,
+  never the password), uploads (name, size, sha256), CLI `create-user`
+  (create/update), active-version changes (with reason), Run again. Pause and
+  resume were already written on confirmation; they now read "Paused job #N"
+  with `Status: running → paused`.
+- **API**: `GET /activity` (admin; `actor`, `entity`, `entity_id`, `action`,
+  `from`, `to`, `q`, `campaign_id`, `page`, `page_size`),
+  `GET /activity/export.csv` (streamed), `GET /activity/actors`,
+  `GET /activity/verify`, and per item `GET /jobs/{id}/activity`,
+  `/rule-templates/{id}/activity`, `/releases/{id}/activity` (anyone who
+  can see the item).
+- **Web**: `/activity` per `Activity.dc.html` (Who / Item / Campaign / When
+  filters, chips, search, paged list sized to the panel, detail with
+  before/after, Export CSV, Check integrity), in the Administrator sidebar;
+  reusable `ActivityFeed({entity, entityId})` in `components/activity.tsx`
+  used by the job page's **Activity** tab (`/jobs/{id}?tab=activity`), the
+  template's Activity view at `/templates/{id}/activity` (Design / Versions
+  / Activity tabs in the designer header) and the release page. Light and
+  dark themes come from the shared palette tokens; the pages use the
+  `FitPage` / `Panel` / `Pager` frame, so nothing scrolls at 1440×900 or
+  1280×800.
+
+**Evidence** (2026-11-02): `cargo test --test activity -- --ignored` (7
+route-level tests on Postgres: append-only + tamper/gap detection, audited
+prune, sign-in / upload / CLI user entries with IP and no password,
+pause/resume on the job's feed, `/activity` filters + paging + CSV +
+admin-only, template diff summaries and active-version rules, Run again);
+unit tests in `activity::tests` and `activity::template_diff::tests`; the
+whole API route suite (`cargo test --tests -- --ignored`) still passes with
+the append-only `audit_log`; `npm run lint && npm run build`.
+
 ---
 
 ### DEF-016 — No way to choose an older template version, set it active, or re-run a job
 
 | Field | Value |
 |-------|--------|
-| **Status** | `open` (design proposed) |
+| **Status** | `fixed` (2026-11-02, WS6) |
 | **Severity** | S2 (no rollback when a new version is wrong; re-runs need a re-upload) |
 | **Found** | 2026-10-30, product owner question "can I set the template to version 1 and rerun the job?" |
 | **Area** | `apps/api/src/routes/templates.rs` (list query), `apps/api/src/admission.rs`, `apps/web/app/jobs/new/page.tsx`, template pages |
@@ -836,3 +1119,50 @@ Jobs also store `created_by`. Example from this stack: `job 4 create` and
 2. From job #48 (v3), "Run again with v1" starts a new job on the same file
    without uploading it again; Activity records who did it.
 3. The Versions tab shows v3's changes from v2 and the jobs that ran on v3.
+
+**Fix (2026-11-02, WS6)**
+
+- **Active version** (migration 0030): `template_active_versions` (org +
+  `template_key` → version, who, when, reason), back-filled to the latest
+  published version. Publishing a version newer than the active one makes it
+  active (trigger, so the API, imports and release activation all follow);
+  `POST /rule-templates/{id}/activate {reason}` (admin, editor; published
+  only; audited with the reason) makes any published version active.
+  `rule_templates.published_at` is now recorded.
+- **What follows it**: `GET /rule-templates?published=true` returns the
+  active version per template (what Upload uses); plan steps' default
+  templates (API manual runs and the orchestrator's plan routing) and package
+  stages without a pinned version bind the active version
+  (`activities.ActiveFirstOrderSQL`); schedules follow it by default
+  (`schedules.follow_active_version`, true for existing schedules;
+  `StartWatchObjectJob` binds it and the watch workflow starts the child with
+  the job's binding behind the `watch-active-template-version`
+  `GetVersion` gate); release export and activation use / set it. Jobs keep
+  their version. One resolver for other code:
+  `template_versions::active_for_key` / `active_for_template`.
+- **Versions**: `GET /rule-templates/{id}/versions` returns every version
+  with `published`, `active`, author, `published_at`, readable `summary` /
+  `changes` from the previous version and `jobs_count`;
+  `GET /rule-templates/{id}/jobs?scope=version|template` lists the jobs and
+  their files.
+- **Run again**: `POST /jobs/{id}/rerun {rule_template_id?, execution_mode}`
+  creates a new job on the same `source_ref` (no re-upload) in the same
+  campaign, with the job's own or another published version of the same
+  template, audited (`job rerun`, linked from the original job's Activity),
+  and returns the duplicate warning.
+- **Web**: `/templates/{id}/versions` per `Versions.dc.html` (version list
+  with Draft / Published / Active, author, summary, jobs; changes from the
+  previous version; jobs that used it; Make vN active with a reason; Run
+  again with vN using a file from an earlier job, test or full run, duplicate
+  warning); **Run again…** on a finished job's page (`RunAgainDialog` in
+  `components/run-again.tsx`: same file, the job's own or any published
+  version, test or full run, duplicate warning); `TemplateTabs` (Design /
+  Versions / Activity) in the designer header.
+
+**Evidence** (2026-11-02): `cargo test --test activity -- --ignored`
+(`template_versions_record_readable_diffs_and_the_active_version_rules`,
+`run_again_reuses_the_source_in_a_new_audited_job`); Go `go test ./...` and
+`TestPGScheduleJobsFollowTheActiveVersion` (`-tags integration` against
+Postgres): a following schedule binds the active version, a pinned one keeps
+its own, after a rollback the next file uses v1 while a redelivered file
+keeps v2; `npm run lint && npm run build`.

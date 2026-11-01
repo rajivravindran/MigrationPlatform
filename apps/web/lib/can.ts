@@ -21,7 +21,13 @@ export type Action =
   | "manage_plans"
   | "manage_releases"
   | "approve_release"
-  | "view_activity";
+  | "view_activity"
+  | "manage_connectors"
+  | "delete_connectors"
+  | "manage_schedules"
+  | "manage_settings"
+  | "set_sla_targets"
+  | "retry_notifications";
 
 const ROLES: Record<Action, Me["role"][]> = {
   start_job: ["admin", "editor", "operator"],
@@ -35,7 +41,13 @@ const ROLES: Record<Action, Me["role"][]> = {
   manage_plans: ["admin", "editor", "operator"],
   manage_releases: ["admin", "editor"],
   approve_release: ["admin"],
-  view_activity: ["admin"]
+  view_activity: ["admin"],
+  manage_connectors: ["admin", "editor"],
+  delete_connectors: ["admin"],
+  manage_schedules: ["admin", "editor", "operator"],
+  manage_settings: ["admin"],
+  set_sla_targets: ["admin", "editor"],
+  retry_notifications: ["admin", "operator"]
 };
 
 export function roleCan(role: Me["role"] | undefined, action: Action): boolean {

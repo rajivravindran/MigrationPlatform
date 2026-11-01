@@ -240,6 +240,21 @@ impl TemporalClient {
         Ok(())
     }
 
+    /// "Test connection" for a destination (DEF-013): the orchestrator
+    /// resolves the organization's secret, runs the OAuth2 token request or
+    /// a HEAD/GET with the auth header through its egress-guarded client,
+    /// and returns `{ok, status, message, details?}`.
+    pub async fn test_destination(&self, org_id: i64, destination: &Value) -> Result<Value> {
+        if self.is_stub() {
+            bail!("the orchestrator bridge is not configured");
+        }
+        self.post(
+            "/v1/destinations/test",
+            &json!({"orgId": org_id, "destination": destination}),
+        )
+        .await
+    }
+
     pub async fn create_schedule(
         &self,
         schedule_id: &str,

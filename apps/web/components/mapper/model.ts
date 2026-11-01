@@ -190,6 +190,8 @@ export type AuthSettings = {
   clientId?: string;
   scope?: string;
   audience?: string;
+  /** oauth2_client: client_secret_basic (default) or client_secret_post. */
+  clientAuth?: "basic" | "post";
 };
 
 export function authOf(call: Obj): AuthSettings {
@@ -213,6 +215,7 @@ export function authBlock(a: AuthSettings): Obj | undefined {
     put("clientId");
     put("scope");
     put("audience");
+    if (a.clientAuth === "basic" || a.clientAuth === "post") out.clientAuth = a.clientAuth;
   }
   return out;
 }
@@ -223,7 +226,7 @@ export function authProblems(a: AuthSettings): string[] {
   const out: string[] = [];
   if (!a.secretRef) out.push(a.type === "oauth2_client" ? "Choose the client secret." : "Choose the secret that holds the credential.");
   if (a.type === "oauth2_client") {
-    if (!/^https?:\/\//.test(a.tokenUrl ?? "")) out.push("Token URL must be an absolute http(s) URL.");
+    if (!/^https?:\/\/[^\s/@]+/.test(a.tokenUrl ?? "")) out.push("Token URL must be an absolute http(s) URL without a user or password.");
     if (!a.clientId?.trim()) out.push("Client ID is required.");
   }
   if (a.type === "api_key" && !a.headerName?.trim()) out.push("Header name is required for an API key.");
@@ -634,6 +637,7 @@ export function templateProblems(tpl: TemplateJson): string[] {
     const d = destinationOf(call);
     const where = calls(tpl).length > 1 ? `Call ${i + 1} (${name})` : "The destination";
     if (!/^https?:\/\//.test(String(d.url ?? ""))) out.push(`${where} needs an absolute http(s) URL.`);
+    for (const p of authProblems(authOf(call))) out.push(`${where}: ${p}`);
     const rows = fieldRows(call);
     if (rows.length === 0) out.push(`${where} has no mapped fields.`);
     for (const row of rows) {

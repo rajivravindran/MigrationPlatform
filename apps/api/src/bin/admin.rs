@@ -49,6 +49,8 @@ async fn main() -> Result<()> {
         "merge-cursors" => merge_cursors(&cfg, &args[1..]).await,
         "release-export" => release_export(&cfg, &args[1..]).await,
         "release-import" => release_import(&cfg, &args[1..]).await,
+        "audit-verify" => audit_verify(&cfg, &args[1..]).await,
+        "audit-prune" => audit_prune(&cfg, &args[1..]).await,
         other => bail!("unknown subcommand {other}; run `admin help` for usage"),
     }
 }
@@ -60,6 +62,11 @@ fn print_help() {
     admin migrate
     admin create-org     --name <name> [--slug <slug>]
     admin create-user    --org <id> --email <email> --role <role> --password <pw>
+                         (creates or updates the account; recorded in Activity)
+    admin audit-verify   --org <id>    (re-check the tamper-evident activity chain)
+    admin audit-prune    --org <id> [--days <n>]
+                         (retention job: remove activity older than --days, default
+                          AUDIT_RETENTION_DAYS or 2555 = 7 years; recorded in Activity)
     admin upsert-secret  --org <id> --name <n>       --value <raw_string>
     admin merge-cursors  [--connector <id>]          (fold per-schedule discovery
                          cursors into the connector-wide cursor; run before rolling
@@ -341,18 +348,87 @@ async fn create_user(cfg: &Config, args: &[String]) -> Result<()> {
         .connect(&cfg.database_url)
         .await?;
     let hash = passwords::hash_password(&password).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let row: (i64,) = sqlx::query_as(
-        "INSERT INTO users (org_id, email, role, password_hash) VALUES ($1, $2, $3::user_role, $4)
-         ON CONFLICT (email) DO UPDATE SET role = EXCLUDED.role, password_hash = EXCLUDED.password_hash
-         RETURNING id",
+    // Audited as `user create` / `user update` by the CLI (DEF-015).
+    let user = migration_api::user_admin::upsert_user(
+        &pool,
+        org,
+        &email,
+        &role,
+        &hash,
+        &migration_api::user_admin::cli_operator(),
     )
-    .bind(org)
-    .bind(&email)
-    .bind(&role)
-    .bind(&hash)
-    .fetch_one(&pool)
-    .await?;
-    println!("user id={} email={} role={}", row.0, email, role);
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!(
+        "user id={} email={} role={} ({})",
+        user.id,
+        email,
+        role,
+        if user.created { "created" } else { "updated" }
+    );
+    Ok(())
+}
+
+fn org_flag(args: &[String]) -> Result<i64> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--org" {
+            return Ok(args.get(i + 1).context("--org needs a value")?.parse()?);
+        }
+        i += 1;
+    }
+    bail!("--org required")
+}
+
+/// Re-checks one organization's tamper-evident activity chain.
+async fn audit_verify(cfg: &Config, args: &[String]) -> Result<()> {
+    let org = org_flag(args)?;
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&cfg.database_url)
+        .await?;
+    let report = migration_api::security::audit::verify_chain(&pool, org)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if !report.ok {
+        bail!("activity chain verification failed");
+    }
+    Ok(())
+}
+
+/// The retention job: removes one organization's activity entries older than
+/// AUDIT_RETENTION_DAYS (or --days), and records that it did.
+async fn audit_prune(cfg: &Config, args: &[String]) -> Result<()> {
+    let org = org_flag(args)?;
+    let mut days = migration_api::security::audit::retention_days();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--org" => i += 2,
+            "--days" => {
+                days = args.get(i + 1).context("--days needs a value")?.parse()?;
+                i += 2
+            }
+            other => bail!("unknown flag {other}"),
+        }
+    }
+    if days < 1 {
+        bail!("--days must be at least 1");
+    }
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&cfg.database_url)
+        .await?;
+    let report = migration_api::security::audit::prune(
+        &pool,
+        org,
+        days,
+        &migration_api::user_admin::cli_operator(),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 

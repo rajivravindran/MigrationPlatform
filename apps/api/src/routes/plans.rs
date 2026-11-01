@@ -812,14 +812,13 @@ async fn create_run(
     };
     let template_id = match (req.rule_template_id, default_template) {
         (Some(tid), _) => tid,
-        (None, Some(key)) => sqlx::query_scalar(
-            "SELECT id FROM rule_templates WHERE org_id = $1 AND template_key = $2 AND published ORDER BY version DESC LIMIT 1",
-        )
-        .bind(claims.org)
-        .bind(&key)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| ApiError::BadRequest(format!("template {key:?} has no published version")))?,
+        // The step's default template runs its active version (DEF-016).
+        (None, Some(key)) => crate::template_versions::active_for_key(&state.db, claims.org, &key)
+            .await?
+            .map(|b| b.id)
+            .ok_or_else(|| {
+                ApiError::BadRequest(format!("template {key:?} has no published version"))
+            })?,
         (None, None) => {
             return Err(ApiError::BadRequest(format!(
                 "step {step_key:?} has no default template; choose one"

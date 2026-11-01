@@ -7,7 +7,10 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { Breadcrumbs, Button, Card, FormField, Input, PageHeader, Select } from "@/components/ui";
+import { FitPage } from "@/components/layout";
+import { Breadcrumbs, Button, Card, EmptyState, FormField, Input, PageHeader, Select } from "@/components/ui";
+import { useMe } from "@/lib/auth";
+import { useCan } from "@/lib/can";
 import { apiFetch } from "@/lib/api";
 import { previewCron } from "@/lib/cron";
 
@@ -57,6 +60,8 @@ export default function NewSchedulePage() {
 
   const nextFive = useMemo(() => previewCron(cron, timezone), [cron, timezone]);
 
+  const me = useMe();
+  const canManage = useCan("manage_schedules");
   const create = useMutation({
     mutationFn: async () => {
       setSubmitted(true);
@@ -91,13 +96,22 @@ export default function NewSchedulePage() {
   const selectedConnector = connectors.data?.items.find((item) => item.id === connectorId);
   const invalidCron = submitted && nextFive.length === 0;
 
+  if (me.data && !canManage) {
+    return <EmptyState title="You can't create schedules here" hint="Creating a schedule needs the operator, editor or admin role, outside the read-only Executive workspace." />;
+  }
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <PageHeader
-        title="Create schedule"
-        description="Choose a published migration definition and source, then decide when and how recurring runs should start."
-        eyebrow={<Breadcrumbs items={[{ label: "Schedules", href: "/schedules" }, { label: "Create" }]} />}
-      />
+    <FitPage
+      header={
+        <PageHeader
+          title="Create schedule"
+          description="Choose a published migration definition and source, then decide when and how recurring runs should start."
+          eyebrow={<Breadcrumbs items={[{ label: "Schedules", href: "/schedules" }, { label: "Create" }]} />}
+        />
+      }
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-4xl space-y-6">
 
       <Card>
         <div className="mb-5 flex items-start gap-3">
@@ -195,8 +209,10 @@ export default function NewSchedulePage() {
         </div>
         <div className="mt-4 flex gap-2 rounded border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-900"><Info className="mt-0.5 h-4 w-4 shrink-0" />The schedule starts enabled. You can pause it later without deleting its configuration.</div>
       </Card>
+      </div>
+      </div>
 
-      <div className="flex flex-col-reverse justify-between gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center">
+      <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col-reverse justify-between gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center">
         <Button variant="ghost" onClick={() => router.push("/schedules")}>Cancel</Button>
         <div className="flex flex-col items-end gap-2">
           {selectedTemplate && selectedConnector ? <span className="text-xs text-slate-500">Will use {selectedTemplate.name} v{selectedTemplate.version} with {selectedConnector.name}</span> : null}
@@ -205,6 +221,6 @@ export default function NewSchedulePage() {
           </Button>
         </div>
       </div>
-    </div>
+    </FitPage>
   );
 }

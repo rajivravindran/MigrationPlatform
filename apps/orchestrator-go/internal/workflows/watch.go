@@ -32,6 +32,12 @@ type WatchPrefixWorkflowInput struct {
 	PlanID int64 `json:"planId,omitempty"`
 }
 
+// watchActiveTemplateChange gates, via workflow.GetVersion, starting a
+// watched file's MigrationWorkflow with the template binding the job was
+// created with (the template's active version, DEF-016) instead of the
+// schedule's own. Histories recorded before it keep the schedule's binding.
+const watchActiveTemplateChange = "watch-active-template-version"
+
 type WatchPrefixWorkflowResult struct {
 	Listed  int `json:"listed"`
 	Started int `json:"started"`
@@ -287,11 +293,19 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 		}
 		childCtx := workflow.WithChildOptions(ctx, cwo)
 
+		// The job row carries the binding StartWatchObjectJob chose (the
+		// template's active version, DEF-016); the child must run the same
+		// one. Histories recorded before this change keep the schedule's
+		// own binding.
+		tplID, tplVer := in.RuleTemplateID, in.RuleTemplateVersion
+		if workflow.GetVersion(ctx, watchActiveTemplateChange, workflow.DefaultVersion, 1) >= 1 && started.RuleTemplateID != 0 {
+			tplID, tplVer = started.RuleTemplateID, started.RuleTemplateVersion
+		}
 		child := workflow.ExecuteChildWorkflow(childCtx, MigrationWorkflow, MigrationWorkflowInput{
 			OrgID:               in.OrgID,
 			JobID:               started.JobID,
-			RuleTemplateID:      in.RuleTemplateID,
-			RuleTemplateVersion: in.RuleTemplateVersion,
+			RuleTemplateID:      tplID,
+			RuleTemplateVersion: tplVer,
 			ScheduleID:          in.ScheduleID,
 			ScheduledTime:       scheduled,
 			SourceRef: map[string]any{

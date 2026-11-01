@@ -211,7 +211,7 @@
           "additionalProperties": { "$ref": "#/$defs/valueExpr" }
         },
         "auth": {
-          "description": "secretRef names an organization secret of kind destination; the value is resolved when the call is made and never stored in the template or job. oauth2_client (client credentials): the token is fetched from tokenUrl with clientId and the client secret named by secretRef, optionally with scope and audience.",
+          "description": "secretRef names an organization secret of kind destination; the value is resolved when the call is made and never stored in the template or job. For oauth2_client, secretRef names the client secret and the token is fetched from tokenUrl (client credentials grant), cached until a minute before expiry and refreshed once on a 401.",
           "type": "object",
           "required": ["type"],
           "additionalProperties": false,
@@ -219,11 +219,14 @@
             "type": { "enum": ["bearer", "basic", "api_key", "oauth2_client"] },
             "secretRef": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
             "headerName": { "type": "string" },
-            "tokenUrl": { "type": "string", "format": "uri" },
-            "clientId": { "type": "string", "minLength": 1 },
-            "scope": { "type": "string" },
-            "audience": { "type": "string" }
-          }
+            "tokenUrl": { "description": "oauth2_client: token endpoint (https; http only with ALLOW_PRIVATE_DESTINATIONS).", "type": "string", "minLength": 1 },
+            "clientId": { "description": "oauth2_client: client id (not a secret).", "type": "string", "minLength": 1 },
+            "scope": { "description": "oauth2_client: optional space-separated scopes.", "type": "string" },
+            "audience": { "description": "oauth2_client: optional audience parameter.", "type": "string" },
+            "clientAuth": { "description": "oauth2_client: client_secret_basic (basic, default) or client_secret_post (post).", "enum": ["basic", "post"] }
+          },
+          "if": { "properties": { "type": { "const": "oauth2_client" } } },
+          "then": { "required": ["tokenUrl", "clientId", "secretRef"] }
         },
         "idempotencyKey":     {},
         "idempotencyHeader":  { "type": "string" },

@@ -1,18 +1,22 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Sparkles, Wand2 } from "lucide-react";
+import { AlertTriangle, KeyRound, Sparkles, Wand2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button, Input, Select, Textarea } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { useCan } from "@/lib/can";
+import type { DestinationAuth } from "@/components/mapper/types";
+import { AUTH_TYPES, authProblem, describeExtras, normalizeAuth } from "@/lib/template-json";
 
 import { Dialog } from "./Dialog";
 import {
   addCall as _addCall,
   applySuggestion,
   authOf,
+  authBlock,
   callName,
   calls,
   destinationOf,
@@ -45,6 +49,18 @@ const SOURCE_TYPES = [
   { value: "xml", label: "XML" }
 ];
 
+/** Destination keys the Settings tab edits; every other key is kept as loaded (DEF-014). */
+const DESTINATION_EDITED = ["type", "method", "url", "auth", "pathParams", "queryParams", "headers"];
+
+/** The designer's auth settings as template-json's DestinationAuth (none → undefined). */
+function asDestinationAuth(a: ReturnType<typeof authOf>): DestinationAuth | undefined {
+  if (a.type === "none") return undefined;
+  const { type, ...rest } = a;
+  return { type, ...rest };
+}
+
+type TestResult = { ok: boolean; status: number; message: string; details?: Record<string, unknown> | null };
+
 type SpecSummary = { id: number; name: string };
 type Operation = {
   operation_id: string;
@@ -64,7 +80,6 @@ function errorMessage(err: unknown) {
 export function SettingsPanel({ tpl, active, canEdit, problems, sampleRowsText, onChange, onAddCall, onRenameCall, onRemoveCall }: Props) {
   const call = calls(tpl)[active];
   const d = destinationOf(call);
-  const auth = authOf(call);
   const options = (tpl.source.options ?? {}) as Record<string, unknown>;
 
   const setSourceType = (type: string) =>
@@ -126,19 +141,9 @@ export function SettingsPanel({ tpl, active, canEdit, problems, sampleRowsText, 
             <option value="continue">Continue to the next call</option>
           </Select>
         </Setting>
-        <Setting label="Authentication" hint="Kept as saved; credentials are managed in Settings.">
-          <span className="block truncate text-xs text-slate-700">
-            {auth.type === "none" ? "none" : `${auth.type}${auth.secretRef ? ` · secret ${auth.secretRef}` : ""}${auth.clientId ? ` · client ${auth.clientId}` : ""}`}
-          </span>
-        </Setting>
-        {Object.keys(d).filter((k) => !["type", "method", "url", "auth", "pathParams", "queryParams", "headers"].includes(k)).length ? (
-          <Setting label="Also saved">
-            <span className="block truncate font-mono text-xs text-slate-600">
-              {Object.keys(d).filter((k) => !["type", "method", "url", "auth", "pathParams", "queryParams", "headers"].includes(k)).join(", ")}
-            </span>
-          </Setting>
-        ) : null}
       </section>
+
+      <AuthSection tpl={tpl} active={active} canEdit={canEdit} onChange={onChange} />
 
       <section className="flex flex-col gap-2">
         <SectionTitle>Calls</SectionTitle>
@@ -168,6 +173,141 @@ export function SettingsPanel({ tpl, active, canEdit, problems, sampleRowsText, 
         <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100">{JSON.stringify(tpl, null, 2)}</pre>
       </section>
     </div>
+  );
+}
+
+/**
+ * Destination authentication (DEF-013) with the credential list, OAuth2
+ * client-credentials fields and a connection probe that creates nothing.
+ */
+function AuthSection({ tpl, active, canEdit, onChange }: { tpl: TemplateJson; active: number; canEdit: boolean; onChange: (tpl: TemplateJson) => void }) {
+  const call = calls(tpl)[active];
+  const d = destinationOf(call);
+  const auth = authOf(call);
+  const canManageCredentials = useCan("manage_credentials");
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
+  const secrets = useQuery({
+    queryKey: ["secrets", "active"],
+    queryFn: () => apiFetch<{ items: { name: string; label?: string }[] }>("/secrets?include_revoked=false")
+  });
+  const problem = auth.type === "none" ? null : authProblem(normalizeAuth(asDestinationAuth(auth)));
+  const extras = describeExtras(Object.fromEntries(Object.entries(d).filter(([k]) => !DESTINATION_EDITED.includes(k))));
+
+  const setAuth = (patch: Partial<typeof auth> | null) => {
+    setTestResult(null);
+    if (patch === null) return onChange(patchDestination(tpl, active, { auth: undefined }));
+    const next = { ...(auth.type === "none" ? { type: "bearer" as const } : auth), ...patch };
+    onChange(patchDestination(tpl, active, { auth: authBlock(next) }));
+  };
+
+  const testConnection = useMutation({
+    mutationFn: () => {
+      const statics: Record<string, unknown> = {};
+      for (const [name, expr] of Object.entries((d.headers as Record<string, unknown> | undefined) ?? {})) {
+        if (typeof expr === "string" || (typeof expr === "object" && expr !== null && "$literal" in expr)) statics[name] = expr;
+      }
+      const probe = normalizeAuth(asDestinationAuth(auth));
+      return apiFetch<TestResult>("/destinations/test", {
+        method: "POST",
+        body: JSON.stringify({ destination: { url: d.url, method: d.method ?? "POST", ...(probe ? { auth: probe } : {}), ...(Object.keys(statics).length ? { headers: statics } : {}) } })
+      });
+    },
+    onSuccess: setTestResult,
+    onError: (err) => toast.error(errorMessage(err))
+  });
+
+  return (
+    <section className="flex flex-col gap-2">
+      <SectionTitle right={canManageCredentials ? <a className="text-brand-700 hover:underline" href="/settings/credentials">Manage credentials</a> : undefined}>Authentication</SectionTitle>
+      <Setting label="Type" hint="The credential value is resolved when the call is made and never stored in the template.">
+        <Select
+          id="auth-type"
+          className="!min-h-8 !py-1 !text-xs"
+          value={auth.type === "none" ? "" : auth.type}
+          disabled={!canEdit}
+          onChange={(e) => {
+            const type = e.target.value as typeof auth.type | "";
+            if (!type || type === "none") setAuth(null);
+            else setAuth({ type, ...(type === "api_key" && !auth.headerName ? { headerName: "X-API-Key" } : {}) });
+          }}
+        >
+          <option value="">None</option>
+          {AUTH_TYPES.map((t) => (
+            <option key={t.value} value={t.value}>{t.label}</option>
+          ))}
+        </Select>
+      </Setting>
+      {auth.type !== "none" ? (
+        <>
+          <Setting label={auth.type === "oauth2_client" ? "Client secret" : "Credential"}>
+            {secrets.data ? (
+              <Select id="auth-secret" className="!min-h-8 !py-1 !text-xs" value={auth.secretRef ?? ""} disabled={!canEdit} onChange={(e) => setAuth({ secretRef: e.target.value })}>
+                <option value="">— pick a credential —</option>
+                {auth.secretRef && !secrets.data.items.some((c) => c.name === auth.secretRef) ? (
+                  <option value={auth.secretRef}>{auth.secretRef} (missing or revoked)</option>
+                ) : null}
+                {secrets.data.items.map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}{c.label ? ` — ${c.label}` : ""}</option>
+                ))}
+              </Select>
+            ) : (
+              <input id="auth-secret" className={compactInput} value={auth.secretRef ?? ""} placeholder="credential name" disabled={!canEdit} onChange={(e) => setAuth({ secretRef: e.target.value })} />
+            )}
+          </Setting>
+          {secrets.data && secrets.data.items.length === 0 ? (
+            <p className="text-xs text-amber-800">No active credentials yet. {canManageCredentials ? "Add one under Manage credentials." : "Ask an administrator to add one."}</p>
+          ) : null}
+          {auth.type === "api_key" ? (
+            <Setting label="Header name">
+              <input id="auth-header" className={compactInput} value={auth.headerName ?? ""} placeholder="X-API-Key" disabled={!canEdit} onChange={(e) => setAuth({ headerName: e.target.value })} />
+            </Setting>
+          ) : null}
+          {auth.type === "oauth2_client" ? (
+            <>
+              <Setting label="Token URL">
+                <input id="auth-token-url" className={compactInput} value={auth.tokenUrl ?? ""} placeholder="https://login.example.com/oauth/token" disabled={!canEdit} onChange={(e) => setAuth({ tokenUrl: e.target.value })} />
+              </Setting>
+              <Setting label="Client ID">
+                <input id="auth-client-id" className={compactInput} value={auth.clientId ?? ""} placeholder="migration-platform" disabled={!canEdit} onChange={(e) => setAuth({ clientId: e.target.value })} />
+              </Setting>
+              <Setting label="Scope">
+                <input id="auth-scope" className={compactInput} value={auth.scope ?? ""} placeholder="optional" disabled={!canEdit} onChange={(e) => setAuth({ scope: e.target.value })} />
+              </Setting>
+              <Setting label="Audience">
+                <input id="auth-audience" className={compactInput} value={auth.audience ?? ""} placeholder="optional" disabled={!canEdit} onChange={(e) => setAuth({ audience: e.target.value })} />
+              </Setting>
+              <Setting label="Client auth" hint="The token is fetched with the client-credentials grant, cached until a minute before it expires and refreshed once on a 401.">
+                <Select id="auth-client-auth" className="!min-h-8 !py-1 !text-xs" value={auth.clientAuth ?? "basic"} disabled={!canEdit} onChange={(e) => setAuth({ clientAuth: e.target.value === "post" ? "post" : "basic" })}>
+                  <option value="basic">HTTP Basic (client_secret_basic, default)</option>
+                  <option value="post">Form body (client_secret_post)</option>
+                </Select>
+              </Setting>
+            </>
+          ) : null}
+          {problem ? <p className="text-xs text-rose-700">{problem}</p> : null}
+        </>
+      ) : null}
+      {canEdit ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="self-start"
+          disabled={testConnection.isPending || !/^https?:\/\//.test(String(d.url ?? "")) || Boolean(problem)}
+          onClick={() => testConnection.mutate()}
+          title="Checks reachability and credentials without creating anything"
+        >
+          <KeyRound className="h-3.5 w-3.5" aria-hidden />
+          {testConnection.isPending ? "Testing…" : "Test connection"}
+        </Button>
+      ) : null}
+      {testResult ? (
+        <div role="status" className={"rounded-md border p-2 text-xs " + (testResult.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-rose-200 bg-rose-50 text-rose-900")}>
+          <span className="font-semibold">{testResult.ok ? "Passed" : "Failed"}</span> · {testResult.message}
+          <span className="block text-slate-500">Nothing was created at the destination.</span>
+        </div>
+      ) : null}
+      {extras.length ? <p className="text-[11px] leading-relaxed text-slate-500">Also kept on save: {extras.join(" · ")}.</p> : null}
+    </section>
   );
 }
 

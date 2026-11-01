@@ -27,6 +27,7 @@ import {
   setSpeed,
   speedOf,
   stepPassCount,
+  templateProblems,
   updateRowSteps,
   withInput,
   type PreviewRow,
@@ -179,9 +180,12 @@ test("auth blocks keep only the keys their type uses (DEF-013)", () => {
     { type: "oauth2_client", secretRef: "s", tokenUrl: "https://id/token", clientId: "c", scope: "w" }
   );
   assert.deepEqual(authProblems({ type: "oauth2_client", secretRef: "s" }), [
-    "Token URL must be an absolute http(s) URL.",
+    "Token URL must be an absolute http(s) URL without a user or password.",
     "Client ID is required."
   ]);
+  assert.deepEqual(authBlock({ type: "oauth2_client", secretRef: "s", tokenUrl: "https://id/token", clientId: "c", clientAuth: "post" }).clientAuth, "post");
+  const incomplete = patchDestination(loaded, 0, { auth: { type: "oauth2_client", secretRef: "s" } });
+  assert.ok(templateProblems(incomplete).some((p) => p.includes("Token URL")), "an incomplete auth block blocks saving");
 });
 
 test("sample type inference keeps phone numbers and padded codes as text (DEF-007)", () => {

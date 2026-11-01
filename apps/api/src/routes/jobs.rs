@@ -1,6 +1,7 @@
 //! Jobs: create, pause, resume, cancel, retry-row. Plus an SSE stream that
 //! bridges Redis pub/sub channel `job:{id}:progress` to clients.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use futures::stream::StreamExt;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::{Postgres, QueryBuilder};
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::db::{JobRow, JobRowDetail, JobRowStepDetail};
@@ -45,7 +47,7 @@ pub fn router() -> Router<AppState> {
 /// Columns on `jobs` that map to [`JobRow`], including batch provenance.
 const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error, campaign_id, environment, execution_mode";
 
-const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.campaign_id, j.environment, j.execution_mode, c.name AS campaign_name, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file";
+const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.campaign_id, j.environment, j.execution_mode, c.name AS campaign_name, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file, t.name AS template_name, t.template_key, j.expected_rows";
 
 #[derive(sqlx::FromRow)]
 struct JobJoinRow {
@@ -55,12 +57,16 @@ struct JobJoinRow {
     batch_stage_key: Option<String>,
     batch_stage_file: Option<String>,
     campaign_name: Option<String>,
+    template_name: Option<String>,
+    template_key: Option<String>,
+    expected_rows: Option<i64>,
 }
 
 /// Joins that [`JOB_JOIN_COLS`] reads from, after `FROM jobs j`.
 const JOB_JOINS: &str = "LEFT JOIN batches b ON b.id = j.batch_id
              LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
-             LEFT JOIN campaigns c ON c.id = j.campaign_id";
+             LEFT JOIN campaigns c ON c.id = j.campaign_id
+             LEFT JOIN rule_templates t ON t.id = j.rule_template_id";
 
 impl JobJoinRow {
     fn into_json(self) -> Value {
@@ -72,6 +78,9 @@ impl JobJoinRow {
         );
         if let Some(obj) = v.as_object_mut() {
             obj.insert("campaign_name".into(), json!(self.campaign_name));
+            obj.insert("template_name".into(), json!(self.template_name));
+            obj.insert("template_key".into(), json!(self.template_key));
+            obj.insert("expected_rows".into(), json!(self.expected_rows));
         }
         v
     }
@@ -89,6 +98,77 @@ pub struct JobCreate {
     /// changed after submission.
     #[serde(default)]
     pub execution_mode: Option<String>,
+    /// Run only the first N records of the uploaded file (a test run from
+    /// the Upload dialog). The API stores those records as their own source,
+    /// so the job, its results and any retry read exactly them.
+    #[serde(default)]
+    pub limit_records: Option<u32>,
+}
+
+/// Most records a limited (test) run may take.
+const MAX_LIMIT_RECORDS: u32 = 10_000;
+/// Bytes read from the start of a file to cut its first records.
+const HEAD_BYTES: usize = 16 << 20;
+
+/// A new source holding the first `n` records of an uploaded file.
+async fn first_records(
+    state: &AppState,
+    org: i64,
+    created_by: i64,
+    rule_template_id: i64,
+    resolved: &sources::ResolvedSource,
+    n: u32,
+) -> ApiResult<sources::ResolvedSource> {
+    if n == 0 || n > MAX_LIMIT_RECORDS {
+        return Err(ApiError::BadRequest(format!(
+            "limit_records must be between 1 and {MAX_LIMIT_RECORDS}"
+        )));
+    }
+    let sources::ResolvedSource::Object(src) = resolved else {
+        return Err(ApiError::BadRequest(
+            "limit_records needs an uploaded file, not a connector".into(),
+        ));
+    };
+    let filename = src
+        .filename
+        .clone()
+        .unwrap_or_else(|| src.object_key.rsplit('/').next().unwrap_or("source").to_string());
+    let format = crate::routes::template_match::data_format(&filename).unwrap_or("csv");
+    let record_tag: Option<String> = sqlx::query_scalar(
+        "SELECT schema_json->'source'->'options'->>'recordTag' FROM rule_templates WHERE id = $1",
+    )
+    .bind(rule_template_id)
+    .fetch_one(&state.db)
+    .await?;
+    let (bytes, truncated) = crate::routes::template_match::read_object(
+        state,
+        &src.bucket,
+        &src.object_key,
+        Some(HEAD_BYTES),
+    )
+    .await?;
+    let (head, records) = crate::archive::head_records(
+        format,
+        &bytes,
+        n as usize,
+        record_tag.as_deref().unwrap_or("record"),
+        truncated,
+    )
+    .map_err(|e| ApiError::ValidationFailed(format!("{filename}: {e}")))?;
+    if records == 0 {
+        return Err(ApiError::ValidationFailed(format!(
+            "{filename}: no records found to run"
+        )));
+    }
+    let (stem, ext) = match filename.rsplit_once('.') {
+        Some((stem, ext)) => (stem.to_string(), format!(".{ext}")),
+        None => (filename.clone(), String::new()),
+    };
+    let name = format!("{stem} (first {records}){ext}");
+    let stored =
+        crate::routes::template_match::store_derived(state, org, Some(created_by), &name, head)
+            .await?;
+    Ok(sources::ResolvedSource::Object(stored))
 }
 
 async fn create_job(
@@ -110,7 +190,7 @@ async fn create_job(
 
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let source_req = sources::parse_source_request(&req.source_ref)?;
-    let resolved = sources::resolve(&state.db, claims.org, &source_req).await?;
+    let mut resolved = sources::resolve(&state.db, claims.org, &source_req).await?;
     if let sources::ResolvedSource::Object(src) = &resolved {
         let template_type: String = sqlx::query_scalar(
             "SELECT COALESCE(schema_json->'source'->>'type', '') FROM rule_templates WHERE id = $1",
@@ -127,6 +207,17 @@ async fn create_job(
         {
             return Err(ApiError::BadRequest(msg));
         }
+    }
+    if let Some(n) = req.limit_records {
+        resolved = first_records(
+            &state,
+            claims.org,
+            created_by,
+            req.rule_template_id,
+            &resolved,
+            n,
+        )
+        .await?;
     }
     let source_ref = resolved.source_ref();
     let workflow_id = format!("mig-{}-{}", claims.org, uuid::Uuid::new_v4());
@@ -184,7 +275,7 @@ async fn create_job(
 /// Starts the workflow for a pending job and records the run. Transitions
 /// are conditional on `pending`: a fast workflow may already have finalized
 /// the job, and that terminal state must not be overwritten.
-async fn start_job(
+pub(crate) async fn start_job(
     state: &AppState,
     job_id: i64,
     workflow_id: &str,
@@ -238,41 +329,176 @@ pub(crate) fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
         .is_some_and(reqwest::Error::is_connect)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct JobsListQuery {
+    /// One status, or `running` for pending and running jobs, or `all`.
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<i64>,
     /// Only jobs recorded in this campaign.
     pub campaign_id: Option<i64>,
+    /// Template name, source file name, or a job id (`48` or `#48`).
+    pub q: Option<String>,
+    /// Jobs of one template, any version: a template id or template key.
+    pub template_id: Option<String>,
+    /// Alias of `template_id` (Executive links use `?template=`).
+    pub template: Option<String>,
+    /// 1-based page; with it the list is paged by offset instead of cursor.
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
 }
+
+const JOB_STATUSES: [&str; 6] = ["pending", "running", "paused", "succeeded", "failed", "cancelled"];
+
+/// The statuses a list filter selects; `running` includes jobs still starting.
+fn status_filter(status: Option<&str>) -> ApiResult<Option<Vec<String>>> {
+    match status.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("running") => Ok(Some(vec!["pending".into(), "running".into()])),
+        Some(s) if JOB_STATUSES.contains(&s) => Ok(Some(vec![s.to_string()])),
+        Some(s) => Err(ApiError::BadRequest(format!(
+            "status {s:?} is not one of all, {}",
+            JOB_STATUSES.join(", ")
+        ))),
+    }
+}
+
+/// `%needle%` for ILIKE, with LIKE metacharacters escaped.
+pub(crate) fn like_pattern(q: &str) -> String {
+    let escaped = q
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// Filters shared by the page and its counts: $1 org, $2 campaign,
+/// $3 template key, $4 search pattern, $5 job id searched for.
+const LIST_FILTERS: &str = "j.org_id = $1
+           AND ($2::bigint IS NULL OR j.campaign_id = $2)
+           AND ($3::text IS NULL OR t.template_key = $3)
+           AND ($4::text IS NULL OR j.id = $5
+                OR t.name ILIKE $4
+                OR j.source_ref->>'filename' ILIKE $4
+                OR j.source_ref->>'key' ILIKE $4
+                OR s.file_path ILIKE $4
+                OR b.source_ref->>'filename' ILIKE $4)";
 
 async fn list_jobs(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Query(q): Query<JobsListQuery>,
 ) -> ApiResult<Json<Value>> {
-    let limit = q.limit.unwrap_or(50).min(200);
-    let cursor = q.cursor.unwrap_or(i64::MAX);
+    let statuses = status_filter(q.status.as_deref())?;
+    let paged = q.page.is_some();
+    let limit = if paged {
+        q.page_size.unwrap_or(25).clamp(1, 200)
+    } else {
+        q.limit.unwrap_or(50).clamp(1, 200)
+    };
+    let page = q.page.unwrap_or(1).max(1);
+    let cursor = if paged {
+        i64::MAX
+    } else {
+        q.cursor.unwrap_or(i64::MAX)
+    };
+    let offset = if paged { (page - 1) * limit } else { 0 };
+
+    let template_key: Option<String> = match q
+        .template_id
+        .as_deref()
+        .or(q.template.as_deref())
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        None => None,
+        Some(t) => match t.parse::<i64>() {
+            Ok(id) => Some(
+                sqlx::query_scalar::<_, String>(
+                    "SELECT template_key FROM rule_templates WHERE id = $1 AND org_id = $2",
+                )
+                .bind(id)
+                .bind(claims.org)
+                .fetch_optional(&state.db)
+                .await?
+                .unwrap_or_else(|| format!("missing template {id}")),
+            ),
+            Err(_) => Some(t.to_string()),
+        },
+    };
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let pattern = needle.map(like_pattern);
+    let job_id: Option<i64> = needle.and_then(|n| n.trim_start_matches('#').parse().ok());
+
     let rows: Vec<JobJoinRow> = sqlx::query_as(&format!(
         "SELECT {JOB_JOIN_COLS}
          FROM jobs j
          {JOB_JOINS}
-         WHERE j.org_id = $1 AND j.id < $2
-           AND ($3::text IS NULL OR j.status = $3::job_status)
-           AND ($4::bigint IS NULL OR j.campaign_id = $4)
-         ORDER BY j.id DESC LIMIT $5"
+         WHERE {LIST_FILTERS}
+           AND j.id < $6
+           AND ($7::job_status[] IS NULL OR j.status = ANY($7::job_status[]))
+         ORDER BY j.id DESC LIMIT $8 OFFSET $9"
     ))
     .bind(claims.org)
-    .bind(cursor)
-    .bind(q.status)
     .bind(q.campaign_id)
+    .bind(&template_key)
+    .bind(&pattern)
+    .bind(job_id)
+    .bind(cursor)
+    .bind(&statuses)
     .bind(limit)
+    .bind(offset)
     .fetch_all(&state.db)
     .await?;
-    let next = rows.last().map(|r| r.job.id);
+
+    // Counts per status under the same template, campaign and search
+    // filters (the status chips).
+    let by_status: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "SELECT j.status::text, count(*)
+         FROM jobs j
+         {JOB_JOINS}
+         WHERE {LIST_FILTERS}
+         GROUP BY 1"
+    ))
+    .bind(claims.org)
+    .bind(q.campaign_id)
+    .bind(&template_key)
+    .bind(&pattern)
+    .bind(job_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut counts = json!({"all": 0});
+    for s in JOB_STATUSES {
+        counts[s] = json!(0);
+    }
+    let mut all = 0;
+    for (s, n) in &by_status {
+        counts[s.as_str()] = json!(n);
+        all += n;
+    }
+    counts["all"] = json!(all);
+    let n = |s: &str| counts[s].as_i64().unwrap_or(0);
+    let running = n("pending") + n("running");
+    let total = match &statuses {
+        None => all,
+        Some(list) => list.iter().map(|s| n(s)).sum(),
+    };
+    let active = running + n("paused");
+    counts["running"] = json!(running);
+    counts["active"] = json!(active);
+
+    let next = (rows.len() as i64 == limit)
+        .then(|| rows.last().map(|r| r.job.id))
+        .flatten();
     let items: Vec<Value> = rows.into_iter().map(JobJoinRow::into_json).collect();
-    Ok(Json(json!({"items": items, "next_cursor": next})))
+    Ok(Json(json!({
+        "items": items,
+        "next_cursor": next,
+        "total": total,
+        "counts": counts,
+        "page": page,
+        "page_size": limit,
+    })))
 }
 
 async fn get_job(
@@ -742,17 +968,98 @@ async fn retry_export(
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct RowsQuery {
+    /// A row status, or `in_flight` (pending or running), or `all`.
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<i64>,
+    /// Row number, or text found in the source record or its error.
+    pub q: Option<String>,
+    /// 1-based page; with it (or `q`, or `sort=recent`) the response is a
+    /// page with a total and counts instead of a cursor slice.
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+    /// `row` (default) or `recent` (latest outcome first).
+    pub sort: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct RowsResponse {
     pub items: Vec<JobRowDetail>,
     pub next_cursor: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts_exact: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<i64>,
+}
+
+const ROW_STATUSES: [&str; 6] = [
+    "pending",
+    "running",
+    "succeeded",
+    "failed",
+    "unresolved",
+    "skipped",
+];
+
+fn row_status_filter(status: Option<&str>) -> ApiResult<Option<Vec<String>>> {
+    match status.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("in_flight") => Ok(Some(vec!["pending".into(), "running".into()])),
+        Some(s) if ROW_STATUSES.contains(&s) => Ok(Some(vec![s.to_string()])),
+        Some(s) => Err(ApiError::BadRequest(format!(
+            "status {s:?} is not one of all, in_flight, {}",
+            ROW_STATUSES.join(", ")
+        ))),
+    }
+}
+
+/// Above this many rows the status counts come from the job's totals
+/// (maintained by the orchestrator) instead of counting `job_rows`.
+const EXACT_COUNT_ROWS: i64 = 200_000;
+
+const ROW_COLS: &str = "job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at, input_revision";
+
+/// The WHERE clause of a rows query, built with only the conditions in use
+/// so each shape gets a plan that uses `job_rows_status_row_idx`.
+fn rows_where(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    id: i64,
+    statuses: &Option<Vec<String>>,
+    pattern: Option<&str>,
+    row_no: Option<i64>,
+) {
+    qb.push(" WHERE job_id = ").push_bind(id);
+    match statuses.as_deref() {
+        Some([one]) => {
+            qb.push(" AND status = ")
+                .push_bind(one.clone())
+                .push("::row_status");
+        }
+        Some(list) => {
+            qb.push(" AND status = ANY(")
+                .push_bind(list.to_vec())
+                .push("::row_status[])");
+        }
+        None => {}
+    }
+    if let Some(p) = pattern {
+        qb.push(" AND (row_json::text ILIKE ")
+            .push_bind(p.to_string())
+            .push(" OR last_error ILIKE ")
+            .push_bind(p.to_string());
+        if let Some(n) = row_no {
+            qb.push(" OR row_index = ").push_bind(n);
+        }
+        qb.push(")");
+    }
 }
 
 async fn list_rows(
@@ -762,43 +1069,108 @@ async fn list_rows(
     Query(q): Query<RowsQuery>,
 ) -> ApiResult<Json<RowsResponse>> {
     // Confirm job belongs to caller's org before returning rows.
-    let owned: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id = $1 AND org_id = $2)")
+    let totals: Option<Value> =
+        sqlx::query_scalar("SELECT totals_json FROM jobs WHERE id = $1 AND org_id = $2")
             .bind(id)
             .bind(claims.org)
-            .fetch_one(&state.db)
+            .fetch_optional(&state.db)
             .await?;
-    if !owned {
+    let Some(totals) = totals else {
         return Err(ApiError::NotFound);
-    }
-    let limit = q.limit.unwrap_or(100).min(1000);
-    let cursor = q.cursor.unwrap_or(-1);
-    let items: Vec<JobRowDetail> = if let Some(status) = q.status {
-        sqlx::query_as(
-            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at, input_revision
-             FROM job_rows WHERE job_id = $1 AND row_index > $2 AND status = $3::row_status ORDER BY row_index ASC LIMIT $4",
-        )
-        .bind(id)
-        .bind(cursor)
-        .bind(status)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at, input_revision
-             FROM job_rows WHERE job_id = $1 AND row_index > $2 ORDER BY row_index ASC LIMIT $3",
-        )
-        .bind(id)
-        .bind(cursor)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
     };
+    let statuses = row_status_filter(q.status.as_deref())?;
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let recent = q.sort.as_deref() == Some("recent");
+
+    if q.page.is_none() && needle.is_none() && !recent {
+        let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+        let cursor = q.cursor.unwrap_or(-1);
+        let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {ROW_COLS} FROM job_rows"));
+        rows_where(&mut qb, id, &statuses, None, None);
+        qb.push(" AND row_index > ")
+            .push_bind(cursor)
+            .push(" ORDER BY row_index ASC LIMIT ")
+            .push_bind(limit);
+        let items: Vec<JobRowDetail> = qb.build_query_as().fetch_all(&state.db).await?;
+        let next = items.last().map(|r| r.row_index);
+        return Ok(Json(RowsResponse {
+            items,
+            next_cursor: next,
+            total: None,
+            counts: None,
+            counts_exact: None,
+            page: None,
+            page_size: None,
+        }));
+    }
+
+    let size = q.page_size.or(q.limit).unwrap_or(25).clamp(1, 200);
+    let page = q.page.unwrap_or(1).max(1);
+    let pattern = needle.map(like_pattern);
+    let row_no: Option<i64> = needle.and_then(|n| n.replace(',', "").parse().ok());
+
+    // Counts by status: exact for jobs up to EXACT_COUNT_ROWS rows,
+    // otherwise the orchestrator's running totals.
+    let read = totals.get("total").and_then(Value::as_i64).unwrap_or(0);
+    let exact = read <= EXACT_COUNT_ROWS;
+    let mut c: HashMap<String, i64> = HashMap::new();
+    if exact {
+        let by: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT status::text, count(*) FROM job_rows WHERE job_id = $1 GROUP BY 1",
+        )
+        .bind(id)
+        .fetch_all(&state.db)
+        .await?;
+        c.extend(by);
+    } else {
+        let t = |k: &str| totals.get(k).and_then(Value::as_i64).unwrap_or(0);
+        c.insert("succeeded".into(), t("processed"));
+        c.insert("failed".into(), t("failed"));
+        c.insert("unresolved".into(), t("unresolved"));
+        let settled = t("processed") + t("failed") + t("unresolved");
+        c.insert("running".into(), (read - settled).max(0));
+    }
+    let g = |k: &str| c.get(k).copied().unwrap_or(0);
+    let all: i64 = c.values().sum();
+    let counts = json!({
+        "all": all,
+        "succeeded": g("succeeded"),
+        "failed": g("failed"),
+        "unresolved": g("unresolved"),
+        "in_flight": g("pending") + g("running"),
+        "skipped": g("skipped"),
+    });
+
+    let total: i64 = match (&pattern, &statuses) {
+        (None, None) => all,
+        (None, Some(list)) => list.iter().map(|s| g(s)).sum(),
+        (Some(_), _) => {
+            let mut qb = QueryBuilder::<Postgres>::new("SELECT count(*) FROM job_rows");
+            rows_where(&mut qb, id, &statuses, pattern.as_deref(), row_no);
+            qb.build_query_scalar().fetch_one(&state.db).await?
+        }
+    };
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {ROW_COLS} FROM job_rows"));
+    rows_where(&mut qb, id, &statuses, pattern.as_deref(), row_no);
+    qb.push(if recent {
+        " ORDER BY updated_at DESC, row_index DESC"
+    } else {
+        " ORDER BY row_index ASC"
+    })
+    .push(" LIMIT ")
+    .push_bind(size)
+    .push(" OFFSET ")
+    .push_bind((page - 1) * size);
+    let items: Vec<JobRowDetail> = qb.build_query_as().fetch_all(&state.db).await?;
     let next = items.last().map(|r| r.row_index);
     Ok(Json(RowsResponse {
         items,
         next_cursor: next,
+        total: Some(total),
+        counts: Some(counts),
+        counts_exact: Some(exact),
+        page: Some(page),
+        page_size: Some(size),
     }))
 }
 

@@ -128,9 +128,14 @@ default refuses to guess for creates.
 - `CallEndpoint` resolves `secretRef` for the org that owns the job (a join
   through `jobs`), on every call, so rotation and revocation take effect on
   the next request. Supported schemes: `bearer`, `basic` (`user:password`),
-  and `api_key` (`headerName`, default `X-API-Key`). Saving a template is
-  refused when `auth` has no `secretRef` or uses `oauth2_client`, which is
-  not implemented.
+  and `api_key` (`headerName`, default `X-API-Key`), and since DEF-013
+  `oauth2_client` (client credentials: `secretRef` names the client
+  secret, `tokenUrl` and `clientId` are required; the worker caches the
+  token per org/token URL/client/scope/audience until `expires_in − 60 s`
+  and refreshes once on a 401). Saving a template is refused when `auth`
+  has no `secretRef`, or an `oauth2_client` block lacks `tokenUrl` /
+  `clientId` or has a non-https token URL (http only with
+  `ALLOW_PRIVATE_DESTINATIONS`).
 - A missing, revoked or other-org secret fails the step with the
   non-retryable `DestinationSecretUnavailable`, and nothing is sent. The
   decrypted value only ever lives in the outgoing request headers. It is

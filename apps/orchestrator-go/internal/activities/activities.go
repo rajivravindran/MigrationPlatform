@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,6 +21,7 @@ import (
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/lifecycle"
 	"github.com/migration-platform/orchestrator/internal/metrics"
+	"github.com/migration-platform/orchestrator/internal/oauth2cc"
 	"github.com/migration-platform/orchestrator/internal/quota"
 	"github.com/migration-platform/orchestrator/internal/redisbus"
 	"github.com/migration-platform/orchestrator/internal/security"
@@ -43,6 +45,9 @@ type Deps struct {
 	// LicenseCheckURL is the API's authenticated runtime authorization endpoint.
 	LicenseCheckURL string
 	BridgeToken     string
+	// AllowPrivateDestinations mirrors ALLOW_PRIVATE_DESTINATIONS: it also
+	// permits http:// OAuth2 token URLs (development only).
+	AllowPrivateDestinations bool
 }
 
 type Activities struct {
@@ -52,6 +57,10 @@ type Activities struct {
 	ledger    operationLedger
 	secrets   secretResolver
 	jobOrgs   *jobOrgCache
+	// tokens is the OAuth2 client-credentials token cache shared by every
+	// call of this worker; see oauth().
+	tokens     *oauth2cc.Client
+	tokensOnce sync.Once
 }
 
 func NewActivities(d Deps) *Activities {

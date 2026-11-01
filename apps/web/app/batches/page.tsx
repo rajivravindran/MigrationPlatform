@@ -1,11 +1,14 @@
 "use client";
 
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { clsx } from "clsx";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 
-import { Button, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime } from "@/components/ui";
+import { FitPage, Panel, usePageSize } from "@/components/layout";
+import { Button, CursorPager, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { useCan } from "@/lib/can";
 import { STAGE_STATES, stageState } from "@/lib/package-graph";
 import { useCampaign, withFilter } from "@/lib/campaign";
 
@@ -24,70 +27,102 @@ type Batch = {
 
 type StageSummary = { stage_key: string; status: string; error_message?: string | null };
 
+/**
+ * Packages (archives with a manifest), paged by the API's id cursor so the
+ * list never loads every package at once (DEF-001 naming, DEF-010 paging).
+ */
 export default function BatchesPage() {
   const { listFilter } = useCampaign();
+  const canBuild = useCan("start_job");
+  const { ref, size: fit } = usePageSize(49, 10);
+  const size = Math.max(3, fit - 1);
+  // Cursors of the pages visited so far; page N starts after cursors[N-1].
+  const [cursors, setCursors] = useState<(number | null)[]>([null]);
+  const page = cursors.length;
+  const cursor = cursors[cursors.length - 1];
+  useEffect(() => setCursors([null]), [listFilter, size]);
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["batches", listFilter],
-    queryFn: () => apiFetch<{ items: Batch[] }>(withFilter("/batches", listFilter)),
-    refetchInterval: 5000
+    queryKey: ["batches", listFilter, "page", cursor, size],
+    queryFn: () =>
+      apiFetch<{ items: Batch[] }>(withFilter(`/batches?limit=${size + 1}${cursor ? `&cursor=${cursor}` : ""}`, listFilter)),
+    refetchInterval: 5000,
+    placeholderData: keepPreviousData
   });
+  const items = (data?.items ?? []).slice(0, size);
+  const hasNext = (data?.items.length ?? 0) > size;
   const details = useQueries({
-    queries: (data?.items ?? []).slice(0, 25).map((b) => ({
+    queries: items.map((b) => ({
       queryKey: ["batches", String(b.id)],
       queryFn: () => apiFetch<{ stages: StageSummary[] }>(`/batches/${b.id}`),
       refetchInterval: b.status === "running" || b.status === "pending" ? 4000 : false
     }))
   });
+  const buildButton = canBuild ? <Link href="/batches/new"><Button>Build package</Button></Link> : null;
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Batches" description="Archive packages (.tar.gz / .zip) appear here—not under Jobs—until each stage starts its own job." actions={<>
-        <Link href="/jobs"><Button variant="secondary">View jobs</Button></Link>
-        <Link href="/batches/new"><Button>Build package</Button></Link>
-      </>} />
-      {isLoading ? <LoadingState label="Loading batches" /> : null}
-      {error ? <ErrorState error={error} retry={() => refetch()} /> : null}
-      {data && data.items?.length === 0 ? (
-        <EmptyState
-          title="No batches yet"
-          hint="Build one here — add a stage per file and draw the dependencies — or upload a .tar.gz / .zip with a root manifest.json to a watched prefix."
-          action={<Link href="/batches/new"><Button>Build package</Button></Link>}
+    <FitPage
+      header={
+        <PageHeader
+          title="Packages"
+          description="Archive packages (.tar.gz / .zip with a manifest) appear here until each of their files starts its own job."
+          actions={buildButton}
         />
-      ) : null}
-      {data?.items.length ? <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-        <table className="min-w-[700px] w-full text-sm">
-          <caption className="sr-only">Migration batches</caption>
-          <thead className="bg-slate-50 text-slate-600">
-            <tr>
-              <th className="px-3 py-2 text-left">Batch</th>
-              <th className="px-3 py-2 text-left">Key</th>
-              <th className="px-3 py-2 text-left">Campaign</th>
-              <th className="px-3 py-2 text-left">Source</th>
-              <th className="px-3 py-2 text-left">Status</th>
-              <th className="px-3 py-2 text-left">Stages</th>
-              <th className="px-3 py-2 text-left">Started</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data?.items?.map((b, i) => (
-              <tr key={b.id} className="border-t border-slate-100 hover:bg-slate-50">
-                <td className="px-3 py-2">
-                  <Link className="text-brand-700 hover:underline" href={`/batches/${b.id}`}>#{b.id}</Link>
-                </td>
-                <td className="px-3 py-2">{b.batch_key ?? "—"}</td>
-                <td className="px-3 py-2 text-slate-600">{b.campaign_name ?? "—"}</td>
-                <td className="px-3 py-2 font-mono text-xs text-slate-600">
-                  {b.source_ref?.key ?? "—"}
-                </td>
-                <td className="px-3 py-2"><StatusBadge status={b.status} /></td>
-                <td className="px-3 py-2"><StageStrip stages={details[i]?.data?.stages} /></td>
-                <td className="px-3 py-2 text-slate-500">{formatDateTime(b.started_at)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div> : null}
-    </div>
+      }
+    >
+      {error ? <ErrorState error={error} retry={() => refetch()} /> : null}
+      {data && page === 1 && items.length === 0 ? (
+        <EmptyState
+          title="No packages yet"
+          hint={canBuild ? "Build one here (add a stage per file and draw the dependencies) or upload a .tar.gz / .zip with a root manifest.json to a watched folder." : "Packages appear here once someone uploads or builds one."}
+          action={buildButton}
+        />
+      ) : (
+        <Panel className="flex-1" bodyClassName="flex flex-col">
+          <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+            {isLoading ? <LoadingState label="Loading packages" /> : (
+              <table className="w-full min-w-[760px] table-fixed text-sm">
+                <caption className="sr-only">Packages</caption>
+                <thead className="bg-slate-50 text-left text-slate-600">
+                  <tr className="h-[37px]">
+                    <th className="w-[9%] px-3">Package</th>
+                    <th className="w-[16%] px-3">Key</th>
+                    <th className="w-[14%] px-3">Campaign</th>
+                    <th className="px-3">Source</th>
+                    <th className="w-[11%] px-3">Status</th>
+                    <th className="w-[19%] px-3">Stages</th>
+                    <th className="w-[15%] px-3">Started</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((b, i) => (
+                    <tr key={b.id} className="h-[49px] border-t border-slate-100 hover:bg-slate-50">
+                      <td className="px-3">
+                        <Link className="text-brand-700 hover:underline" href={`/batches/${b.id}`}>#{b.id}</Link>
+                      </td>
+                      <td className="truncate px-3">{b.batch_key ?? "—"}</td>
+                      <td className="truncate px-3 text-slate-600">{b.campaign_name ?? "—"}</td>
+                      <td className="truncate px-3 font-mono text-xs text-slate-600" title={b.source_ref?.key}>{b.source_ref?.key ?? "—"}</td>
+                      <td className="px-3"><StatusBadge status={b.status} /></td>
+                      <td className="truncate px-3"><StageStrip stages={details[i]?.data?.stages} /></td>
+                      <td className="truncate px-3 text-slate-500">{formatDateTime(b.started_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {items.length || page > 1 ? (
+            <CursorPager
+              page={page}
+              shown={items.length}
+              hasNext={hasNext}
+              onPrevious={() => setCursors((c) => (c.length > 1 ? c.slice(0, -1) : c))}
+              onNext={() => items.length && setCursors((c) => [...c, items[items.length - 1].id])}
+            />
+          ) : null}
+        </Panel>
+      )}
+    </FitPage>
   );
 }
 

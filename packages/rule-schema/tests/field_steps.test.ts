@@ -61,6 +61,7 @@ test("JSON Schema documents the pipeline and OAuth2 shapes", () => {
   expect(Object.keys(defs.fieldStep.properties).sort()).toEqual(["args", "code", "fn", "lib"]);
   expect(Object.keys(defs.destination.properties.auth.properties).sort()).toEqual([
     "audience",
+    "clientAuth",
     "clientId",
     "headerName",
     "scope",

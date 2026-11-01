@@ -24,6 +24,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 10. [Multi-step chains](#10-multi-step-chains)
 11. [Jobs — watch, pause, retry, export](#11-jobs--watch-pause-retry-export)
     - 11a. [Reconciliation, evidence and exceptions](#11a-reconciliation-evidence-and-exceptions)
+    - 11b. [Activity (audit trail)](#11b-activity-audit-trail)
 12. [Connectors](#12-connectors)
 13. [Schedules, watches, and batches](#13-schedules-watches-and-batches)
 14. [License](#14-license)
@@ -136,17 +137,28 @@ This is the path you will use 90% of the time.
 
 ### Start job
 
-1. **Jobs → Start a job**.
-2. Choose a **published** template.
-3. Upload a file. The browser posts multipart to the Next.js proxy
-   `POST /api/files`, which forwards to `POST /files` on the API.
-4. API writes the object to MinIO and returns a `source_ref`
-   (`type=minio`, bucket, key, sha256, filename).
-5. Optional: **Run preflight** checks the whole file against the template
-   without calling the destination (`POST /preflight`, see
-   [§7](#preview-fixtures-and-preflight)). The same uploaded source is reused
-   for the job.
-6. UI `POST /jobs` with `{ rule_template_id, source_ref }`.
+1. **Jobs → Upload a file**. The dialog accepts CSV, TSV, JSON, NDJSON,
+   XML, or a `.tar.gz` / `.zip` package with a `manifest.json`.
+2. Choose or drop the file. The browser posts multipart to the Next.js
+   proxy `POST /api/files`, which forwards to `POST /files` on the API; the
+   API writes the object to MinIO and returns a `source_ref` (`type=minio`,
+   bucket, key, sha256, filename).
+3. The dialog asks `POST /templates/match` and preselects the published
+   template whose declared columns (CSV), keys (JSON) or record tag and
+   fields (XML) best fit the file, saying why ("3 of 3 columns match; 1
+   column not used by the template (phone)"). Change it from the dropdown
+   if the file is something else. A package lists each file with its own
+   template, in run order.
+4. Preflight runs automatically for the chosen template (`POST /preflight`,
+   see [§7](#preview-fixtures-and-preflight)): records, errors and warnings
+   appear in the dialog without calling the destination. The same uploaded
+   source is reused for the job.
+5. Pick **Test run** (the first 100 records, marked as a test) or **Full
+   run**. The footer shows the estimated time from the template's recent
+   runs or its settings.
+6. **Start job**: UI `POST /jobs` with `{ rule_template_id, source_ref,
+   execution_mode, limit_records? }` (a package: `POST /batches` with the
+   per-file `stages`).
 7. API inserts a `jobs` row and starts Temporal `MigrationWorkflow`.
 8. UI opens `/jobs/{id}`.
 
@@ -161,6 +173,16 @@ For each batch of rows the Go worker:
 5. **PersistOutcome** — upsert `job_rows` (and `job_row_steps` if multi-step).
 6. **PublishProgress** — Redis → `GET /jobs/{id}/stream` (SSE) → live counters.
 
+The job page polls `GET /jobs/{id}/progress` every 5 seconds and shows, from
+the first seconds of the run, **x of y records · %**, a progress bar, the
+ETA (with the clock time it completes), the current rate, elapsed time and
+five counters: succeeded, failed, unresolved, in flight and remaining. The
+total comes from a count of the file at start; the counts move as rows
+settle, not per 500-row chunk. The side column shows records per second
+against the destination's limit, the latest failures as they happen and the
+run details. Records are paged (10–20 per screen) with filter chips and a
+search box, so the page stays the same size for a million-row job.
+
 You can **Pause / Resume / Cancel** from the job page. Those hit
 `POST /jobs/{id}/pause|resume|cancel` and become Temporal signals.
 
@@ -171,15 +193,59 @@ then uploads the results files. See [§11](#how-a-job-reaches-its-final-status).
 
 ## 4. Screens and roles
 
+The sidebar depends on the **workspace** you pick at the bottom of the
+sidebar (your role decides which workspaces you can open). Runs are called
+**Jobs** everywhere: the sidebar item **Jobs**, the **Upload a file** button,
+and **Job #N** on detail pages. Every workspace that shows Templates also
+shows Jobs, so a template you just published is one click from a run.
+
+| Workspace | Sidebar |
+|-----------|---------|
+| Operator, Coordinator | Overview · Plans · Jobs · Exceptions · Packages · Schedules |
+| Designer | Overview · Templates · Python library · Jobs · Sources · Releases |
+| Executive (read-only) | Overview · Campaigns |
+| Administrator | Overview · Connections · Credentials · Templates · Jobs · Releases · Activity · Settings |
+
 | Screen | What you do |
 |--------|-------------|
-| **Overview** | Counts + recent jobs; “set up first migration” checklist |
-| **Templates** | Create, edit mapping, publish a version |
-| **Connectors** | Salesforce / S3 prefix / SFTP / custom HTTP credentials |
-| **Schedules** | Cron + connector → recurring or watched-folder runs |
-| **Jobs** | One-off runs: start, inspect rows, retry, download results |
-| **Batches** | Multi-file archive runs (manifest + stages) |
-| **Settings** | Optional AI mapping provider; license status / start trial |
+| **Overview** | What needs you now in this workspace: counts and recent jobs, paged to the screen |
+| **Templates** | Create, edit mapping, publish a version; **Run** opens Upload a file with the template chosen |
+| **Jobs** | Running jobs first, then history; **Upload a file** starts one |
+| **Packages** | Multi-file archive runs (manifest + stages, `/batches`) |
+| **Plans** | Dependency trees designed up front; files run against their steps |
+| **Connections / Sources** | Salesforce / S3 prefix / SFTP / custom HTTP source connections |
+| **Schedules** | Cron + connection → recurring or watched-folder runs |
+| **Campaigns** | Executive: progress of each campaign; open one to see its overview |
+| **Settings** | Optional AI mapping provider; license status / start trial; notifications |
+
+Pages fit one screen at 1280×800 and larger: long lists are split into pages
+(Previous / Next at the bottom of the panel) or tabs instead of scrolling the
+page. On a phone the page scrolls normally.
+
+### Executive overview
+
+The Executive workspace is **read-only status**; the top bar shows a
+**Read-only view** pill and no page offers a button that changes data. The
+overview, for the campaign chosen in the top bar, shows:
+
+- **Records planned**, **Migrated** (accepted by the destination),
+  **Reconciled**, **Needs attention** (failed + unresolved records) and the
+  **Forecast finish**.
+- **Reconciled** counts only records a reconciliation confirmed: the
+  `matched` rows of each job's current, completed reconciliation run (see
+  11a). A job that finished cleanly but was never reconciled counts as
+  migrated, *not yet reconciled*, so the figure stays at 0% until someone
+  runs a reconciliation.
+- **What is being migrated**: one row per business object (template), with
+  its source file or file pattern, destination host, planned records,
+  migrated and reconciled percentages, status (Complete, Running, Waiting,
+  Scheduled, Failed) and when it finished or its ETA. Open a row to see that
+  template's jobs.
+- **Needs attention**: blocked or failed plan steps and packages with their
+  reason, records awaiting correction and stalled or at-risk jobs.
+- **Records migrated per day** for the last 7 days (or per hour for the last
+  24 hours). Every committed record is counted in the hour it was committed,
+  including jobs that finish between two progress samples.
 
 ### Roles
 
@@ -188,9 +254,10 @@ then uploads the results files. See [§11](#how-a-job-reaches-its-final-status).
 | `admin` | Everything, including users and license trial |
 | `editor` | Templates, connectors, start jobs |
 | `operator` | Run/pause/retry jobs; not template design |
-| `viewer` | Read-only |
+| `viewer` | Read-only: the Executive workspace only, with no action buttons |
 
-The seed user is `admin`.
+Buttons for actions your role cannot take are hidden (the API refuses them
+anyway). The seed user is `admin`.
 
 ---
 
@@ -349,6 +416,11 @@ Only a **published** version can run. Editing creates a new draft; publish
 again to cut over new jobs (in-flight jobs keep the version they started
 with).
 
+Saving from the designer keeps every destination setting it does not show
+(idempotency key and header, quota, delivery policy, lookup, step
+description): it merges the canvas onto the loaded template instead of
+rebuilding it. The Destination card lists what it is keeping.
+
 ### Source
 
 ```json
@@ -425,6 +497,32 @@ None of these send anything to the destination.
   (not “from your laptop”). `localhost` inside Docker is the container
   itself. Use `host.docker.internal` (Desktop) or a public URL.
 - Template is **published**.
+
+### Versions and the active version
+
+Every save is a new version (v1, v2, …); a published version never changes.
+Each template has one **active version**: the one new uploads, schedules and
+plan steps use. Jobs keep the version they started with.
+
+Open a template and choose **Versions** (`/templates/{id}/versions`):
+
+- The list shows each version as **Draft**, **Published** or **Active**,
+  who saved it, a one-line summary and how many jobs ran it.
+- Select a version to see **what changed from the version before it**
+  (mappings added, removed or changed, each field's transformation steps,
+  destination address and sign-in type, speed) and the jobs that used it.
+- **Make vN active** (editors, admins) asks for a reason; the change and the
+  reason appear in Activity. Use it to roll back: make v1 active and the
+  next upload and the next scheduled file use v1, while a job already
+  running on v4 finishes on v4.
+- Publishing a version newer than the active one makes it active.
+  Publishing an older draft later does not take over.
+- **Run again with vN…** starts a new job on a file from an earlier job of
+  this template (see [Run again](#run-again)).
+
+Schedules follow the active version by default. A schedule only keeps the
+version it was created with when it is set to pin it
+(`schedules.follow_active_version = false`).
 
 ---
 
@@ -566,29 +664,131 @@ are omitted.
 
 ### Auth and destination secrets
 
-`auth.secretRef` names a **destination secret** of your organization. An
-admin creates or rotates it, and nobody can read the value back:
+`auth.secretRef` names a **destination secret** of your organization.
+Nobody can read a value back.
+
+**In the UI (admins):** **Settings → Destination credentials**
+(`/settings/destination-credentials`).
+
+- The list shows each credential's name, an optional type hint, when it
+  was last rotated and by whom, and which templates use it. It is paged
+  and searchable.
+- **Add credential**: a name (letters, digits, `_ . -`), an optional type
+  hint such as "CRM bearer token", and the value. For Basic auth the value
+  is `user:password`; for OAuth2 it is the client secret.
+- **Rotate** replaces the value. The next call uses the new one, even in a
+  running job.
+- **Revoke** (after a confirmation) erases the value. Calls that use it
+  fail with "not available" and nothing is sent. Rotating in a new value
+  makes it active again.
+- Select a credential, then **Test** next to a template that uses it, or
+  open **Test with a destination**, to check it before a job runs (see
+  *Test connection* below).
+
+Editors can see the list (the designer's credential dropdown uses it) but
+cannot change it.
+
+**In the designer (editors and admins):** open the template, pick a step
+and use **Destination → Authentication**: *None*, *Bearer token*, *Basic
+(user:password)*, *API key header* (with the header name) or *OAuth2 client
+credentials* (token URL, client id, optional scope and audience, client
+authentication). Pick the credential from the dropdown; a credential the
+template names that no longer exists shows as "missing or revoked".
+**Test connection** checks the URL and credential without creating
+anything. The card also lists the settings it keeps but does not show
+("Also kept on save: idempotencyHeader, quota, …"), and a save that would
+remove a step's authentication asks first.
+
+**With the API:**
 
 ```bash
 curl -s -X PUT http://localhost:8080/secrets/pms_token \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"value":"<token from your PMS>"}'
-curl -s http://localhost:8080/secrets -H "Authorization: Bearer $TOKEN"   # names only
+  -d '{"value":"<token from your PMS>", "label":"PMS bearer token"}'
+curl -s http://localhost:8080/secrets -H "Authorization: Bearer $TOKEN"   # metadata + used_by, never values
 curl -s -X DELETE http://localhost:8080/secrets/pms_token -H "Authorization: Bearer $TOKEN"  # revoke
 ```
 
-| `auth.type` | Request header |
+| `auth.type` | What is sent |
 |---|---|
 | `bearer` | `Authorization: Bearer <value>` |
 | `basic` | `Authorization: Basic …`; the value must be `user:password` |
 | `api_key` | `X-API-Key: <value>`, or the header named by `headerName` |
+| `oauth2_client` | `Authorization: Bearer <access token>` fetched from `tokenUrl` (see below) |
 
 The secret is looked up on every call, so a rotation applies to the next
 request, even in a running job. If the secret is missing, revoked or
 belongs to another organization, the row fails with "not available" and
 nothing is sent. Connector and LLM credentials can't be referenced from a
-template. `oauth2_client` is not implemented, and templates that use it are
-rejected when saved. Never paste tokens into the URL or headers.
+template. Never paste tokens into the URL or headers.
+
+### OAuth2 client credentials
+
+Many enterprise APIs (Salesforce, Dynamics, Oracle Hospitality OHIP,
+Amadeus) issue short-lived tokens from a token endpoint. Store the
+**client secret** as a destination credential, then:
+
+```json
+"auth": {
+  "type": "oauth2_client",
+  "tokenUrl": "https://login.example.com/oauth/token",
+  "clientId": "migration-platform",
+  "secretRef": "crm_client_secret",
+  "scope": "contacts.write",
+  "audience": "https://api.example.com"
+}
+```
+
+- `tokenUrl`, `clientId` and `secretRef` are required. `scope` and
+  `audience` are optional.
+- `tokenUrl` must be `https`. `http` is accepted only when
+  `ALLOW_PRIVATE_DESTINATIONS=true` is set on both the API and the
+  orchestrator (development only). It must not contain a user or password.
+- The token request is a form-encoded `POST` with
+  `grant_type=client_credentials`, plus `scope` and `audience` when set.
+- The client authenticates with HTTP Basic by default
+  (`client_secret_basic`). Set `"clientAuth": "post"` to send `client_id`
+  and `client_secret` in the form body instead.
+- Each worker caches the token per organization, token URL, client,
+  scope and audience until one minute before `expires_in`. When a
+  response has no `expires_in`, the token is kept for 5 minutes.
+  Concurrent calls share one token request.
+- When the destination answers `401`, the token is refreshed once and the
+  call is sent once more. A second `401` fails the row. A `401` means the
+  destination applied nothing, so this retry is safe.
+- When the token request fails, nothing is sent to the destination:
+  - A wrong client id or secret fails the row with a clear message, for
+    example `OAuth2 token request failed: 401 invalid_client`.
+  - A token endpoint that is down (timeout, `408`, `429` or `5xx`) is
+    retried like any other call.
+- Rotating the client secret takes effect on the next call: a new secret
+  fetches a new token.
+- The client secret and access tokens are never written to logs,
+  workflow history, job rows, results, errors or the audit log. If a
+  destination echoes a credential back in a response, it is replaced with
+  `[redacted]` before the response is stored.
+
+### Test connection
+
+`POST /destinations/test` (admin or editor) checks a destination and its
+credentials before a job runs. It **never creates data**:
+
+- **OAuth2:** only the token request runs, and its result is reported
+  (`OAuth2 token request succeeded (status 200); token valid for 3600 s`,
+  or `OAuth2 token request failed: 401 invalid_client`).
+- **Other auth types (or none):** a `HEAD` is sent to the URL with the
+  auth header and the static headers. When `HEAD` is answered `405` or
+  `501`, a `GET` is sent instead.
+  - `2xx`, `3xx`, `404` or `405`: *Reachable, credentials accepted
+    (status N)*.
+  - `401` or `403`: *Credentials rejected (status N)*.
+  - Anything else: *Destination responded with status N*.
+
+The check runs in the orchestrator, with the same egress client as real
+calls, so the private-address guard applies. Redirects are reported, not
+followed. Each test is audited (`destination` / `test_connection`) with
+the target host and path, the auth type, the credential name and the
+verdict. Values are never audited.
 
 ### Retries
 
@@ -685,12 +885,29 @@ step (dangerous if step 1 is a non-idempotent create).
 
 ## 11. Jobs — watch, pause, retry, export
 
-Job page (`/jobs/{id}`):
+**Jobs** (`/jobs`) opens with **Running now**: every running, starting or
+paused job with its destination, progress ("12,480 of 20,000 · 62.4%"),
+rate, failures and ETA, refreshed every 5 seconds, and under it a capacity
+bar per destination showing how the running jobs share its limit ("mock-crs
+· limit 50/s · 97% used — shared by 2 jobs", one colour per job). When one
+job slows down because another started, this is where it shows. The limit
+is the template's `destination.quota.requestsPerSecond` (the lowest when
+several steps share a `quota.key`), or the orchestrator default marked
+"(default)". **All jobs** below is history: paged, with status chips that
+carry counts, a search box (template, file or `#id`) and a template filter
+(`/jobs?template=`).
+
+Job page (`/jobs/{id}`), one screen with no scrolling:
 
 | Control | API | Effect |
 |---------|-----|--------|
-| Live counters | `GET /jobs/{id}/stream` | Redis SSE |
-| Row table | `GET /jobs/{id}/rows` | Status, error, payload |
+| Progress band and counters | `GET /jobs/{id}/progress` | x of y, %, ETA, rate, elapsed; succeeded / failed / unresolved / in flight / remaining |
+| Records tab | `GET /jobs/{id}/rows?page=` | Paged; filter chips with counts; search by row number, value or error; a row opens the inspector |
+| Activity tab | `GET /jobs/{id}/timeline` | What happened to the job, in words: start, pauses, retries, resolutions, reconciliation |
+| Reconciliation tab | see [§11a](#11a-reconciliation-evidence-and-exceptions) | Runs and evidence |
+| Records per second | `GET /jobs/{id}/progress` (`series`, `capacity`) | Last 5 minutes against the destination's limit; names the other jobs sharing it |
+| Latest failures | `GET /jobs/{id}/rows?status=failed&sort=recent` | Newest failures as they happen; links to Exceptions |
+| Live counters (API) | `GET /jobs/{id}/stream` | Redis SSE |
 | Step trail | `GET /jobs/{id}/rows/{n}/steps` | Multi-step request/response |
 | Pause / Resume | `POST .../pause` / `resume` | Temporal signals; pause needs `running`, resume needs `paused`, otherwise `409` |
 | Cancel | `POST .../cancel` | Cancel workflow; allowed while `pending`, `running` or `paused`, otherwise `409` |
@@ -708,6 +925,20 @@ the table; the totals show `failed` and `unresolved`. Row statuses add
 You can run one retry per job at a time. A retry is refused with `409`
 while the job is still pending, running or paused, or while another retry
 of the same job is running.
+
+### Run again
+
+**Run again…** on a job (or **Run again with vN…** on a template's Versions
+page) starts a **new job on the same file**, without uploading it again, in
+the same campaign. Choose the template version (the job's own by default, or
+any published version of the same template) and **Test run** or **Full
+run**. Operators, editors and admins can do this, the same people who can
+start a job. API: `POST /jobs/{id}/rerun`.
+
+Records the earlier job already sent **are sent again**: each job has its own
+idempotency keys, so the destination ignores the duplicates only if it
+de-duplicates them itself. Run a test first. The new job's Activity records
+who ran it again and links to the original job.
 
 ### How a job reaches its final status
 
@@ -844,18 +1075,33 @@ when rows changed after it ran.
 ### Exception queue
 
 **Exceptions** (operator and coordinator workspaces, `/exceptions`) lists,
-across migrations, every record that needs a decision: `failed`,
-`unresolved`, and the `missing`, `mismatched` and `unverifiable` records of
-each job's current reconciliation. Filter by kind, open/resolved, assignee
-or migration number.
+across jobs, every record that needs a decision: `failed`, `unresolved`,
+and the `missing`, `mismatched` and `unverifiable` records of each job's
+current reconciliation. Records are **grouped by cause** — the kind of
+exception plus the destination's message with identifiers, e-mail addresses
+and numbers replaced, so "422 · email <email> already registered" is one
+cause however many records hit it. The causes are on the left, largest
+first, each saying which jobs it comes from; the selected cause's records
+are on the right, paged, with a **suggested fix** and the actions that fit
+it. Scopes: **Open**, **Assigned to me**, **Resolved**. From a job page,
+"All N in Exceptions" opens the queue filtered to that job.
 
-- **Open in row inspector** opens the record's request, response, source
-  and attempts. Correct and retry the record there.
-- **Assign** gives the record to an admin, editor or operator.
-- **Mark resolved** needs a reason. It records your decision in the audit
-  log and the evidence bundle. It does **not** retry the record, does not
-  confirm that an unresolved call was not applied, and does not change the
-  destination.
+- A record's name opens it in the job's row inspector (request, response,
+  source and attempts). Correct and retry the record there.
+- **Retry all / Retry selected** (failed records only) sends the records
+  again with their idempotency keys. When every failed row of a job is
+  selected, the job retries them in one run; otherwise they are queued and
+  sent one row per job at a time. Unresolved records are skipped: check the
+  destination and use "Not applied — retry" in the row inspector.
+- **Open template** / **Open job** when the fix is in the mapping, the
+  credentials or the destination path.
+- **Assign to…** gives the records to an admin, editor or operator.
+- **Resolve with a reason…** needs a reason. It records your decision in
+  the audit log and the evidence bundle. It does **not** retry the records,
+  does not confirm that an unresolved call was not applied, and does not
+  change the destination.
+- Actions apply to the selected records (tick the rows), or to the whole
+  cause when none are selected. **Download CSV** exports the cause.
 - If someone acted on the record after you loaded the page, your action is
   refused with a conflict; reload and decide again.
 - A resolution holds for the evidence it was made against. A new attempt on
@@ -864,6 +1110,46 @@ or migration number.
 
 Viewers can see the queue and download evidence but cannot assign or
 resolve.
+
+---
+
+## 11b. Activity (audit trail)
+
+**Activity** (`/activity`, administrators) answers "who did what, when, and
+what changed":
+
+- Filter by person (**Who**), item (**Jobs**, **Templates**, **Credentials**,
+  **Releases**, **Sign-ins**, **Users**), period (**When**: today, last 7 or
+  30 days, all time, or custom dates) and free text (for example `#48` or a
+  credential name). The chips **All · Jobs · Templates · Access** are
+  shortcuts.
+- The list is paged to fit the screen. Select an entry to see who (name,
+  role and email as they were then), when, the item (with a link), where it
+  came from (web/API with the IP address, the `migration-admin` CLI, or the
+  platform itself) and **what changed**, as before/after pairs: a job's
+  status change, a template's mapping changes ("`last_name →
+  profile.lastName`: no transformation → Upper case"), the reason given for
+  making a version active.
+- **Export CSV** downloads the entries that match the filters, e.g. last
+  month's activity for an auditor, without database access.
+- **Check integrity** re-checks the tamper-evident chain.
+
+Each job, template and release also has its own Activity view that anyone
+who can see the item can open (API: `GET /jobs/{id}/activity`,
+`/rule-templates/{id}/activity`, `/releases/{id}/activity`; the template's
+is at `/templates/{id}/activity`).
+
+Recorded in addition to every create/change/delete: job pause and resume,
+sign-ins and failed sign-ins (never the password), file uploads (name, size,
+sha256), users created or changed with `migration-admin create-user`,
+active-version changes and Run again.
+
+The trail is **append-only**: the database refuses to change or delete
+entries, and each entry is hash-chained to the one before it, so an edit
+made by bypassing the database rules is detected (`migration-admin
+audit-verify --org <id>`). Entries are kept for `AUDIT_RETENTION_DAYS`
+(default 7 years) and are only removed when an operator runs `migration-admin
+audit-prune --org <id>`, which records that it did.
 
 ---
 
@@ -955,7 +1241,7 @@ prefix with `glob: *` or `*.zip`. Watched prefixes outside your
 organization's `orgs/<org id>/` namespace are refused.
 
 Bad archives go to `{prefix}/failed/yyyy/mm/dd/` and show as
-**quarantined** on **Batches**.
+**quarantined** on **Packages**.
 
 ---
 

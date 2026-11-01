@@ -35,12 +35,64 @@ Returns the caller's user record + role. Used by the UI for RBAC gating.
 
 | Method | Path                              | Role         | Purpose                                  |
 | ------ | --------------------------------- | ------------ | ---------------------------------------- |
-| GET    | `/rule-templates`                 | viewer+      | List templates, one row per `template_key` (latest version). Filters: `?published=true` (latest *published* version per key), `?template_key=...` (all versions of one key). |
+| GET    | `/rule-templates`                 | viewer+      | List templates, one row per `template_key` (latest version). Filters: `?published=true` (the **active** version per key, DEF-016 — what new uploads use), `?template_key=...` (all versions of one key). |
 | POST   | `/rule-templates`                 | editor       | Create a new template (draft).           |
 | GET    | `/rule-templates/{id}`            | viewer+      | Fetch one.                               |
 | PUT    | `/rule-templates/{id}`            | editor       | Save a new version (bumps `version`).    |
 | POST   | `/rule-templates/{id}/publish`    | editor       | Publish version `N` — only published templates can be used in jobs/schedules. |
 | DELETE | `/rule-templates/{id}`            | admin        | Soft-delete (publishes are archived).    |
+
+### Versions and the active version (DEF-016)
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET  | `/rule-templates/{id}/versions` | viewer+ | Every version of the template `{id}` belongs to, newest first. |
+| POST | `/rule-templates/{id}/versions` | editor | Save a new draft version (body `{name, schema_json}`). |
+| POST | `/rule-templates/{id}/activate` | editor, admin | Make published version `{id}` the active version. Body `{ "reason": "…" }` (required, shown in Activity). `409` for a draft or for the version that is already active. Returns `{ "active": {…} }`. |
+| GET  | `/rule-templates/{id}/jobs` | viewer+ | Jobs that ran version `{id}` (`?scope=version`, default) or any version of the template (`?scope=template`), newest first, with their file. `?page`, `?page_size` (≤ 100). Returns `{items, total, page, page_size}`; each item `{id, rule_template_id, rule_template_version, status, execution_mode, source_ref, filename, records, created_at, finished_at, campaign_id}`. |
+| GET  | `/rule-templates/{id}/activity` | viewer+ | The template's Activity across all its versions (see [Activity](#activity-audit-trail-def-015)). |
+
+`GET /rule-templates/{id}/versions` returns:
+
+```json
+{
+  "template_key": "rt_guest",
+  "name": "CRS Guest Migration",
+  "active": { "rule_template_id": 41, "version": 1, "activated_at": "…",
+              "activated_by": 2, "activated_by_name": "dana@example.com",
+              "reason": "v2 sends codes CRS rejects" },
+  "items": [
+    { "id": 42, "org_id": 1, "template_key": "rt_guest", "version": 2, "name": "CRS Guest Migration",
+      "published": true, "active": false,
+      "created_by": "dana@example.com", "created_by_id": 2,
+      "created_at": "…", "published_at": "…",
+      "summary": "1 mapping change, speed changed",
+      "changes": [ { "what": "last_name → profile.lastName", "before": "no transformation", "after": "Upper case" },
+                   { "what": "Speed", "before": "one record at a time", "after": "16 records in parallel" } ],
+      "jobs_count": 3 }
+  ]
+}
+```
+
+`changes` compares each version with the one before it (for v1: what it
+contains). It covers mappings added, removed or changed, each field's
+transformation steps (`$steps` on a mapping value, read generically, and
+`preprocess` steps per field), destination method/URL, sign-in **type** and
+delivery mode (never secret names or values), calls added or removed, speed,
+concurrency and retries.
+
+**What follows the active version.** Every template has one active version
+(organization + `template_key`). New uploads (the web picks the template from
+`?published=true`), schedules with `follow_active_version` (the default, also
+for existing schedules), plan steps that name a default template, package
+stages that do not pin a version, and release export use it. A job keeps the
+version it was created with. A schedule keeps the version it was created with
+only when `schedules.follow_active_version` is false. Publishing a version
+**newer** than the active one makes it active; activating an older one is a
+rollback until a newer version is published or another is activated.
+Release activation makes the release's version active. Server code resolves
+it with `template_versions::active_for_key` / `active_for_template`; the
+orchestrator with `activities.ActiveFirstOrderSQL`.
 
 Request body validates against `packages/rule-schema/schema/rule-template.schema.json`.
 The `destination.url`, `destination.pathParams`, `destination.queryParams`,
@@ -96,23 +148,29 @@ sources to the transform worker, scoped by organization (previews) or job.
 
 | Method | Path                                       | Role     | Purpose |
 | ------ | ------------------------------------------ | -------- | ------- |
-| GET    | `/jobs`                                    | viewer+  | List with filters: `status`, `campaign_id`. Each item includes `batch_id`, `campaign_id`, `campaign_name`, `environment`, `execution_mode` and a `source` summary (filename, package vs stage file, size, etag). |
-| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode? }`. Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. |
+| GET    | `/jobs`                                    | viewer+  | List, newest first. Filters: `status` (one status, `running` = pending + running, or `all`), `campaign_id`, `template_id` (id or template key; `template` is an alias), `q` (template name, source file name, or `#id`). `page` and `page_size` (≤ 200) page by offset and return `total`, `page`, `page_size` and `counts` per status (plus `all`, `running`, `active`) under the same filters, for the status chips; without `page`, `limit`/`cursor` paging is unchanged. Each item includes `template_name`, `template_key`, `expected_rows`, `batch_id`, `campaign_id`, `campaign_name`, `environment`, `execution_mode` and a `source` summary (filename, package vs stage file, size, etag). |
+| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode?, limit_records? }`. Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. `limit_records` (1–10,000, uploaded files only) runs the first N records: the API stores them as their own source (`<name> (first N).<ext>`, same format) so the job, its results and retries read exactly those records. |
 | GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign, environment, `execution_mode` and `progress` (throughput, ETA, SLA, stall; see below). |
 | POST   | `/jobs/{id}/pause`                         | operator | Signal Temporal to pause. |
 | POST   | `/jobs/{id}/resume`                        | operator | Resume a paused job. |
 | POST   | `/jobs/{id}/cancel`                        | operator | Cancel; rows in-flight finish. |
-| GET    | `/jobs/{id}/rows`                          | viewer+  | Paginated; `?status=failed&cursor=...`. Includes `payload_json`, `response_json`, `last_error` (single-call request/response). |
+| GET    | `/jobs/{id}/rows`                          | viewer+  | Paginated; `?status=` (a row status, `in_flight` = pending + running, or `all`) `&cursor=...` by row index. With `page`/`page_size` (≤ 200), `q` (row number, or text in the record or its error) or `sort=recent` (latest outcome first) the response is a page: `items`, `total`, `page`, `page_size`, `counts` by status (`all`, `succeeded`, `failed`, `unresolved`, `in_flight`, `skipped`) and `counts_exact` (false above 200,000 rows, when the counts come from the job's running totals). Includes `payload_json`, `response_json`, `last_error` (single-call request/response). |
 | GET    | `/jobs/{id}/rows/{row_index}/steps`        | viewer+  | Per-step trail for multi-step templates: request/response JSON, HTTP status, error. |
 | POST   | `/jobs/{id}/rows/{row_index}/retry`        | operator | Retry a single row. Body `{ "from_start": true }` re-runs succeeded steps too. |
 | POST   | `/jobs/{id}/retry-failed`                  | operator | Enqueue retries for all failed rows. |
 | GET    | `/jobs/{id}/results`                       | viewer+  | Download results CSV (`?failed=true` for failed rows only). Prefers the MinIO object written at finalize; falls back to a live DB export of ops columns. |
 | GET    | `/jobs/{id}/stream`                        | viewer+  | SSE: live counters + row events. |
+| GET    | `/jobs/{id}/progress`                      | viewer+  | The job page's live view (DEF-008): everything a `/jobs/running` item has plus `series` (records per second between consecutive progress samples over `window_seconds`) and `capacity` (the destinations this job writes to, with every running job's share; see `/destinations/capacity`). |
+| GET    | `/jobs/{id}/timeline`                      | viewer+  | The job's timeline in words (the job page's Activity tab; the hash-chained audit trail is `/jobs/{id}/activity` below), newest first, paged (`page`, `page_size` ≤ 200): audit records of the job and its rows, lifecycle events, notifications and reconciliation runs. Each item: `at`, `source` (`audit`, `event`, `reconciliation`, `job`), `action`, `actor`, `text`. |
+| GET    | `/jobs/running`                            | viewer+  | Every pending, running or paused job of the organization (DEF-011), newest first, with live figures: `expected` (total records, null until known) and `expected_basis`, `processed`, `failed`, `unresolved`, `done`, `read`, `in_flight`, `remaining`, `rate_rps` (records reaching an outcome per second over the last minute), `throughput` (BL-008), `eta_seconds` with `eta_status` (`available` = the BL-008 ETA; `estimated` = a projection from the current rate while BL-008 is still measuring; else `uncertain`/`unavailable` with `eta_reason`), `completes_at`, `elapsed_seconds`, `file`, `destination` (quota key or URL host) and `destinations` (each with `limit_rps`, `declared_limit`, `calls_per_record`), `mode` (`rows`, `max_parallel_rows`, `chunks` when the run reports them) and `counts_source`. Also `combined_rps` and `sample_seconds`. Counts come from `jobs.totals_json`; without the engine's per-row totals trigger (migration 0027) an active job's counts are taken from its `job_rows` (`counts_source: "job_rows"`) so they move per row. |
+| GET    | `/destinations/capacity`                   | viewer+  | Per destination (quota key, else URL host) written to by a running job: `limit_rps` (the template's `destination.quota.requestsPerSecond`, the lowest when several share a key; `declared_limit` false when it is the orchestrator default `DESTINATION_QUOTA_DEFAULT_RPS`, 50), `used_rps`, `used_pct` and `jobs` (`job_id`, `name`, `rps`, counting one call per step per record). |
 | GET    | `/jobs/{id}/rows/{row_index}/inputs`       | viewer+  | Input revisions of a row (revision 0 is the record as read), whether it can be corrected and why not. |
 | POST   | `/jobs/{id}/rows/{row_index}/inputs`       | operator | Test executions only: save a correction as a new revision. |
 | POST   | `/jobs/{id}/rows/{row_index}/preview`      | operator | Test executions only: payloads a retry would send. |
 | POST   | `/jobs/{id}/rows/{row_index}/inputs/{revision}/retry` | operator | Test executions only: retry just this row from a revision. |
 | GET    | `/jobs/{id}/rows/{row_index}/attempts`     | viewer+  | Correction retries (with the evidence each replaced) and operation-ledger sends for the row. |
+| POST   | `/jobs/{id}/rerun`                         | operator | **Run again** (DEF-016): a new job on the same `source_ref` (no re-upload), in the same campaign. Body `{ "rule_template_id"?: <a published version of the same template; default the job's own>, "execution_mode"?: "test" \| "standard" }`. Returns `{ "job": <job>, "rerun_of": <id>, "warning": "Records already sent by job #N will be sent again…" }`: idempotency keys are per job, so the destination sees duplicates unless it de-duplicates itself. Recorded in Activity as `job rerun` on the new job, linked from the original job's Activity. `400` for another template's version, a draft, or a source that can no longer be resolved. |
+| GET    | `/jobs/{id}/activity`                      | viewer+  | The job's Activity, including its records' corrections and exceptions and its re-runs. |
 
 Rows in `GET /jobs/{id}/rows` carry `input_revision` (`null` = the record as
 read).
@@ -184,6 +242,68 @@ at dispatch.
   `unresolved` when the worker records the row outcome. Audited as
   `job_row` / `correction_retry`.
 
+## Activity (audit trail, DEF-015)
+
+Every change is recorded in `audit_log`: who (the actor's name, email and
+role **as they were at the time**, so the trail survives a user being
+deleted), when, the item (`entity`, `entity_id`), the `action`, a readable
+`summary` and `changes` (`[{what, before, after}]`), and the client IP
+(first `X-Forwarded-For` hop, else `X-Real-IP`, else the peer address).
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET | `/activity` | admin | The organization's trail, newest first. Filters: `actor` (a user id, or text matched against name/email), `entity` (one or comma-separated), `entity_id`, `action` (one or comma-separated), `from` / `to` (RFC 3339 or `YYYY-MM-DD`; a `to` date includes that whole day), `q` (summary, item id, action, actor, after-JSON), `campaign_id` (the campaign and the jobs and records in it), `page` (1-based), `page_size` (default 25, max 200). |
+| GET | `/activity/export.csv` | admin | Same filters, streamed as CSV (`id,time,actor,actor_email,actor_role,entity,entity_id,action,summary,changes,ip,seq,hash`). |
+| GET | `/activity/actors` | admin | People in the trail, for the Who filter: `{items: [{actor, name, email, entries}]}`. |
+| GET | `/activity/verify` | admin | Re-checks the hash chain: `{ok, checked, first_seq, last_seq, head_hash, problems: []}`. |
+| GET | `/jobs/{id}/activity`, `/rule-templates/{id}/activity`, `/releases/{id}/activity` | anyone who can see the item | One item's trail, same paging and filters. |
+
+```json
+{
+  "items": [
+    { "id": 24186, "ts": "2026-10-30T14:58:07Z",
+      "actor": { "id": 3, "name": "dana", "email": "dana@example.com", "role": "editor", "kind": "user" },
+      "entity": "rule_template", "entity_id": "42", "action": "publish",
+      "summary": "Published CRS Guest Migration v3 — 2 mapping changes, speed changed since v2; now the active version",
+      "changes": [ { "what": "last_name → profile.lastName", "before": "no transformation", "after": "Upper case" } ],
+      "ip": "10.0.4.33", "seq": 812, "hash": "…" }
+  ],
+  "total": 2418, "page": 1, "page_size": 25, "retention_days": 2555
+}
+```
+
+`actor.kind` is `user`, `system` (the platform itself), `cli`
+(`migration-admin`) or `anonymous` (a failed sign-in).
+
+**What is recorded** — in addition to the changes listed under each API:
+job start, pause, resume (with the status change), cancel, retries and
+**Run again**; template create, new version and publish (with the readable
+diff against the previous version) and **active-version changes** (with the
+reason); sign-ins and failed sign-ins (`auth login` / `auth login_failed`:
+the email attempted and why, never the password; a failed sign-in for an
+email with no account is recorded only when the installation has one
+organization); file uploads (`source upload`: name, size, sha256); users
+created or changed with `migration-admin create-user` (`user create` /
+`user update`, never the password).
+
+**Append-only and tamper-evident.** Database triggers reject `UPDATE`,
+`DELETE` and `TRUNCATE` on `audit_log`. Each organization's entries form a
+hash chain: `seq` is the position, `prev_hash` the previous entry's hash,
+`hash` = sha256 of the canonical entry (`audit_log_canonical`); the chain
+head is kept in `audit_chain_heads`. `GET /activity/verify` or
+`migration-admin audit-verify --org <id>` re-checks every hash, link and
+sequence number and the head; record `head_hash` elsewhere to also detect a
+rewrite of the whole chain.
+
+**Retention.** `AUDIT_RETENTION_DAYS` (default 2555 = 7 years). Nothing is
+removed automatically. `migration-admin audit-prune --org <id> [--days n]`
+is the retention job: it removes the oldest entries past the retention
+period as a prefix of the chain, in one transaction, and records an
+`audit_log prune` entry (who ran it, how many, the hash the remaining chain
+is anchored to). The append-only trigger also stops an organization that
+has activity from being deleted (its entries would cascade); that is
+deliberate.
+
 ## Reconciliation and evidence (R11, ADR 0006)
 
 A reconciliation run compares every admitted source row of a finished job with
@@ -235,7 +355,9 @@ later attempt on the row, or a different kind of exception, reopens it.
 
 | Method | Path | Role | Purpose |
 | ------ | ---- | ---- | ------- |
-| GET | `/exceptions` | viewer+ | Across the organization's jobs. Filters: `kind`, `state` (`open` default, `resolved`, `all`), `job_id`, `assignee` (`me`, `unassigned`, user id), `limit` (≤ 500), `cursor` (`job_id:row_index`). Returns `items`, `next_cursor`, `counts.{open,resolved}.{kind}`. |
+| GET | `/exceptions` | viewer+ | Across the organization's jobs. Filters: `kind`, `state` (`open` default, `resolved`, `all`), `job_id`, `assignee` (`me`, `unassigned`, user id), `limit` (≤ 500), `cursor` (`job_id:row_index`). Returns `items`, `next_cursor`, `counts.{open,resolved}.{kind}`. With `group` (a key from `/exceptions/groups`) or `page`, the list is one page by offset instead: `scope` (`open` default, `mine`, `resolved`, `all`), `job_id`, `page`, `page_size` (≤ 200) → `items`, `total`, `page`, `page_size`, newest job first. |
+| GET | `/exceptions/groups` | viewer+ | Exceptions grouped by cause (DEF-010): the exception kind plus the normalised error (SQL `exception_cause`: the HTTP status when the error names one, and the destination's message with quoted values, identifiers, e-mail addresses and numbers replaced, so one cause covers many records). `scope` (`open` default, `mine`, `resolved`, `all`), `job_id`. Each item: `key`, `kind`, `cause`, `title`, `http_status`, `count`, `job_count`, `jobs` (up to 10 newest: `id`, `name`, `template_id`), `latest_at`, `suggested_fix`, `primary_action` (`retry`, `open_template`, `open_job`, `resolve`), `retryable` (failed rows only). Plus `counts.{open,mine,resolved}`. Largest first, ≤ 500 groups. |
+| POST | `/exceptions/bulk` | operator, editor, admin | One action on a cause or a selection: `{ action: "retry" \| "assign" \| "resolve", group?, scope?, items?: [{ job_id, row_index, version? }], assignee_id?, reason? }` (`group` or `items`, ≤ 50,000 records). Same rules as the single-row calls: an `items` `version` that is no longer current is reported under `conflicts`; `resolve` needs a reason; already resolved rows are skipped. `retry` covers `failed` rows only (`unresolved` rows are skipped: whether the call was applied needs a per-row decision) and skips jobs still pending, running or paused; a job whose failed rows are all selected gets one `RetryFailedRowsWorkflow`, any other selection is queued (`row_retry_queue`, migration 0022) and sent one row per job at a time through `RetryRowWorkflow` by the API's retry drainer, skipping rows that changed after they were queued. Returns `request_id`, `requested`, `applied`, `started_jobs`, `queued`, `skipped_total`, `skipped` (first 200 with reasons), `conflicts`. Audited per job (`job` / `exceptions_bulk_<action>`, listing the rows). |
 | GET | `/exceptions/{job_id}/{row_index}` | viewer+ | One exception; `409` when the row has none. |
 | GET | `/exceptions/assignees` | viewer+ | Active admins, editors and operators of the organization. |
 | POST | `/exceptions/{job_id}/{row_index}/assign` | operator, editor, admin | `{ "assignee_id": 12 \| null, "version": 3 }`. |
@@ -292,7 +414,7 @@ watched executions currently record the default campaign.
 | Method | Path              | Role     | Notes |
 | ------ | ----------------- | -------- | ----- |
 | GET    | `/batches`        | viewer+  | Filters: `status`, `campaign_id`. |
-| POST   | `/batches`        | operator | `{ source_ref, connector_id?, campaign_id? }` for a `.tar.gz`/`.tgz`/`.zip` with a root `manifest.json`. |
+| POST   | `/batches`        | operator | `{ source_ref, connector_id?, campaign_id?, stages? }` for a `.tar.gz`/`.tgz`/`.zip` with a root `manifest.json`. `stages` (`[{ path, template_id }]`, from the Upload dialog) names the files to run and the template for each, in order. When that is exactly what a v1 manifest says, the original archive runs; otherwise the API stores a rewritten `.zip` with a v1 manifest (manifest stage ids, dependencies between kept stages and failure policies preserved; a package without `manifest.json` gets ids from the file names) and runs that. A path not in the package, a duplicate path or an unpublished template is `400`. |
 | GET    | `/batches/{id}`   | viewer+  | Batch plus stages. P1 fields: `campaign_id`, `campaign_name`, `environment`, `manifest_version` (1 or 2; `null` before P1 or before admission), `plan_id` (a v2 plan reference), `binding_json` (the pinned form every file runs under: per file `sha256`, `template {key, id, version, digest}`, `requires`, `provides`, `dependsOn`, `onFailure`). Stages add `sha256`, `template_digest`, `requires`, `provides`. |
 
 `manifest.json` version 1 is unchanged (stages run in array order without
@@ -348,6 +470,30 @@ registers the object for the caller's organization and returns
 `{ source_id, source_ref }`. Client-side proxy at `/api/files` fronts this
 for browser uploads.
 
+### `POST /templates/match`
+
+`{ source_ref }` of an uploaded file (viewer+). Reads the start of the file
+(1 MiB) and ranks the organization's published templates (latest published
+version per template key) by how well their declared source fits it: CSV
+header names, JSON keys, or the XML record tag (detected as the element that
+repeats under the root) and its fields. Returns `kind: "file"`, `file`
+(`name`, `size`, `format`, `fields`, `record_tag`, `error`),
+`best_template_id` (null when no compatible template matches a field) and
+`candidates` (≤ 12: `template_id`, `name`, `version`, `matched`, `total`,
+`compatible`, `score`, `reason`, `missing`, `unused`, and the expected
+`rows_per_sec` with `rate_basis` `history` — the template's last five
+finished jobs — or `settings` — row mode and destination limit). A template
+of another format, or an XML template whose record tag has no records in the
+file, is `compatible: false`.
+
+For a `.tar.gz`/`.tgz`/`.zip` package the whole archive is read and the
+response is `kind: "package"` with `package.files` (manifest files first, in
+manifest order, then data files it does not name; each with its own
+`candidates`, `manifest_template_id` and `suggested_template_id`), `manifest`,
+`manifest_version`, `manifest_error`, `package_key`, `on_stage_failure` and
+`ignored` (entries that are not data files). Powers the Jobs page's "Upload a
+file" dialog; `POST /batches` with `stages` runs the choices.
+
 ### `POST /files/sample`
 
 Reads the first 8 MiB of a previously uploaded object via an S3 Range request
@@ -368,6 +514,76 @@ inference rules, and limits.
 | POST   | `/connectors/{id}/oauth/salesforce/start` | editor | Returns Salesforce auth URL. |
 | GET    | `/connectors/{id}/oauth/salesforce/callback` | — | OAuth redirect target. |
 
+## Destination credentials
+
+Credentials that templates name in `destination.auth.secretRef` (for
+`oauth2_client`, the client secret). Values are write-only: no endpoint
+returns them, and the audit log never stores them. See
+[USER_HANDBOOK §9](USER_HANDBOOK.md#9-destinations-auth-retries-idempotency).
+
+| Method | Path | Role | Notes |
+| ------ | ---- | ---- | ----- |
+| GET    | `/secrets` | admin, editor | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
+| GET    | `/secrets/{name}` | admin, editor | One credential's metadata (no `used_by`). |
+| PUT    | `/secrets/{name}` | admin | Create or rotate: `{value, label?}`. Leaving out `label` keeps the current one; `""` clears it. Reactivates a revoked name. `409` if the name belongs to a connector or LLM credential. |
+| DELETE | `/secrets/{name}` | admin | Revoke: erases the value; calls that use it fail with "not available" and send nothing. |
+| POST   | `/destinations/test` | admin, editor | Test connection. Never creates data; see below. |
+
+`GET /secrets` →
+
+```json
+{
+  "items": [{
+    "name": "crm_client_secret",
+    "kind": "destination",
+    "label": "CRM OAuth2 client secret",
+    "created_at": "2026-10-30T09:12:00Z",
+    "updated_at": "2026-10-30T10:02:00Z",
+    "updated_by_email": "admin@example.com",
+    "revoked_at": null,
+    "used_by": [{"template_id": 42, "name": "CRM contacts", "version": 3}]
+  }],
+  "total": 1
+}
+```
+
+- `label` and `updated_by_email` are left out when they are not set.
+  `updated_by_email` is the user who last created, rotated or revoked the
+  credential.
+- `used_by` lists, per template, the newest version whose destination
+  auth (single destination or any step) names the credential.
+- Existing callers that read only `items[].name` keep working.
+
+`POST /destinations/test`, body
+`{destination: {url, method?, auth?, headers?}}`. `auth` follows the
+template's `destination.auth` rules. `headers` takes static values only:
+strings or `{"$literal": …}`; per-row values are skipped. Response:
+
+```json
+{"ok": false, "status": 401, "message": "Credentials rejected (status 401)",
+ "details": {"method": "HEAD", "host": "api.example.com"}}
+```
+
+- **OAuth2:** only the token request runs. On success `status` is the
+  token endpoint's status and `details` carries `tokenType`, `expiresIn`
+  and `scope`. On failure the message reads, for example,
+  `OAuth2 token request failed: 401 invalid_client`.
+- **Other auth types (or none):** a `HEAD` with the auth header (a `GET`
+  when `HEAD` answers `405` or `501`).
+  - `2xx`, `3xx`, `404` or `405`: `ok: true`, "Reachable, credentials
+    accepted (status N)".
+  - `401` or `403`: "Credentials rejected (status N)".
+  - Anything else: "Destination responded with status N".
+  - A missing or revoked credential, or no answer: `ok: false`, `status: 0`
+    and the reason.
+- The orchestrator runs the check through its internal bridge
+  (`POST /v1/destinations/test`) with the same SSRF / private-address
+  guard as real calls.
+- `400` for a malformed URL or auth block; `502` when the orchestrator
+  cannot be reached.
+- Audited as `destination` / `test_connection` with the scheme, host and
+  path (no query), the auth type, the credential name and the verdict.
+
 ## Schedules
 
 | Method | Path                              | Role     | Notes |
@@ -381,6 +597,12 @@ inference rules, and limits.
 | POST   | `/schedules/{id}/resume`          | operator | |
 | POST   | `/schedules/{id}/trigger`         | operator | Fires "now". |
 | GET    | `/schedules/{id}/runs`            | viewer+  | Last N runs from `schedule_runs`. |
+
+A schedule's `rule_template_id` / `rule_template_version` name the template
+and the version it was created with. Each file it picks up runs the
+template's **active version** (DEF-016) unless the schedule's
+`follow_active_version` column is false (default true; not yet settable
+through the API), in which case it keeps the created version.
 
 ## Releases (promotion between installations)
 
@@ -475,7 +697,80 @@ unchanged):
 | GET    | `/sla-targets`                  | admin/editor/operator | List per-template targets. |
 | PUT    | `/sla-targets/{template_key}`   | admin/editor        | `{ "target_minutes": 1..43200 }`; applies to every version of the template. |
 | DELETE | `/sla-targets/{template_key}`   | admin/editor        | Remove the target. |
-| GET    | `/reports/executive`            | viewer+             | Organization totals from canonical row outcomes (planned, read, processed, failed, unresolved, reconciled, `reconciled_pct` only when every job's size is known), summed committed rows/sec over running jobs, combined ETA (`available` only when every running job has one), hourly committed rows for 24 h, SLA/stall risk, blocked packages and plan runs, notification delivery health. `?campaign_id=` limits jobs, packages and plan runs to one campaign; notification health stays organization-wide. |
+| GET    | `/reports/executive`            | viewer+             | Executive summary, see below. |
+
+### Executive summary (`GET /reports/executive`)
+
+Query: `campaign_id` (limits jobs, packages and plan runs to one campaign;
+notification health stays organization-wide), `objects_page` (1-based,
+default 1), `objects_page_size` (default 8, at most 50), `tz` (IANA zone for
+day and hour buckets; unknown or missing zones fall back to `UTC`).
+
+Totals come from canonical row outcomes (`totals_json`, one outcome per
+source row, so retries never inflate them):
+
+- `rows.planned`: expected rows of every job (a finished job counts its read
+  total); `rows.jobs_without_known_size` jobs are not included, and
+  `*_pct` fields are `null` while any job's size is unknown.
+- `rows.migrated` (= `rows.processed`): rows accepted by the destination;
+  `rows.migrated_pct` of planned.
+- `rows.reconciled`: rows with a `matched` verdict in each job's **current,
+  completed** reconciliation run (`jobs.reconciliation_revision` > 0 and that
+  run's status `completed`; DEF-004). Jobs never reconciled contribute 0;
+  `rows.not_yet_reconciled` = migrated − reconciled. `rows.reconciled_pct`
+  of planned. `rows.completed_clean` keeps the old figure (rows of jobs that
+  finished `succeeded`) under its own name.
+- `rows.failed`, `rows.unresolved`, `rows.needs_attention` (their sum).
+- `jobs`: `total`, `active`, `running`, `paused`, `succeeded`, `failed`,
+  `cancelled`, `reconciled` (jobs with a current completed reconciliation).
+- `forecast`: `{status, completes_at, reason?}`. `complete` (nothing active
+  or waiting; `completes_at` is the last finish), `available` (every running
+  job has an ETA and nothing is queued or waiting), `uncertain` or
+  `unavailable`.
+- `eta`, `throughput.committed_rows_per_sec`, `risk` (SLA and stalls),
+  `packages`, `plan_runs`, `notifications`: as before.
+- `throughput.hourly_committed_rows`: `[{hour, rows}]` for the last 24 h,
+  hours with rows only. `throughput.daily_committed_rows`: exactly 7
+  `[{day: "YYYY-MM-DD", rows, today}]`, oldest first, in `time_zone`.
+  Both come from progress samples (DEF-005): a job's first sample counts
+  from zero when the job started inside the window (from its last earlier
+  sample otherwise), and a finished job adds its final count at
+  `finished_at`, so a job that ended between samples, or before the first,
+  is still counted, never twice.
+- `objects`: what is being migrated, one item per business object
+  (template key), paged: `{items, total, page, page_size}`. Item:
+
+```json
+{
+  "template_key": "rt_guests", "template_id": 12, "name": "CRS guests",
+  "source_pattern": "pms_guests_*.csv", "last_file": "pms_guests_03.csv",
+  "destination_host": "crs.example.com",
+  "jobs": 3, "running_jobs": 1,
+  "planned": 420000, "planned_known": true,
+  "migrated": 300000, "reconciled": 250000, "failed": 12, "unresolved": 0,
+  "migrated_pct": 71.4, "reconciled_pct": 59.5,
+  "status": "running",
+  "finished_at": null,
+  "eta": {"status": "available", "completes_at": "2026-11-12T18:00:00Z"},
+  "waiting_runs": 0, "waiting_reason": null, "next_run_at": null
+}
+```
+
+  `template_id` is the latest version's id; `name` its name;
+  `destination_host` the host of its first destination URL. `source_pattern`
+  is a plan step's file pattern for the template, `last_file` the newest
+  job's file. `status`: `running` (a job is running), `waiting` (queued or
+  paused jobs, or plan runs waiting for prerequisites), `failed` /
+  `cancelled` / `complete` (the newest job's outcome), `scheduled` (only an
+  enabled schedule, included for all campaigns or the default campaign).
+  Running objects sort first, then failed, waiting, scheduled, cancelled,
+  complete.
+- `attention`: `{failed_rows, unresolved_rows, total, items, destination_outages}`;
+  each item `{kind: plan_step|package|records|job, tone: fail|warn, title,
+  detail, href, id?}`, at most 6 (blocked or failed plan steps first, then
+  failed/partial/quarantined packages, records awaiting correction, stalled
+  or at-risk jobs). `destination_outages` is `null`: not derived yet.
+- `time_zone`: the zone the buckets use.
 
 ## Notifications (BL-006 / R14)
 

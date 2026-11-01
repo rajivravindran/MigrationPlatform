@@ -41,6 +41,15 @@ class Auth(BaseModel):
     clientId: str | None = None
     scope: str | None = None
     audience: str | None = None
+    clientAuth: Literal["basic", "post"] | None = None
+
+    @model_validator(mode="after")
+    def _oauth2_fields(self) -> Auth:
+        if self.type == "oauth2_client":
+            missing = [f for f in ("tokenUrl", "clientId", "secretRef") if not getattr(self, f)]
+            if missing:
+                raise ValueError(f"oauth2_client requires {', '.join(missing)}")
+        return self
 
 
 class Quota(BaseModel):

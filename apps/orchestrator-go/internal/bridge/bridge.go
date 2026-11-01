@@ -27,6 +27,17 @@ type Server struct {
 	token    string
 	logger   *slog.Logger
 	testSFTP func(context.Context, int64, int64) error
+	testDest DestinationTester
+}
+
+// DestinationTester runs a "Test connection" for an organization's
+// destination (JSON as sent by the API) and returns the result to encode.
+type DestinationTester func(ctx context.Context, orgID int64, destination json.RawMessage) (any, error)
+
+// WithDestinationTest enables POST /v1/destinations/test.
+func (s *Server) WithDestinationTest(fn DestinationTester) *Server {
+	s.testDest = fn
+	return s
 }
 
 func NewServer(c client.Client, token string, logger *slog.Logger, testSFTP func(context.Context, int64, int64) error) *Server {
@@ -47,6 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/schedules/delete", s.auth(s.deleteSchedule))
 	mux.HandleFunc("POST /v1/schedules/trigger", s.auth(s.triggerSchedule))
 	mux.HandleFunc("POST /v1/connectors/sftp/test", s.auth(s.testSFTPConnector))
+	mux.HandleFunc("POST /v1/destinations/test", s.auth(s.testDestination))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 	return mux
 }
@@ -54,6 +66,33 @@ func (s *Server) Handler() http.Handler {
 type connectorTestRequest struct {
 	OrgID       int64 `json:"orgId"`
 	ConnectorID int64 `json:"connectorId"`
+}
+
+type destinationTestRequest struct {
+	OrgID       int64           `json:"orgId"`
+	Destination json.RawMessage `json:"destination"`
+}
+
+// testDestination answers 200 with the probe result, including a failed
+// check (ok=false); 400 only for a malformed request.
+func (s *Server) testDestination(w http.ResponseWriter, r *http.Request) {
+	var req destinationTestRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		badRequest(w, err)
+		return
+	}
+	if req.OrgID <= 0 || len(req.Destination) == 0 || s.testDest == nil {
+		badRequest(w, fmt.Errorf("valid orgId and destination are required"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	out, err := s.testDest(ctx, req.OrgID, req.Destination)
+	if err != nil {
+		badRequest(w, err)
+		return
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) testSFTPConnector(w http.ResponseWriter, r *http.Request) {

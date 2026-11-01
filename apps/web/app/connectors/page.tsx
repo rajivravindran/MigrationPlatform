@@ -2,12 +2,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, ChevronRight, FlaskConical, Trash2 } from "lucide-react";
+import { clsx } from "clsx";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { FitPage, Pager, Panel, usePageSize } from "@/components/layout";
+import { Tabs } from "@/components/ops";
 import {
   Button,
-  Card,
   EmptyState,
   ErrorState,
   FormField,
@@ -17,9 +19,12 @@ import {
   Select,
   StatusBadge,
   Textarea,
-  formatDateTime
+  formatDateTime,
+  pageOf
 } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { useCan } from "@/lib/can";
+import { useWorkspace } from "@/lib/workspace";
 
 type Connector = {
   id: number;
@@ -99,6 +104,15 @@ export default function ConnectorsPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<number | null>(null);
   const [tested, setTested] = useState<Record<number, { ok: boolean; message: string }>>({});
+  const [sideTab, setSideTab] = useState<"details" | "add">("add");
+  const [page, setPage] = useState(1);
+  const { ref, size } = usePageSize(61, 8);
+  const { workspace } = useWorkspace();
+  // The designer workspace calls these Sources; elsewhere they are Connections (DEF-001 nav).
+  const title = workspace === "designer" ? "Sources" : "Connections";
+  const canManage = useCan("manage_connectors");
+  const canDelete = useCan("delete_connectors");
+  const canTest = useCan("start_job");
 
   const setField = (key: string, value: unknown) => {
     setConfig((current) => {
@@ -125,7 +139,7 @@ export default function ConnectorsPage() {
       });
     },
     onSuccess: () => {
-      toast.success("Connector created");
+      toast.success(`${title === "Sources" ? "Source" : "Connection"} created`);
       setName(""); setSecret(""); setConfig({ ...DEFAULTS[kind] }); setAdvancedJson(JSON.stringify(DEFAULTS[kind], null, 2));
       client.invalidateQueries({ queryKey: ["connectors"] });
     },
@@ -148,104 +162,13 @@ export default function ConnectorsPage() {
   const remove = useMutation({
     mutationFn: (id: number) => apiFetch(`/connectors/${id}`, { method: "DELETE" }),
     onSuccess: () => {
-      toast.success("Connector deleted");
+      toast.success(`${title === "Sources" ? "Source" : "Connection"} deleted`);
       client.invalidateQueries({ queryKey: ["connectors"] });
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : String(err))
   });
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Connectors"
-        description="Configure secure source connections for scheduled and watched migrations. Secrets are stored separately and are not shown again."
-      />
-      {isLoading ? <LoadingState label="Loading connectors" /> : null}
-      {error ? <ErrorState error={error} retry={() => refetch()} /> : null}
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_440px]">
-      <section className="space-y-3" aria-labelledby="configured-connectors">
-        <h2 id="configured-connectors" className="text-lg font-semibold">Configured connectors</h2>
-        {data && data.items?.length === 0 ? (
-          <EmptyState title="No connectors yet" hint="Add the source connection used by a schedule or watched migration." />
-        ) : null}
-        <div className="space-y-2">
-          {data?.items?.map((c) => (
-            <Card key={c.id} className="!p-0">
-              <div className="flex items-center gap-3 p-4">
-                <button className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label={`${expanded === c.id ? "Hide" : "Show"} ${c.name} details`} onClick={() => setExpanded(expanded === c.id ? null : c.id)}>
-                  {expanded === c.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                </button>
-                <div className="min-w-0 flex-1">
-                  <div className="text-base font-medium">{c.name}</div>
-                  <div className="text-xs text-slate-500">{kindLabel(c.connector_kind)} · Added {formatDateTime(c.created_at)}</div>
-                </div>
-                {tested[c.id]?.ok ? <StatusBadge status="healthy" /> : null}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  title={
-                    supportsRemoteTest(c.connector_kind)
-                      ? "Run SFTP handshake and bounded listing via the orchestrator"
-                      : "Remote validation is only implemented for SFTP watched connectors"
-                  }
-                  onClick={() => test.mutate(c.id)}
-                  disabled={test.isPending}
-                >
-                  <FlaskConical className="h-3.5 w-3.5" />Test
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Delete ${c.name}`}
-                  onClick={() => window.confirm(`Delete connector “${c.name}”? Schedules using it may stop working.`) && remove.mutate(c.id)}
-                >
-                  <Trash2 className="h-4 w-4 text-rose-600" />
-                </Button>
-              </div>
-              {expanded === c.id ? (
-                <div className="border-t border-slate-100 bg-slate-50 p-4">
-                  {tested[c.id] ? (
-                    <div
-                      className={`mb-3 flex gap-2 rounded border p-3 text-xs ${
-                        tested[c.id].ok
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                          : "border-amber-200 bg-amber-50 text-amber-900"
-                      }`}
-                    >
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>
-                        <strong>{tested[c.id].message}</strong>
-                        {!tested[c.id].ok && !supportsRemoteTest(c.connector_kind)
-                          ? " Real remote validation is only implemented for SFTP watched connectors."
-                          : null}
-                      </span>
-                    </div>
-                  ) : supportsRemoteTest(c.connector_kind) ? (
-                    <p className="mb-3 text-xs text-slate-500">
-                      Test runs an SFTP handshake and bounded listing through the orchestrator.
-                    </p>
-                  ) : (
-                    <p className="mb-3 text-xs text-slate-500">
-                      Remote connection tests are not implemented for this connector kind yet; the API will reject the request.
-                    </p>
-                  )}
-                  <dl className="grid gap-2 text-sm sm:grid-cols-2">
-                    {Object.entries(c.config_json).map(([key, value]) => (
-                      <div key={key}><dt className="text-xs text-slate-500">{key.replaceAll("_", " ")}</dt><dd className="break-all font-mono text-xs">{String(value)}</dd></div>
-                    ))}
-                  </dl>
-                </div>
-              ) : null}
-            </Card>
-          ))}
-        </div>
-      </section>
-
-      <aside>
-      <Card className="xl:sticky xl:top-20">
-        <h2 className="text-lg font-semibold">Add connector</h2>
-        <p className="mb-4 mt-1 text-sm text-slate-500">Choose a type to see only the settings it needs.</p>
+  const addForm = (
         <div className="space-y-4">
         <FormField label="Connector type" required>
           <Select
@@ -320,12 +243,145 @@ export default function ConnectorsPage() {
           ) : null}
         </div>
         <Button className="w-full" onClick={() => create.mutate()} disabled={create.isPending || Boolean(advancedError)}>
-          {create.isPending ? "Saving…" : "Add connector"}
+          {create.isPending ? "Saving…" : `Add ${title === "Sources" ? "source" : "connection"}`}
         </Button>
         </div>
-      </Card>
-      </aside>
+  );
+
+  const items = data?.items ?? [];
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(page, pages);
+  const selected = items.find((c) => c.id === expanded) ?? null;
+  const side: "details" | "add" = selected && (sideTab === "details" || !canManage) ? "details" : canManage ? "add" : "details";
+
+  return (
+    <FitPage
+      header={
+        <PageHeader
+          title={title}
+          description="Source connections for scheduled and watched jobs. Secrets are stored separately and are not shown again."
+        />
+      }
+    >
+      {error ? <ErrorState error={error} retry={() => refetch()} /> : null}
+      <div className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1fr)_440px]">
+        <Panel title={`Configured ${title.toLowerCase()}`} className="min-h-[320px] xl:min-h-0" bodyClassName="flex flex-col">
+          <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+            {isLoading ? <LoadingState label={`Loading ${title.toLowerCase()}`} /> : null}
+            {data && items.length === 0 ? (
+              <div className="p-4">
+                <EmptyState title={`No ${title.toLowerCase()} yet`} hint={canManage ? "Add the source connection used by a schedule or watched job." : "An editor or admin adds source connections."} />
+              </div>
+            ) : null}
+            <ul className="divide-y divide-slate-200">
+              {pageOf(items, current, size).map((c) => (
+                <li key={c.id}>
+                  <div className={clsx("flex h-[60px] items-center gap-3 px-4", expanded === c.id ? "bg-brand-50" : "hover:bg-slate-50")}>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      aria-pressed={expanded === c.id}
+                      onClick={() => { setExpanded(expanded === c.id ? null : c.id); setSideTab("details"); }}
+                    >
+                      <div className="truncate text-[15px] font-medium text-slate-950">{c.name}</div>
+                      <div className="truncate text-xs text-slate-500">{kindLabel(c.connector_kind)} · Added {formatDateTime(c.created_at)}</div>
+                    </button>
+                    {tested[c.id]?.ok ? <StatusBadge status="healthy" /> : null}
+                    {canTest ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        title={
+                          supportsRemoteTest(c.connector_kind)
+                            ? "Run SFTP handshake and bounded listing via the orchestrator"
+                            : "Remote validation is only implemented for SFTP watched connectors"
+                        }
+                        onClick={() => test.mutate(c.id)}
+                        disabled={test.isPending}
+                      >
+                        <FlaskConical className="h-3.5 w-3.5" />Test
+                      </Button>
+                    ) : null}
+                    {canDelete ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Delete ${c.name}`}
+                        onClick={() => window.confirm(`Delete “${c.name}”? Schedules using it may stop working.`) && remove.mutate(c.id)}
+                      >
+                        <Trash2 className="h-4 w-4 text-rose-600" />
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {items.length > size ? <Pager page={current} pageSize={size} total={items.length} onPage={setPage} /> : null}
+        </Panel>
+
+        <Panel className="min-h-[420px] xl:min-h-0" bodyClassName="flex flex-col">
+          {selected && canManage ? (
+            <div className="shrink-0 px-4 pt-2">
+              <Tabs
+                idBase="connection-side"
+                value={side}
+                onChange={setSideTab}
+                tabs={[
+                  { id: "details", label: selected.name },
+                  { id: "add", label: `Add ${title === "Sources" ? "source" : "connection"}` }
+                ]}
+              />
+            </div>
+          ) : null}
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {side === "details" ? (
+              selected ? (
+                <ConnectorDetails connector={selected} result={tested[selected.id]} />
+              ) : (
+                <p className="text-sm text-slate-500">Select a connection to see its settings.</p>
+              )
+            ) : (
+              <>
+                <h2 className="text-lg font-semibold">Add {title === "Sources" ? "source" : "connection"}</h2>
+                <p className="mb-4 mt-1 text-sm text-slate-500">Choose a type to see only the settings it needs.</p>
+                {addForm}
+              </>
+            )}
+          </div>
+        </Panel>
       </div>
+    </FitPage>
+  );
+}
+
+function ConnectorDetails({ connector: c, result }: { connector: Connector; result?: { ok: boolean; message: string } }) {
+  return (
+    <div>
+      <h2 className="text-lg font-semibold">{c.name}</h2>
+      <p className="mb-3 text-sm text-slate-500">{kindLabel(c.connector_kind)} · Added {formatDateTime(c.created_at)}</p>
+      {result ? (
+        <div
+          className={`mb-3 flex gap-2 rounded border p-3 text-xs ${
+            result.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"
+          }`}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>
+            <strong>{result.message}</strong>
+            {!result.ok && !supportsRemoteTest(c.connector_kind) ? " Real remote validation is only implemented for SFTP watched connectors." : null}
+          </span>
+        </div>
+      ) : supportsRemoteTest(c.connector_kind) ? (
+        <p className="mb-3 text-xs text-slate-500">Test runs an SFTP handshake and bounded listing through the orchestrator.</p>
+      ) : (
+        <p className="mb-3 text-xs text-slate-500">Remote connection tests are not implemented for this connector kind yet; the API will reject the request.</p>
+      )}
+      <dl className="grid gap-2 text-sm sm:grid-cols-2">
+        {Object.entries(c.config_json).map(([key, value]) => (
+          <div key={key}><dt className="text-xs text-slate-500">{key.replaceAll("_", " ")}</dt><dd className="break-all font-mono text-xs">{String(value)}</dd></div>
+        ))}
+      </dl>
     </div>
   );
 }

@@ -40,6 +40,8 @@ pub struct Harness {
     pub b: Org,
     /// Signs extra tokens (other users and roles) for authorization tests.
     pub jwt: JwtKeys,
+    /// The router's state, for driving background work (e.g. queue drains).
+    pub state: AppState,
 }
 
 fn config(mock_uri: &str, environment: Environment) -> Config {
@@ -202,7 +204,8 @@ pub async fn setup_installation(environment: Environment) -> Harness {
     Harness {
         _pg: pg,
         db,
-        router: migration_api::build_router(state),
+        router: migration_api::build_router(state.clone()),
+        state,
         mocks,
         a,
         b,

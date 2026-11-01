@@ -31,3 +31,24 @@ def test_golden_steps_scaling_fields():
     assert quota is not None and quota.key == "crm-prod" and quota.requestsPerSecond == 12.5
     again = RuleTemplate.model_validate_json(template.model_dump_json(by_alias=True))
     assert again == template
+
+
+def test_golden_oauth2_roundtrip():
+    data = json.loads((GOLDEN.parent / "golden_oauth2.json").read_text())
+    template = RuleTemplate.model_validate(data)
+    auth = template.steps[0].destination.auth
+    assert auth is not None and auth.type == "oauth2_client"
+    assert auth.tokenUrl == "https://login.example.com/oauth/token"
+    assert auth.clientId == "migration-platform" and auth.clientAuth == "post"
+    again = RuleTemplate.model_validate_json(template.model_dump_json(by_alias=True))
+    assert again == template
+
+
+def test_oauth2_requires_token_url_and_client_id():
+    import pytest
+    from pydantic import ValidationError
+
+    data = json.loads((GOLDEN.parent / "golden_oauth2.json").read_text())
+    del data["steps"][0]["destination"]["auth"]["tokenUrl"]
+    with pytest.raises(ValidationError, match="tokenUrl"):
+        RuleTemplate.model_validate(data)
