@@ -19,7 +19,6 @@ import (
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/metrics"
 	"github.com/migration-platform/orchestrator/internal/priority"
-	"github.com/migration-platform/orchestrator/internal/security"
 )
 
 // ---------------- LoadConnector ----------------
@@ -243,7 +242,7 @@ func (a *Activities) loadSftpConnector(ctx context.Context, orgID, connectorID i
 	if err != nil {
 		return connectors.SftpConfig{}, connectors.SftpAuth{}, fmt.Errorf("load sftp secret: %w", err)
 	}
-	plain, err := security.DecryptSecret(a.d.SecretsMasterKey, ct, nonce)
+	plain, err := a.d.masterKeys().Decrypt(ct, nonce)
 	if err != nil {
 		return connectors.SftpConfig{}, connectors.SftpAuth{}, fmt.Errorf("decrypt sftp secret: %w", err)
 	}

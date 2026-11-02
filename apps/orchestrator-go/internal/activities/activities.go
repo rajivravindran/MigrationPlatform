@@ -34,6 +34,10 @@ type Deps struct {
 	HTTP             *http.Client
 	LicenseHTTP      *http.Client
 	SecretsMasterKey string
+	// SecretsMasterKeyPrev is MASTER_KEY_PREV: while a master-key rotation
+	// is in progress, values that do not open with SecretsMasterKey are
+	// tried with it.
+	SecretsMasterKeyPrev string
 	// RateLimiter throttles outbound calls per destination host (nil = off).
 	RateLimiter *security.HostLimiter
 	// Quota admits destination requests against the coordinated
@@ -84,15 +88,20 @@ type Activities struct {
 	tokensOnce sync.Once
 }
 
+// masterKeys is the master key and, during a rotation, the previous one.
+func (d Deps) masterKeys() security.MasterKeys {
+	return security.MasterKeys{Current: d.SecretsMasterKey, Previous: d.SecretsMasterKeyPrev}
+}
+
 func NewActivities(d Deps) *Activities {
 	a := &Activities{
 		d:          d,
 		sftpSlots:  make(chan struct{}, 8),
-		sources:    newSourceAuthorizer(d.DB, d.SecretsMasterKey),
+		sources:    newSourceAuthorizer(d.DB, d.masterKeys()),
 		ledger:     pgOperationLedger{db: d.DB},
-		secrets:    pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
+		secrets:    pgSecretResolver{db: d.DB, masterKey: d.masterKeys()},
 		keys:       pgRelationships{db: d.DB},
-		cryptoKeys: pgCryptoStore{db: d.DB, masterKey: d.SecretsMasterKey},
+		cryptoKeys: pgCryptoStore{db: d.DB, masterKey: d.masterKeys()},
 		jobOrgs:    newJobOrgCache(pgJobOrg(d.DB)),
 	}
 	if d.ChunkRowSlots > 0 {

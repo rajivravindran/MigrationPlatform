@@ -61,6 +61,7 @@ fn config(mock_uri: &str, environment: Environment) -> Config {
         minio_bucket: BUCKET.into(),
         watch_allowed_buckets: vec![],
         master_key: "0123456789abcdef0123456789abcdef".into(),
+        master_key_prev: None,
         jwt_private_key_path: None,
         jwt_public_key_path: None,
         jwt_issuer: "test".into(),
@@ -192,7 +193,7 @@ pub async fn setup_installation(environment: Environment) -> Harness {
     let state = AppState::new(AppStateInner {
         temporal: TemporalClient::new(Some(&mocks.uri()), "test-bridge", "default"),
         redis: redis::Client::open(cfg.redis_url.as_str()).unwrap(),
-        master_key: MasterKey::from_env_value(&cfg.master_key).unwrap(),
+        master_key: MasterKey::from_config(&cfg).unwrap(),
         metrics_handle: metrics_exporter_prometheus::PrometheusBuilder::new()
             .build_recorder()
             .handle(),
@@ -240,6 +241,34 @@ impl Harness {
         uri: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
+        self.call_on(&self.router, org, method, uri, body).await
+    }
+
+    /// The same installation (database, mocks, signing keys) behind a router
+    /// with another master key, e.g. the new key plus `MASTER_KEY_PREV`.
+    pub fn router_with_master_key(&self, key: MasterKey) -> axum::Router {
+        let s = &self.state;
+        migration_api::build_router(AppState::new(AppStateInner {
+            cfg: s.cfg.clone(),
+            db: s.db.clone(),
+            redis: s.redis.clone(),
+            temporal: s.temporal.clone(),
+            s3: s.s3.clone(),
+            jwt: s.jwt.clone(),
+            master_key: key,
+            metrics_handle: s.metrics_handle.clone(),
+        }))
+    }
+
+    /// [`Harness::call`] on another router (see `router_with_master_key`).
+    pub async fn call_on(
+        &self,
+        router: &axum::Router,
+        org: &Org,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
@@ -251,7 +280,16 @@ impl Harness {
             }
             None => Body::empty(),
         };
-        self.send(req.body(body).unwrap()).await
+        let resp = router
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let body = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, body)
     }
 
     pub async fn send(&self, req: Request<Body>) -> (StatusCode, Value) {

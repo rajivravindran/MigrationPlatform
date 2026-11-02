@@ -146,6 +146,10 @@ web:
 secrets:
   create: true
   masterKey: "change-me-32-byte-key-change-me-32byte"
+  # Only while rotating the master key (docs/operations.md, "Rotating the
+  # master key"): the key being retired. Reads fall back to it; remove it once
+  # `migration-admin rotate-secrets` reports nothing left to re-wrap.
+  masterKeyPrev: ""
   jwtPrivateKey: ""
   jwtPublicKey: ""
   bridgeToken: ""

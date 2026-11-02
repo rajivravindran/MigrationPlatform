@@ -61,7 +61,7 @@ type sourceAuthorizer struct {
 	allowedBuckets map[string]bool
 }
 
-func newSourceAuthorizer(db *pgxpool.Pool, masterKey string) *sourceAuthorizer {
+func newSourceAuthorizer(db *pgxpool.Pool, masterKey security.MasterKeys) *sourceAuthorizer {
 	return &sourceAuthorizer{
 		store:           pgSourceStore{db: db, masterKey: masterKey},
 		stat:            connectors.StatObject,
@@ -210,7 +210,7 @@ func (s *sourceAuthorizer) connectorSource(ctx context.Context, in IngestInput) 
 
 type pgSourceStore struct {
 	db        *pgxpool.Pool
-	masterKey string
+	masterKey security.MasterKeys
 }
 
 const sourceCols = `id, bucket, object_key, COALESCE(etag, ''), COALESCE(size_bytes, 0)`
@@ -257,7 +257,7 @@ func (p pgSourceStore) Connector(ctx context.Context, orgID, id int64) (storedCo
 	).Scan(&ct, &nonce); err != nil {
 		return c, fmt.Errorf("connector %d secret: %w", id, err)
 	}
-	plain, err := security.DecryptSecret(p.masterKey, ct, nonce)
+	plain, err := p.masterKey.Decrypt(ct, nonce)
 	if err != nil {
 		return c, fmt.Errorf("decrypt connector %d secret: %w", id, err)
 	}
