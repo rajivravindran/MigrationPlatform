@@ -575,7 +575,7 @@ type secretResolver interface {
 
 type pgSecretResolver struct {
 	db        *pgxpool.Pool
-	masterKey string
+	masterKey security.MasterKeys
 }
 
 func (r pgSecretResolver) destinationSecret(ctx context.Context, scope secretScope, name string) (resolvedSecret, error) {
@@ -599,7 +599,7 @@ func (r pgSecretResolver) destinationSecret(ctx context.Context, scope secretSco
 	if err != nil {
 		return resolvedSecret{}, fmt.Errorf("load destination secret: %w", err)
 	}
-	plain, err := security.DecryptSecret(r.masterKey, ct, nonce)
+	plain, err := r.masterKey.Decrypt(ct, nonce)
 	if err != nil {
 		return resolvedSecret{}, secretUnavailable("secret %q cannot be decrypted with the configured master key", name)
 	}

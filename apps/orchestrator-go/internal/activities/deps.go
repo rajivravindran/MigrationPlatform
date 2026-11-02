@@ -282,7 +282,7 @@ func (a *Activities) ClaimStagePrerequisites(ctx context.Context, in ClaimStageP
 	if err != nil {
 		return ClaimStagePrerequisitesOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var (
 		scope    = depScope{OrgID: in.OrgID}

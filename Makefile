@@ -5,7 +5,7 @@ PROJECT := migration-platform
 HUB_IMAGE_PREFIX ?= rajivravindran
 IMAGE_TAG ?= demo
 
-.PHONY: harness-up harness-setup harness harness-ci harness-unit help up hub-up hub-pull hub-push demo-pack down logs ps build rebuild seed smoke test test-rust test-go test-py test-web test-schema test-mcp test-rust-service-accounts lint fmt clean keys
+.PHONY: harness-up harness-setup harness harness-ci harness-unit help up hub-up hub-pull hub-push demo-pack down nuke logs ps build rebuild seed smoke test test-rust test-go test-py test-web test-schema test-mcp test-rust-service-accounts lint fmt keys
 
 help:
 	@echo "Migration Platform — laptop developer targets"
@@ -23,7 +23,7 @@ help:
 	@echo "  make build       Build all images"
 	@echo "  make rebuild     Force rebuild of all images"
 	@echo "  make seed        Create demo org, admin user, sample template + CSV"
-	@echo "  make smoke       Run the k6 compose smoke (1,000 rows; needs make harness-up)"
+	@echo "  make smoke       Run the k6 smoke: 1,000 rows to the harness fixture (make harness-up, seed)"
 	@echo "  make test        Run all unit/integration tests"
 	@echo "  make harness-up  Stack + destination fixture; then make harness-setup harness"
 	@echo
@@ -116,13 +116,18 @@ rebuild:
 seed:
 	./scripts/seed.sh
 
-# The CI compose-smoke k6 step: a generated CSV through a job to the harness
-# destination fixture (make harness-up && make seed first). The target used
-# to run tests/load/smoke-compose.js, which does not exist (DEF-026).
+# Laptop smoke (tests/load/README.md): the CI compose-smoke k6 step. Needs the
+# stack with the harness overlay (make harness-up), seeded, and k6. Rows go to
+# the destination fixture (DEST_URL); `make smoke DEST_URL= RULE_TEMPLATE_ID=<id>`
+# runs an existing template instead. The target used to run
+# tests/load/smoke-compose.js, which does not exist (DEF-026).
+SMOKE_CSV ?= /tmp/migration-smoke.csv
 smoke:
-	python3 tests/load/generate_csv.py --rows $${ROWS:-1000} --out $${SOURCE_CSV:-/tmp/smoke.csv}
-	TOKEN=$$(./scripts/login.sh) API=$${API:-http://localhost:8080} SOURCE_CSV=$${SOURCE_CSV:-/tmp/smoke.csv} \
-	  DEST_URL=$${DEST_URL:-http://destination-fixture:8099/v1/smoke} \
+	python3 tests/load/generate_csv.py --rows $${ROWS:-1000} --out $(SMOKE_CSV)
+	API=$${API:-http://localhost:8080}; \
+	  API=$$API TOKEN=$$(API=$$API ./scripts/login.sh) \
+	  RULE_TEMPLATE_ID=$${RULE_TEMPLATE_ID:-1} SOURCE_CSV=$(SMOKE_CSV) \
+	  DEST_URL=$${DEST_URL-http://destination-fixture:8099/v1/smoke} \
 	  k6 run tests/load/smoke_laptop.js
 
 test: test-rust test-go test-py test-web test-schema test-mcp
@@ -136,8 +141,9 @@ test-go:
 test-py:
 	cd apps/transform-worker && python -m pytest
 
+# The unit tests run TypeScript through Node's type stripping (Node 22.18+).
 test-web:
-	cd apps/web && npm ci && npm run lint && npm run build
+	cd apps/web && npm ci && npm run lint && npm run build && npm test && npm run test:unit
 
 test-schema:
 	cd packages/rule-schema && npm ci && npm test && npm run build
@@ -174,10 +180,12 @@ harness-unit:
 	cd tests/harness/destination && go test -race ./...
 	python3 -m unittest discover -s tests/harness -p 'test_*.py'
 
+# The same checks as CI (.github/workflows/ci.yml).
 lint:
-	cargo clippy --manifest-path apps/api/Cargo.toml -- -D warnings
-	cd apps/orchestrator-go && golangci-lint run ./...
-	cd apps/transform-worker && ruff check .
+	cargo fmt --manifest-path apps/api/Cargo.toml --all -- --check
+	cargo clippy --manifest-path apps/api/Cargo.toml --all-targets -- -D warnings
+	cd apps/orchestrator-go && go vet ./... && golangci-lint run ./...
+	cd apps/transform-worker && ruff check migration_worker tests
 	cd apps/web && npm run lint
 
 fmt:

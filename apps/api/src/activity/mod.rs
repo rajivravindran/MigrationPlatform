@@ -113,6 +113,7 @@ pub fn entity_label(entity: &str, id: Option<&str>) -> String {
         "release" => format!("release {id}"),
         "user" => format!("user {id}"),
         "audit_log" => "the activity log".to_string(),
+        "master_key" => "the platform master key".to_string(),
         other => format!("{} {id}", other.replace('_', " "))
             .trim()
             .to_string(),
@@ -258,6 +259,16 @@ pub fn describe(
                 "Updated"
             };
             format!("{verb} user {email}")
+        }
+        ("master_key", "rewrap") => {
+            let n = get(after, "rewrapped").and_then(Value::as_i64).unwrap_or(0);
+            let what = match get_str(after, "material") {
+                Some("data_keys") => "data key versions",
+                Some("lookup_keys") => "token-vault lookup keys",
+                _ => "stored credentials",
+            };
+            changes.push(Change::new("Re-wrapped", None, Some(format!("{n} {what}"))));
+            format!("Re-wrapped {n} {what} with the current master key")
         }
         ("audit_log", "prune") => {
             let n = get(after, "deleted").and_then(Value::as_i64).unwrap_or(0);

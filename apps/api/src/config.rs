@@ -24,6 +24,10 @@ pub struct Config {
     /// may use; the platform's own credentials read and write there.
     pub watch_allowed_buckets: Vec<String>,
     pub master_key: String,
+    /// `MASTER_KEY_PREV`: the master key being retired during a rotation.
+    /// Reads fall back to it; writes never use it. Remove it once
+    /// `migration-admin rotate-secrets` has re-wrapped everything.
+    pub master_key_prev: Option<String>,
     pub jwt_private_key_path: Option<String>,
     pub jwt_public_key_path: Option<String>,
     pub jwt_issuer: String,
@@ -68,6 +72,10 @@ impl Config {
             master_key: env::var("MASTER_KEY").context(
                 "MASTER_KEY env var (base64 32 bytes) is required for secret encryption",
             )?,
+            master_key_prev: env::var("MASTER_KEY_PREV")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
             jwt_private_key_path: env::var("JWT_PRIVATE_KEY_PATH").ok(),
             jwt_public_key_path: env::var("JWT_PUBLIC_KEY_PATH").ok(),
             jwt_issuer: env_default("JWT_ISSUER", "migration-platform"),

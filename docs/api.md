@@ -1,8 +1,8 @@
 # API reference
 
 All endpoints are served by `apps/api` under the same base URL. The machine-
-readable spec lives at `GET /openapi.json`; Swagger UI at `GET /swagger-ui`.
-This page is a human-readable summary of the most important routes.
+readable description at `GET /openapi.json` is partial (the main routes
+only, hand-written); there is no Swagger UI. This page is the reference.
 
 ## Conventions
 
@@ -11,13 +11,18 @@ This page is a human-readable summary of the most important routes.
   (`mpk_…`, see [Service accounts and API keys](#service-accounts-and-api-keys-bl-009)).
 - JSON bodies; content type negotiation supports `application/json`.
 - Every response includes `X-Request-Id`; pass it back when filing issues.
-- Errors use RFC 7807 Problem Details with a platform extension `code`:
+- Errors are `{"error": {"code", "message", "details"?}}` with the HTTP
+  status: `code` is one of `bad_request`, `unauthorized`, `forbidden`,
+  `not_found`, `conflict`, `validation_failed` (`422`, with `details`),
+  `license_required` (`402`), `external_error` (`502`) and
+  `internal_error`:
   ```json
-  { "type":"/errors/invalid-request", "title":"Invalid request",
-    "status":400, "code":"template.invalid",
-    "detail":"$.mapping.payload.email: $from references unknown column" }
+  { "error": { "code": "bad_request",
+               "message": "state \"x\" is not one of pending, confirmed, ..." } }
   ```
-- SSE streams emit `event: progress`, `event: row`, `event: done` frames.
+- `GET /jobs/{id}/stream` (SSE) relays the job's Redis progress channel as
+  unnamed `data:` frames (each the published JSON), with a keep-alive every
+  15 s.
 
 ## Auth
 
@@ -27,7 +32,9 @@ This page is a human-readable summary of the most important routes.
 { "email":"admin@example.com", "password":"..." }
 ```
 
-Returns `{ "token":"<jwt>", "expires_at":"..." }`. JWT is RS256, 1h TTL.
+Returns `{ "token":"<jwt>", "role", "org_id", "user_id" }`. The JWT is
+RS256 and expires after 12 hours; sign in again then. Failed attempts are
+recorded in Activity (`auth login_failed`).
 
 ### `GET /auth/me`
 
@@ -55,8 +62,13 @@ handling: [security.md](security.md#service-accounts-and-api-keys-bl-009).
 | POST   | `/service-accounts/{id}/keys` | admin (person) | Issue: `{ name, scopes: [...], expires_in_days? }` (1–3650; omitted = never). Returns the key's metadata plus **`key`, the full key, returned only this once**. `400` for an unknown or empty scope list, `409` for a disabled account. |
 | DELETE | `/service-accounts/{id}/keys/{key_id}` | admin (person) | Revoke; the key fails (`401`) on its next request. Revoking again returns the key unchanged. |
 
-"(person)": these routes refuse API keys (`403`), even an admin account's
-key with every scope, so a key can never mint or extend keys. Another
+"(person)": these routes refuse API keys (`403`
+`this action needs a signed-in person, not an API key`), even an admin
+account's key with every scope, so a key can never mint or extend keys. The
+same holds for data keys (`/crypto-keys/**`), destination credentials
+(`/secrets/**`, reads included) and the two dependency actions that record
+a person's judgement (`POST /dependencies/completions/{id}/reopen`,
+`POST /dependencies/claims/{id}/acknowledge`). Another
 organization's accounts and keys are `404`. Every create, update,
 disable/enable, issue and revoke is recorded in Activity (`service_account`
 / `api_key` entries naming the key by prefix); the key itself is never
@@ -66,7 +78,8 @@ recorded.
 account's role; a missing scope is `403` with
 `this API key lacks the <scope> scope`. A write scope includes its read
 scope; `schedules:trigger` includes `schedules:read`; `*` is every scope.
-Routes not listed need `*`.
+Routes not listed need `*`, except the person-only routes above, which no
+key can call.
 
 | Scope | Routes |
 | ----- | ------ |
@@ -75,13 +88,19 @@ Routes not listed need `*`.
 | `dry_run` | `POST /dry-run` |
 | `files:write` | `POST /files`, `POST /files/sample` |
 | `preflight:read` / `preflight:write` | `/preflight/**` |
-| `jobs:read` / `jobs:write` | `/jobs/**` (including reconciliations), `GET /destinations/capacity` |
+| `jobs:read` / `jobs:write` | `/jobs/**` (including reconciliations), `GET /destinations/capacity`, `GET /business-keys/**` (read) |
 | `exceptions:read` / `exceptions:write` | `/exceptions/**` |
-| `batches:read` / `batches:write` | `/batches/**`, `/plans/**`, `/plan-runs/**` |
+| `batches:read` / `batches:write` | `/batches/**`, `/plans/**`, `/plan-runs/**`, `GET /dependencies/**` (read) |
 | `schedules:read` / `schedules:trigger` / `schedules:write` | `/schedules/**` (`trigger`, `pause`, `resume` need `schedules:trigger`) |
 | `mapping_suggestions` | `POST /mapping-suggestions` |
 | `reports:read` | `GET` of `/reports/**`, `/activity/**`, `/notifications/**`, `/notification-events`, `/notification-deliveries`, `/campaigns/**` |
 | none | `GET /auth/me`, `/healthz`, `/readyz`, `/openapi.json` |
+| person only (no key) | `/service-accounts/**` (except `GET /service-accounts/scopes`), `/crypto-keys/**`, `/secrets/**`, `POST /dependencies/**` |
+
+Job and schedule `priority` (BL-007) is a field of `POST /jobs`,
+`POST /jobs/{id}/rerun` (`jobs:write`), `POST /schedules` and
+`PUT /schedules/{id}` (`schedules:write`); it needs no scope of its own. Connector
+`priority`/`priority_rules` are part of `/connectors` (`*`).
 
 **Live jobs from API keys.** `POST /jobs` and `POST /jobs/{id}/rerun` with
 `execution_mode` `standard` (a live run) from an API key are `403` unless
@@ -97,7 +116,6 @@ account), or activated a release that carried it.
 | GET    | `/rule-templates`                 | viewer+      | List templates, one row per `template_key` (latest version). Filters: `?published=true` (the **active** version per key, DEF-016 — what new uploads use), `?template_key=...` (all versions of one key). |
 | POST   | `/rule-templates`                 | editor       | Create a new template (draft).           |
 | GET    | `/rule-templates/{id}`            | viewer+      | Fetch one.                               |
-| PUT    | `/rule-templates/{id}`            | editor       | Save a new version (bumps `version`).    |
 | POST   | `/rule-templates/{id}/publish`    | editor       | Publish version `N` — only published templates can be used in jobs/schedules. |
 | DELETE | `/rule-templates/{id}`            | admin        | Soft-delete (publishes are archived).    |
 
@@ -626,8 +644,8 @@ provider is ambiguous and refused).
 | ------ | ---- | ---- | ----- |
 | GET | `/dependencies?campaign_id=` | viewer+ | The campaign graph (default campaign when omitted; another organization's campaign is `400`). `nodes[]`: `id` (`key@version`), `key`, `version`, `status` (`satisfied`, `in_progress`, `waiting`, `blocked`, `not_started`), `outcome` (`selected`, `ambiguous`, `invalidated`, `awaiting_reconciliation`, `version_mismatch`, `missing`; execution policy), `reason`, `selected_completion_id`, `selected_job_id`, `reconciled`, `providers[]`, `completions`, `required_by[]`, `provided_by[]`, `affected`, `in_flight`. `edges[]`: `{from, to, via[]}` — `via` names the package files / plan steps that require `from` and provide `to`. |
 | GET | `/dependencies/node?campaign_id=&key=&version=` | viewer+ | History drilldown: `resolution` (execution policy), `reconciled_resolution`, `selected` completion, `completions[]` (provider, job, package/plan run ids, `clean`, `execution_status`, `reconciliation_status`, `reconciliation_run_id`, `evidence_revision`, `qualifies`, `disqualification`, claim counts), `attempts[]` (every package stage and plan run that provides it, any status, newest first, with exact `job_id`, `batch_id`, `batch_stage_id`, `plan_id`, `plan_run_id`, status, reason, totals and `completion_id`), `dependents[]` (stages and runs that require it, with their claim: state, completion, provider job, evidence revision, affected reason, acknowledgement), `planned_dependents[]`, `other_versions[]`, `errors[]`. |
-| POST | `/dependencies/completions/{id}/reopen` | operator, editor, admin | `{reason}` (required). The completion stops satisfying requirements; dependents that started on it become `affected`. Audited. `409` when already reopened. Destination data is not changed. |
-| POST | `/dependencies/claims/{id}/acknowledge` | operator, editor, admin | `{note}` (required). Records the investigation of an `affected` dependent (`acknowledged`). `409` otherwise. Audited. |
+| POST | `/dependencies/completions/{id}/reopen` | operator, editor, admin (person) | `{reason}` (required). The completion stops satisfying requirements; dependents that started on it become `affected`. Audited. `409` when already reopened. Destination data is not changed. |
+| POST | `/dependencies/claims/{id}/acknowledge` | operator, editor, admin (person) | `{note}` (required). Records the investigation of an `affected` dependent (`acknowledged`). `409` otherwise. Audited. |
 
 Claim states: `satisfied` (started on evidence that still qualifies),
 `affected` (the evidence was withdrawn after it started — investigate),
@@ -688,10 +706,12 @@ inference rules, and limits.
 | ------ | ------------------------ | ------- | ----- |
 | GET    | `/connectors`            | viewer+ | Returns config minus secrets. |
 | POST   | `/connectors`            | editor  | Secrets encrypted AES-GCM. |
-| PUT    | `/connectors/{id}`       | editor  | Patch semantics. |
-| DELETE | `/connectors/{id}`       | admin   | Soft-delete. |
-| POST   | `/connectors/{id}/oauth/salesforce/start` | editor | Returns Salesforce auth URL. |
-| GET    | `/connectors/{id}/oauth/salesforce/callback` | — | OAuth redirect target. |
+| GET    | `/connectors/{id}`       | viewer+ | One connector, config minus secrets. |
+| DELETE | `/connectors/{id}`       | admin   | Deletes the connector (hard delete). |
+| POST   | `/connectors/{id}/test`  | operator+ | Test connection. |
+| GET    | `/connectors/salesforce/oauth/callback` | — | Placeholder redirect target: logs the callback and returns instructions. There is no interactive OAuth flow; Salesforce uses client credentials stored with the connector. |
+
+There is no update route: to change a connector, create a new one.
 
 Watched connectors (`watched_prefix`, `watched_sftp`) accept intake
 priority settings in `config_json` (BL-007): `priority` (one band for
@@ -711,10 +731,10 @@ returns them, and the audit log never stores them. See
 
 | Method | Path | Role | Notes |
 | ------ | ---- | ---- | ----- |
-| GET    | `/secrets` | admin, editor | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
-| GET    | `/secrets/{name}` | admin, editor | One credential's metadata (no `used_by`). |
-| PUT    | `/secrets/{name}` | admin | Create or rotate: `{value, label?}`. Leaving out `label` keeps the current one; `""` clears it. Reactivates a revoked name. `409` if the name belongs to a connector or LLM credential. |
-| DELETE | `/secrets/{name}` | admin | Revoke: erases the value; calls that use it fail with "not available" and send nothing. |
+| GET    | `/secrets` | admin, editor (person) | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
+| GET    | `/secrets/{name}` | admin, editor (person) | One credential's metadata (no `used_by`). |
+| PUT    | `/secrets/{name}` | admin (person) | Create or rotate: `{value, label?}`. Leaving out `label` keeps the current one; `""` clears it. Reactivates a revoked name. `409` if the name belongs to a connector or LLM credential. |
+| DELETE | `/secrets/{name}` | admin (person) | Revoke: erases the value; calls that use it fail with "not available" and send nothing. |
 | POST   | `/destinations/test` | admin, editor | Test connection. Never creates data; see below. |
 
 `GET /secrets` →
@@ -782,11 +802,11 @@ never returns it; responses carry metadata and version numbers only.
 
 | Method | Path | Role | Notes |
 | ------ | ---- | ---- | ----- |
-| GET    | `/crypto-keys` | admin, editor | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
-| GET    | `/crypto-keys/{name}` | admin, editor | One key's metadata. |
-| POST   | `/crypto-keys` | admin | Create: `{name, label?}` → version 1. `409` if the name exists in the organization (also when revoked: names are never reused). `400` for a bad name (`^[A-Za-z0-9_.-]{1,128}$`) or a label over 120 characters. |
-| POST   | `/crypto-keys/{name}/rotate` | admin | New current version. Earlier versions stay, so older ciphertexts and tokens still decrypt. `409` when revoked. |
-| DELETE | `/crypto-keys/{name}` | admin | Revoke. Every `$crypto` use of the key fails before anything is sent. `404` if already revoked. |
+| GET    | `/crypto-keys` | admin, editor (person) | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
+| GET    | `/crypto-keys/{name}` | admin, editor (person) | One key's metadata. |
+| POST   | `/crypto-keys` | admin (person) | Create: `{name, label?}` → version 1. `409` if the name exists in the organization (also when revoked: names are never reused). `400` for a bad name (`^[A-Za-z0-9_.-]{1,128}$`) or a label over 120 characters. |
+| POST   | `/crypto-keys/{name}/rotate` | admin (person) | New current version. Earlier versions stay, so older ciphertexts and tokens still decrypt. `409` when revoked. |
+| DELETE | `/crypto-keys/{name}` | admin (person) | Revoke. Every `$crypto` use of the key fails before anything is sent. `404` if already revoked. |
 
 `GET /crypto-keys` →
 
@@ -1159,4 +1179,4 @@ would read). Poll `GET /preflight/{id}`; `summary` is described in
   - `migration_notification_deliveries_total{kind,outcome}` (`outcome`: `delivered`, `retry`, `failed`)
   - `migration_notification_backlog` (deliveries pending or in flight)
 - `GET /healthz` — liveness.
-- `GET /readyz` — readiness (checks DB, Redis, Temporal, MinIO).
+- `GET /readyz` — readiness (checks the database with `SELECT 1`).

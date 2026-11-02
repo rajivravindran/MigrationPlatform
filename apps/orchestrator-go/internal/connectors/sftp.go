@@ -405,9 +405,7 @@ func DownloadSftpFile(ctx context.Context, cfg SftpConfig, auth SftpAuth, remote
 	}
 	defer dst.Close()
 
-	var r io.Reader = src
-	r = io.LimitReader(src, cfg.MaxFileBytes+1)
-	n, err := io.Copy(dst, r)
+	n, err := io.Copy(dst, io.LimitReader(src, cfg.MaxFileBytes+1))
 	if err != nil {
 		return n, err
 	}

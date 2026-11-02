@@ -90,7 +90,7 @@ type cryptoKeyStore interface {
 
 type pgCryptoStore struct {
 	db        *pgxpool.Pool
-	masterKey string
+	masterKey security.MasterKeys
 }
 
 func (s pgCryptoStore) key(ctx context.Context, jobID int64, name string) (cryptoKeyMeta, error) {
@@ -116,7 +116,7 @@ func (s pgCryptoStore) key(ctx context.Context, jobID int64, name string) (crypt
 }
 
 func (s pgCryptoStore) unwrap(name string, ct, nonce []byte) ([]byte, error) {
-	plain, err := security.DecryptSecret(s.masterKey, ct, nonce)
+	plain, err := s.masterKey.Decrypt(ct, nonce)
 	if err != nil || len(plain) != fieldcrypto.DEKSize {
 		return nil, cryptoUnavailable("data key %q cannot be unwrapped with the configured master key", name)
 	}

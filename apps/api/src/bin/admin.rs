@@ -47,6 +47,7 @@ async fn main() -> Result<()> {
         "create-user" => create_user(&cfg, &args[1..]).await,
         "create-service-account" => create_service_account(&cfg, &args[1..]).await,
         "upsert-secret" => upsert_secret(&cfg, &args[1..]).await,
+        "rotate-secrets" => rotate_secrets(&cfg, &args[1..]).await,
         "merge-cursors" => merge_cursors(&cfg, &args[1..]).await,
         "release-export" => release_export(&cfg, &args[1..]).await,
         "release-import" => release_import(&cfg, &args[1..]).await,
@@ -73,6 +74,11 @@ fn print_help() {
                          (retention job: remove activity older than --days, default
                           AUDIT_RETENTION_DAYS or 2555 = 7 years; recorded in Activity)
     admin upsert-secret  --org <id> --name <n>       --value <raw_string>
+    admin rotate-secrets [--dry-run] [--batch-size <n>]
+                         (master-key rotation: re-wrap every stored credential and data key
+                          that opens only with MASTER_KEY_PREV under MASTER_KEY, in batches;
+                          idempotent, re-run to resume; recorded in Activity per organization.
+                          Fails if any value opens with neither key)
     admin merge-cursors  [--connector <id>]          (fold per-schedule discovery
                          cursors into the connector-wide cursor; run before rolling
                          the orchestrator back to a build without ADR 0005)
@@ -582,7 +588,7 @@ async fn upsert_secret(cfg: &Config, args: &[String]) -> Result<()> {
     let name = name.context("--name required")?;
     let value = value.context("--value required")?;
 
-    let key = MasterKey::from_env_value(&cfg.master_key)?;
+    let key = MasterKey::from_config(cfg)?;
     let (ct, nonce) = key.encrypt(value.as_bytes())?;
     let pool = PgPoolOptions::new()
         .max_connections(2)
@@ -600,6 +606,63 @@ async fn upsert_secret(cfg: &Config, args: &[String]) -> Result<()> {
     .fetch_one(&pool)
     .await?;
     println!("secret id={} name={}", row.0, name);
+    Ok(())
+}
+
+/// Master-key rotation (docs/operations.md, "Rotating the master key"):
+/// re-wraps everything that opens only with `MASTER_KEY_PREV` under
+/// `MASTER_KEY`. See `migration_api::security::key_rotation`.
+async fn rotate_secrets(cfg: &Config, args: &[String]) -> Result<()> {
+    use migration_api::security::key_rotation::{self, RotationOptions};
+    let flags = flag_values(args, &["--batch-size"], &[], &["--dry-run"])?;
+    let batch_size = match one(&flags, "--batch-size") {
+        Some(n) => n
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (1..=10_000).contains(n))
+            .context("--batch-size must be a number from 1 to 10000")?,
+        None => key_rotation::DEFAULT_BATCH_SIZE,
+    };
+    let dry_run = flags.contains_key("--dry-run");
+    let key = MasterKey::from_config(cfg)?;
+    if !key.has_previous() {
+        eprintln!(
+            "MASTER_KEY_PREV is not set: nothing can be re-wrapped; checking that every \
+             stored value opens with MASTER_KEY"
+        );
+    }
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&cfg.database_url)
+        .await?;
+    let report = key_rotation::rewrap_all(
+        &pool,
+        &key,
+        &RotationOptions {
+            dry_run,
+            batch_size,
+            operator: migration_api::user_admin::cli_operator(),
+        },
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    let verb = if dry_run { "to re-wrap" } else { "re-wrapped" };
+    eprintln!(
+        "{} value(s) {verb}; {} unreadable",
+        report.rewrapped(),
+        report.unreadable()
+    );
+    if report.unreadable() > 0 {
+        bail!(
+            "{} stored value(s) open with neither MASTER_KEY nor MASTER_KEY_PREV; \
+             they were left as they are (see `unreadable` above)",
+            report.unreadable()
+        );
+    }
+    if report.complete() {
+        eprintln!("every stored value opens with MASTER_KEY; MASTER_KEY_PREV can be removed");
+    }
     Ok(())
 }
 
@@ -827,7 +890,7 @@ async fn release_export(cfg: &Config, args: &[String]) -> Result<()> {
         .connect(&cfg.database_url)
         .await?;
     let actor = release_actor(&pool, org, &email, &["admin", "editor"]).await?;
-    let key = MasterKey::from_env_value(&cfg.master_key)?;
+    let key = MasterKey::from_config(cfg)?;
     let bundle = store::export_bundle(&pool, &key, cfg, org, &actor, &req)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;

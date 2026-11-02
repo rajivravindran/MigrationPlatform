@@ -53,7 +53,11 @@ or test it.
    | Runs approved templates, watches them | `operator` | `templates:read`, `files:write`, `preflight:write`, `jobs:write`, `exceptions:read`, `batches:read`, `schedules:trigger` |
    | Designs templates and runs tests | `editor` | the operator set plus `templates:write`, `python:read`, `dry_run`, `mapping_suggestions` |
 
-   Avoid `*`: it includes scopes added later. Never give an agent `admin`.
+   `batches:read` also reads the cross-package dependency graph
+   (`GET /dependencies`) and `jobs:read` the business-key relationships
+   (`GET /business-keys`). Avoid `*`: it includes scopes added later. Never
+   give an agent `admin`. No scope opens data keys, destination credentials
+   or service accounts: those routes refuse every API key.
 2. Issue a key with an expiry. The full key (`mpk_…`) is shown **once**;
    put it straight into the agent host's secret store or the
    `MIGRATION_API_KEY` environment of the MCP server. Never paste it into a
@@ -224,8 +228,14 @@ stay sent; cancel only a job you started, or when asked.
 7. **Never send real personal data to `suggest_mapping`** when the
    organization's LLM configuration has PII redaction turned off; use
    synthetic sample rows.
-8. **Never manage identities.** Service accounts and keys are managed by a
-   signed-in administrator; the API refuses API keys on those routes.
+8. **Never manage identities, keys or credentials.** Service accounts, API
+   keys, data keys (`/crypto-keys`) and destination credentials
+   (`/secrets`) are managed by a signed-in administrator; the API refuses
+   API keys on those routes, whatever their scopes.
+9. **Never reopen dependency evidence or acknowledge an affected
+   dependent.** These record a person's judgement and refuse API keys.
+   Read the graph (`GET /dependencies`, `batches:read`) and report what
+   blocks a package or plan.
 
 ## Results and limits
 

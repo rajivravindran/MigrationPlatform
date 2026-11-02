@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
-use crate::middleware::auth::{require_role, AuthUser};
+use crate::middleware::auth::{require_person, require_role, AuthUser};
 use crate::security::audit::record_audit;
 use crate::state::AppState;
 
@@ -134,6 +134,7 @@ async fn list_secrets(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
     require_role(&claims, &["admin", "editor"])?;
+    require_person(&claims)?;
     let limit = q.limit.map(|l| l.clamp(1, MAX_PAGE));
     let offset = q.offset.unwrap_or(0).max(0);
     let pattern =
@@ -197,6 +198,7 @@ async fn get_secret(
     Path(name): Path<String>,
 ) -> ApiResult<Json<SecretMeta>> {
     require_role(&claims, &["admin", "editor"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     fetch_meta(&state.db, claims.org, &name)
         .await?
@@ -214,6 +216,7 @@ async fn put_secret(
     Json(req): Json<PutSecret>,
 ) -> ApiResult<Json<SecretMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     if req.value.is_empty() || req.value.len() > MAX_SECRET_BYTES {
         return Err(ApiError::BadRequest(format!(
@@ -288,6 +291,7 @@ async fn revoke_secret(
     Path(name): Path<String>,
 ) -> ApiResult<Json<SecretMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     let revoked = sqlx::query(
         "UPDATE secrets SET revoked_at = now(), updated_at = now(), updated_by = $3,

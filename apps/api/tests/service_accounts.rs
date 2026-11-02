@@ -659,3 +659,98 @@ async fn api_keys_start_live_jobs_only_on_human_approved_versions() {
         .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+/// Routes merged after BL-009: read views take a read scope; data keys,
+/// destination credentials and the dependency judgements stay with people.
+#[tokio::test]
+#[ignore = "needs Docker (testcontainers) or TEST_DATABASE_URL"]
+async fn later_routes_have_scopes_and_key_management_is_person_only() {
+    let h = setup().await;
+    // An admin account with every scope: the strongest key there is.
+    let admin = create_account(&h, &h.a, "strong agent", "admin").await;
+    let issued = issue_key(&h, &h.a, admin["id"].as_i64().unwrap(), &["*"], None).await;
+    let strong = issued["key"].as_str().unwrap().to_string();
+    // The signed-in admin creates a data key and a credential to aim at.
+    let (s, _) = h
+        .call(&h.a, "POST", "/crypto-keys", Some(json!({"name": "pii"})))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = h
+        .call(&h.a, "PUT", "/secrets/crm.key", Some(json!({"value": "v"})))
+        .await;
+    assert!(s.is_success());
+
+    for (method, uri, body) in [
+        ("GET", "/crypto-keys", None),
+        ("GET", "/crypto-keys/pii", None),
+        ("POST", "/crypto-keys", Some(json!({"name": "mine"}))),
+        ("POST", "/crypto-keys/pii/rotate", None),
+        ("DELETE", "/crypto-keys/pii", None),
+        ("GET", "/secrets", None),
+        ("GET", "/secrets/crm.key", None),
+        ("PUT", "/secrets/crm.key", Some(json!({"value": "stolen"}))),
+        ("DELETE", "/secrets/crm.key", None),
+        (
+            "POST",
+            "/dependencies/completions/1/reopen",
+            Some(json!({"reason": "x"})),
+        ),
+        (
+            "POST",
+            "/dependencies/claims/1/acknowledge",
+            Some(json!({"note": "x"})),
+        ),
+    ] {
+        let (status, out) = with_bearer(&h, &strong, method, uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}: {out}");
+        assert!(
+            out["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("signed-in person"),
+            "{method} {uri}: {out}"
+        );
+    }
+    // Nothing changed: the key is current and the credential intact.
+    let (s, key) = h.call(&h.a, "GET", "/crypto-keys/pii", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(key["current_version"], 1, "{key}");
+    assert!(key["revoked_at"].is_null(), "{key}");
+    let (s, secret) = h.call(&h.a, "GET", "/secrets/crm.key", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(secret["revoked_at"].is_null(), "{secret}");
+
+    // Read views: the dependency graph with batches:read, business keys
+    // with jobs:read; neither scope opens the other.
+    let viewer = create_account(&h, &h.a, "reporter", "viewer").await;
+    let viewer_id = viewer["id"].as_i64().unwrap();
+    let plans = issue_key(&h, &h.a, viewer_id, &["batches:read"], None).await;
+    let plans = plans["key"].as_str().unwrap();
+    let jobs = issue_key(&h, &h.a, viewer_id, &["jobs:read"], None).await;
+    let jobs = jobs["key"].as_str().unwrap();
+
+    let (s, out) = with_bearer(&h, plans, "GET", "/dependencies", None).await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    let (s, out) = with_bearer(&h, jobs, "GET", "/business-keys", None).await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    let (s, out) = with_bearer(&h, jobs, "GET", "/business-keys/entities", None).await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    let (s, out) = with_bearer(&h, plans, "GET", "/business-keys", None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{out}");
+    assert!(out["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("jobs:read"));
+    let (s, out) = with_bearer(&h, jobs, "GET", "/dependencies", None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{out}");
+    assert!(out["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("batches:read"));
+
+    // A signed-in person is unaffected.
+    let (s, _) = h.call(&h.a, "GET", "/crypto-keys", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = h.call(&h.a, "GET", "/dependencies", None).await;
+    assert_eq!(s, StatusCode::OK);
+}

@@ -64,7 +64,7 @@ yet reliable for a single job of millions of rows ([§15](#15-what-this-is-not))
 | API | http://localhost:8080 | Auth, templates, files, jobs |
 | Temporal UI | http://localhost:8233 | Workflow history (engineers) |
 | MinIO | http://localhost:9001 | Uploaded files (`minio` / `minio123`) |
-| Grafana | http://localhost:3001 | Metrics (`admin` / `admin`) — full `make up` only |
+| Grafana | http://localhost:3001 | Metrics (anonymous admin, no login) — full `make up` only |
 
 The UI is a remote control. It does **not** migrate rows. The Rust API
 accepts commands; Temporal + Go workers do the work; Python runs
@@ -119,8 +119,7 @@ unless you exported it).
 ### Other useful URLs
 
 - API health: http://localhost:8080/healthz
-- OpenAPI: http://localhost:8080/openapi.json
-- Swagger: http://localhost:8080/swagger-ui
+- OpenAPI (partial; [api.md](api.md) is the reference): http://localhost:8080/openapi.json
 
 Stop the stack: `make down` (keeps data) or `make nuke` (wipes volumes).
 

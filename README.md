@@ -112,8 +112,7 @@ make seed
 |------|-----|--------|
 | Web UI | http://localhost:3000 | `admin@example.com` / `admin123` |
 | API | http://localhost:8080 | JWT from UI or `POST /auth/login` |
-| OpenAPI | http://localhost:8080/openapi.json | — |
-| Swagger | http://localhost:8080/swagger-ui | — |
+| OpenAPI (partial) | http://localhost:8080/openapi.json | — |
 | Temporal UI | http://localhost:8233 | — |
 | MinIO console | http://localhost:9001 | `minio` / `minio123` |
 | Grafana | http://localhost:3001 | no login (anonymous admin, full stack only) |

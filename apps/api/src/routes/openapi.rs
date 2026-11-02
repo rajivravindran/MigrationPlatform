@@ -1,8 +1,8 @@
-//! Lightweight OpenAPI description served at /openapi.json and a Swagger UI
-//! mount at /docs. The full typed spec is generated at build time from utoipa
-//! macros on individual routes - for brevity we ship a static JSON here.
+//! A hand-written, partial OpenAPI description served at /openapi.json.
+//! It covers the main routes only; docs/api.md is the complete reference.
+//! There is no Swagger UI.
 
-use axum::response::{IntoResponse, Redirect};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::json;
@@ -10,9 +10,7 @@ use serde_json::json;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/openapi.json", get(spec))
-        .route("/docs", get(|| async { Redirect::temporary("/docs/") }))
+    Router::new().route("/openapi.json", get(spec))
 }
 
 async fn spec() -> impl IntoResponse {

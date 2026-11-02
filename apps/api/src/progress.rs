@@ -528,7 +528,16 @@ pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<Sample
     }
     // (id, status, outcome_revision, sampled revision, committed, settled,
     //  live committed, live settled)
-    type ActiveJob = (i64, String, i64, Option<i64>, Option<i64>, Option<i64>, i64, i64);
+    type ActiveJob = (
+        i64,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        i64,
+    );
     let jobs: Vec<ActiveJob> = sqlx::query_as(
         "SELECT j.id,
                 CASE WHEN j.queue_state = 'queued' THEN 'queued' ELSE j.status::text END,
@@ -542,8 +551,16 @@ pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<Sample
     .fetch_all(&mut *tx)
     .await?;
     let mut stats = SampleStats::default();
-    for (job_id, status, revision, seen_revision, committed_prev, settled_prev, live_committed, live_settled) in
-        jobs
+    for (
+        job_id,
+        status,
+        revision,
+        seen_revision,
+        committed_prev,
+        settled_prev,
+        live_committed,
+        live_settled,
+    ) in jobs
     {
         if status == "paused" || status == "queued" {
             // A paused job, or one waiting in the admission queue (BL-007),

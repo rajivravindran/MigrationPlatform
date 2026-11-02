@@ -19,7 +19,7 @@ use sqlx::{FromRow, PgPool};
 
 use crate::dependency_graph::{find_cycle, DepRef, WorkNode};
 use crate::error::{ApiError, ApiResult};
-use crate::middleware::auth::{require_role, AuthUser};
+use crate::middleware::auth::{require_person, require_role, AuthUser};
 use crate::security::audit::record_audit;
 use crate::state::AppState;
 
@@ -872,6 +872,7 @@ async fn reopen_completion(
     Json(body): Json<ReasonBody>,
 ) -> ApiResult<Json<Value>> {
     require_role(&claims, ACTORS)?;
+    require_person(&claims)?;
     let reason = required_text(
         body.reason.as_deref(),
         "why this completion must no longer count",
@@ -930,6 +931,7 @@ async fn acknowledge_claim(
     Json(body): Json<ReasonBody>,
 ) -> ApiResult<Json<Value>> {
     require_role(&claims, ACTORS)?;
+    require_person(&claims)?;
     let note = required_text(
         body.note.as_deref().or(body.reason.as_deref()),
         "what the investigation found",
