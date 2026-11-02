@@ -4,6 +4,7 @@ pub mod batches;
 pub mod campaigns;
 pub mod connectors;
 pub mod destinations;
+pub mod dependencies;
 pub mod dry_run;
 pub mod exception_groups;
 pub mod exceptions;

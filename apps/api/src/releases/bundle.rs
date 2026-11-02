@@ -147,6 +147,8 @@ pub struct PlanSource {
     pub name: String,
     pub description: Option<String>,
     pub steps: Vec<StepInput>,
+    /// `execution` (default, omitted from the bundle) or `reconciled` (P4).
+    pub completion_policy: String,
 }
 
 /// Synthetic rows a designer ships with the release so CI and the target
@@ -716,7 +718,7 @@ pub fn step_to_bundle(s: &StepInput) -> Value {
     } else {
         None
     };
-    json!({
+    let mut item = json!({
         "key": s.step_key,
         "label": s.label,
         "dependsOn": deps,
@@ -726,7 +728,15 @@ pub fn step_to_bundle(s: &StepInput) -> Value {
         "maxFailedPct": max_failed_pct,
         "position": s.position,
         "dependencyVersion": s.dependency_version.as_deref().map(str::trim).filter(|v| !v.is_empty()).unwrap_or("1"),
-    })
+    });
+    // External prerequisites (P4) only when present, so bundles of plans
+    // without them keep the digests they had before.
+    if !s.requires.is_empty() {
+        let mut reqs = s.requires.clone();
+        reqs.sort();
+        item["requires"] = json!(reqs);
+    }
+    item
 }
 
 /// Plan steps from a bundle plan item.
@@ -755,6 +765,11 @@ pub fn steps_from_bundle(plan: &Value) -> Vec<StepInput> {
                     max_failed_pct: v.get("maxFailedPct").and_then(Value::as_f64),
                     position: v.get("position").cloned().filter(|p| !p.is_null()),
                     dependency_version: s(v, "dependencyVersion"),
+                    requires: v
+                        .get("requires")
+                        .cloned()
+                        .and_then(|r| serde_json::from_value(r).ok())
+                        .unwrap_or_default(),
                 })
                 .collect()
         })
@@ -893,6 +908,9 @@ pub fn build_bundle_with_modules(
             "key": p.key, "name": p.name, "description": p.description,
             "steps": p.steps.iter().map(step_to_bundle).collect::<Vec<_>>(),
         });
+        if p.completion_policy != "execution" {
+            item["completionPolicy"] = json!(p.completion_policy);
+        }
         item["sha256"] = Value::String(item_checksum(&item));
         plan_versions.insert(p.key.clone(), p.version);
         plan_items.insert(p.key.clone(), item);
@@ -1454,7 +1472,9 @@ mod tests {
                 max_failed_pct: None,
                 position: Some(json!({"x": 10, "y": 20})),
                 dependency_version: Some("2".into()),
+                requires: vec![],
             }],
+            completion_policy: "execution".into(),
         };
         (vec![t], vec![p])
     }
