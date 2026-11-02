@@ -48,6 +48,9 @@ def _render(
     modules: Mapping[str, str],
 ) -> Any:
     if isinstance(template, dict):
+        if pipelines.CRYPTO_KEY in template:
+            # Rendering into the spec would resolve its $from to plaintext.
+            raise ValueError(pipelines.CRYPTO_REFUSED)
         if pipelines.is_pipeline(template):
             return pipelines.run_pipeline(template, row, modules, cancel=cancel)
         if "$from" in template:
@@ -81,6 +84,8 @@ def render_py_expressions(
     """
     mods = modules or {}
     if isinstance(payload, dict):
+        if pipelines.CRYPTO_KEY in payload:
+            raise ValueError(pipelines.CRYPTO_REFUSED)
         if pipelines.is_pipeline(payload):
             return pipelines.run_pipeline(payload, row, mods, cancel=cancel)
         if "$py" in payload:

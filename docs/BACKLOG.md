@@ -212,7 +212,7 @@ On a failed (and optionally succeeded) row:
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-11-02, P0 scope) |
 | **Priority** | P1 (regulated / PII pipelines) |
 | **Added** | 2026-08-07 |
 | **Related** | Existing AES-GCM `secrets` + `AES_MASTER_KEY` ([security.md](security.md)); preprocess / `$fromResponse`; destination `secretRef` |
@@ -271,6 +271,48 @@ Key management:
 3. Admin can create/rotate `keyRef`; old ciphertexts decrypt via key version.
 4. Docs state threat model vs platform `AES_MASTER_KEY` (auth secrets) vs
    field DEKs (data plane).
+
+**Implementation (2026-11-02, implemented-unverified).** P0 is built and
+covered by automated tests; it has not been exercised end to end on a
+running stack.
+
+- *Keys:* migration `0033_crypto_keys.sql` (`crypto_keys`,
+  `crypto_key_versions`, `crypto_tokens`). `/crypto-keys` create / rotate
+  / revoke / list with the destination-credential role rules; DEKs are
+  generated server-side, wrapped with the master key, never returned and
+  never audited (audit carries name, label, version). **Settings → Data
+  keys** page.
+- *Steps:* `$crypto` `{op: encrypt|decrypt|tokenize|detokenize, keyRef,
+  alg?, format?, persistDecrypted?, $from | $fromResponse+path}` as a
+  standalone value (payload, path, query, headers) or the last step of a
+  field pipeline; JSON Schema, Zod, save-time validation; designer
+  **Protect** steps and a Field-panel section for path/query/header values.
+- *Trusted tier only:* the workflow renders slots and markers; the
+  `CallEndpoint` activity loads the key by name and version from Postgres,
+  computes results into a send-only copy and zeroes keys. The Python
+  sandbox never sees `$crypto` (and refuses it). Templates with `$crypto`
+  are not chunk-eligible.
+- *Formats:* `mpenc1:<version>:<base64url>` (AES-256-GCM, AAD binds key and
+  version) and `tok1_<26 base32>` with an HMAC-keyed vault; tokens are
+  stable per (key, value) across rotation; old versions keep decrypting.
+- *Redaction:* job records show `<encrypted with KEY>` placeholders;
+  decrypted values are scrubbed from responses, receipts and errors unless
+  `persistDecrypted: true`; preview and dry-run show placeholders and never
+  run crypto.
+- *Evidence:* Rust route tests (`apps/api/tests/crypto_keys.rs`), Go unit
+  tests (`internal/fieldcrypto`, `internal/template/crypto_test.go`,
+  `internal/activities/crypto_test.go`), the workflow test
+  `TestCryptoKeysNeverEnterActivityInputsOrHistory`, the Postgres vault test
+  `TestPGCryptoVaultTokenizeDetokenizeAndRotation`, rule-schema vitest,
+  designer model tests, transform-worker pytest.
+
+*Not built (P1 / out of scope):* external KMS / HSM providers (AWS KMS, GCP
+KMS, Azure Key Vault, Vault transit) and dual control; protecting source
+fields at rest in `job_rows.row_json` (it still holds the source record for
+retries); re-wrapping data keys on a master-key change (no admin command
+re-wraps secrets or keys yet); un-revoke; format-preserving encryption;
+running crypto in previews. See
+[security.md](security.md#field-level-data-keys-crypto-bl-005).
 
 ---
 
@@ -485,7 +527,7 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 | BL-002 | Jobs UI: show source file / batch context | P0 | done |
 | BL-003 | Jobs UI: errors and response bodies for single-call templates | P0 | done |
 | BL-004 | Edit payload (or source row) then retry | P1 | implemented-unverified (test executions) |
-| BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | proposed |
+| BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | implemented-unverified (P0 scope, 2026-11-02) |
 | BL-006 | Notify a person when a job (or batch) fails | P0 | in progress (implemented-unverified) |
 | BL-007 | Intake priority queues for watched buckets / SFTP | P1 | implemented-unverified (2026-11-02) |
 | BL-008 | Processing ETA + per-file / per-class SLA | P1 | in progress (implemented-unverified) |

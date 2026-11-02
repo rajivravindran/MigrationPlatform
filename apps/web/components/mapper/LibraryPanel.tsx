@@ -4,8 +4,9 @@ import { clsx } from "clsx";
 import { useMemo, useState } from "react";
 
 import { BUILTINS, defaultArgs } from "./builtins";
+import { useDataKeys } from "./keys";
 import { useModules, type LibFunction, type ModuleSummary } from "./library";
-import type { FieldRow, PipelineStep } from "./model";
+import { CRYPTO_OPS, type CryptoOp, type FieldRow, type PipelineStep } from "./model";
 import { SectionTitle, stepSurface } from "./ui";
 
 type Props = {
@@ -33,12 +34,24 @@ function firstLine(doc: string): string {
 export function LibraryPanel({ row, canEdit, canManage, onAdd, onImport, onWritePython }: Props) {
   const [q, setQ] = useState("");
   const modules = useModules({ limit: 200 });
+  const keys = useDataKeys();
+  const firstKey = keys.data?.items[0]?.name ?? "";
   const needle = q.trim().toLowerCase();
   const matches = (...texts: (string | undefined)[]) => !needle || texts.some((t) => t?.toLowerCase().includes(needle));
   const ready = !!row && canEdit;
 
   const groups = useMemo(() => {
-    const out: { key: string; title: string; meta: string; items: { name: string; hint: string; kind: "builtin" | "library"; step: PipelineStep }[] }[] = [];
+    const out: { key: string; title: string; meta: string; items: { name: string; hint: string; kind: "builtin" | "library" | "crypto"; step: PipelineStep }[] }[] = [];
+    // Protect (data keys, BL-005): always the last step of a field.
+    const protect = CRYPTO_OPS.filter((o) => matches(o.name, o.hint, "protect encrypt decrypt token key pii")).map((o) => {
+      const spec: { op: CryptoOp; keyRef: string; alg?: "aes-gcm"; format?: "token" } = { op: o.op, keyRef: firstKey };
+      if (o.op === "encrypt" || o.op === "decrypt") spec.alg = "aes-gcm";
+      if (o.op === "tokenize") spec.format = "token";
+      return { name: o.name, hint: o.hint, kind: "crypto" as const, step: { $crypto: spec } };
+    });
+    if (protect.length) {
+      out.push({ key: "protect", title: "Protect · data keys", meta: keys.data?.items.length ? "runs only when sent" : "create a key in Settings → Data keys", items: protect });
+    }
     for (const m of modules.data?.items ?? []) {
       const items = m.functions
         .filter((f) => matches(f.name, f.doc, m.name))
@@ -61,7 +74,7 @@ export function LibraryPanel({ row, canEdit, canManage, onAdd, onImport, onWrite
     if (builtins.length) out.push({ key: "builtin", title: "Built-in", meta: "no code needed", items: builtins });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modules.data, needle]);
+  }, [modules.data, needle, firstKey, keys.data]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-4">

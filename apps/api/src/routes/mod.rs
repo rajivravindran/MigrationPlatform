@@ -3,6 +3,7 @@ pub mod auth;
 pub mod batches;
 pub mod campaigns;
 pub mod connectors;
+pub mod crypto_keys;
 pub mod destinations;
 pub mod dry_run;
 pub mod exception_groups;

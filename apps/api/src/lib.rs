@@ -49,6 +49,7 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::exception_groups::router())
         .merge(routes::row_corrections::router())
         .merge(routes::secrets::router())
+        .merge(routes::crypto_keys::router())
         .merge(routes::python_modules::router())
         .merge(routes::destinations::router())
         .merge(routes::batches::router())

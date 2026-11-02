@@ -377,6 +377,18 @@ fn extract_steps(template: &Value) -> Vec<StepParts> {
     }
 }
 
+/// The same text the orchestrator's preview shows for a `$crypto` value.
+pub(crate) fn crypto_placeholder(op: &str, key_ref: &str) -> String {
+    let verb = match op {
+        "encrypt" => "encrypted",
+        "decrypt" => "decrypted",
+        "tokenize" => "tokenized",
+        "detokenize" => "detokenized",
+        other => other,
+    };
+    format!("<{verb} with {key_ref}>")
+}
+
 fn resolve(template: &Value, row: &Value, location: &str, ph: &mut Vec<Value>) -> Value {
     if let Some(obj) = template.as_object() {
         if let Some(steps) = obj.get("$steps").and_then(Value::as_array) {
@@ -384,6 +396,14 @@ fn resolve(template: &Value, row: &Value, location: &str, ph: &mut Vec<Value>) -
                 "<placeholder: {} transformation step(s) not evaluated>",
                 steps.len()
             );
+            ph.push(json!({"location": location, "step": "", "path": "", "text": text}));
+            return Value::String(text);
+        }
+        if let Some(spec) = obj.get("$crypto") {
+            // Never run crypto in a preview: a labelled placeholder instead.
+            let op = spec.get("op").and_then(Value::as_str).unwrap_or("crypto");
+            let key = spec.get("keyRef").and_then(Value::as_str).unwrap_or("?");
+            let text = crypto_placeholder(op, key);
             ph.push(json!({"location": location, "step": "", "path": "", "text": text}));
             return Value::String(text);
         }
