@@ -33,7 +33,8 @@ type Package struct {
 	Files     []PackageFile `json:"files"`
 	// External lists v2 requirements no file in this package provides. A
 	// plan archive leaves them to the plan's step dependencies; a
-	// standalone package refuses them (RequireSelfContained).
+	// standalone package has them satisfied at dispatch by a qualified
+	// completion of an earlier package or plan run (cross-package gating).
 	External []ExternalRequirement `json:"external,omitempty"`
 }
 
@@ -355,19 +356,21 @@ func (p *Package) UsesDependsOn() bool {
 	return false
 }
 
-// RequireSelfContained rejects requirements no file in the package provides.
-// Satisfying them from earlier packages (cross-package gating) is not
-// implemented; refusing is safer than starting without the prerequisite.
-func (p *Package) RequireSelfContained() error {
-	if len(p.External) == 0 {
-		return nil
-	}
-	parts := make([]string, 0, len(p.External))
+// ExternalRefs lists the requirements no file in the package provides, in
+// manifest order and without duplicates. They are satisfied at dispatch by a
+// qualified historical completion in the same campaign and environment
+// (cross-package gating, ADR 0008).
+func (p *Package) ExternalRefs() []DependencyRef {
+	seen := map[DependencyRef]struct{}{}
+	var out []DependencyRef
 	for _, e := range p.External {
-		parts = append(parts, fmt.Sprintf("%s requires %s", e.FileID, e.Ref))
+		if _, dup := seen[e.Ref]; dup {
+			continue
+		}
+		seen[e.Ref] = struct{}{}
+		out = append(out, e.Ref)
 	}
-	return fmt.Errorf("no file in this package provides: %s; prerequisites from earlier packages are not supported yet",
-		strings.Join(parts, "; "))
+	return out
 }
 
 // PlanVersion is the plan reference's version as a number (validated).

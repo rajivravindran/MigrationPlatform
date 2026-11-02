@@ -365,9 +365,10 @@ func (o *openedArchive) stageFile(ctx context.Context, bucket, destPrefix string
 
 // UnpackAndStageArchive downloads, safely unpacks, validates manifest.json (v1
 // or v2), verifies every file, and re-uploads each stage file under
-// batches/{batchId}/stages/... A standalone package must be self-contained:
-// requirements no file provides are refused (cross-package gating is not
-// implemented).
+// batches/{batchId}/stages/... Requirements no file in the package provides
+// are kept on the file and satisfied at dispatch by a qualified completion
+// of an earlier package or plan run in the same campaign and environment
+// (ClaimStagePrerequisites, ADR 0008).
 func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStageArchiveInput) (UnpackAndStageArchiveOutput, error) {
 	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("batch-%d", in.BatchID), batch.ParsePackage)
 	if err != nil {
@@ -375,9 +376,6 @@ func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStag
 	}
 	defer os.RemoveAll(arc.tmpRoot)
 	raw, pkg := arc.raw, arc.pkg
-	if err := pkg.RequireSelfContained(); err != nil {
-		return UnpackAndStageArchiveOutput{}, temporal.NewNonRetryableApplicationError(err.Error(), ErrTypeInvalidManifest, err)
-	}
 
 	out := UnpackAndStageArchiveOutput{
 		ManifestJSON:    raw,
@@ -492,6 +490,11 @@ type ResolvedStage struct {
 	Size                int64    `json:"size"`
 	ETag                string   `json:"etag,omitempty"`
 	TemplateDigest      string   `json:"templateDigest,omitempty"`
+	// Requires/Provides are the file's declared dependency keys (manifest
+	// v2). A stage with Requires is gated by ClaimStagePrerequisites before
+	// its job starts; empty in histories recorded before P4.
+	Requires []batch.DependencyRef `json:"requires,omitempty"`
+	Provides []batch.DependencyRef `json:"provides,omitempty"`
 }
 
 type MaterializeBatchStagesOutput struct {
@@ -514,6 +517,12 @@ type MaterializeBatchStagesOutput struct {
 // campaign, environment, plan, and per file the verified content digest,
 // template id/version/digest and dependency keys — is persisted once as
 // batches.binding_json (P1). A redelivery keeps the first binding.
+//
+// Requirements no file of the package provides are admitted as external
+// (P4): they are resolved at dispatch against the completion index. What is
+// refused here is a loop through the in-flight work of the campaign that
+// nothing could ever start, or a requirement the campaign provides only at
+// another version (checkCrossPackageAdmission).
 func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeBatchStagesInput) (MaterializeBatchStagesOutput, error) {
 	out := MaterializeBatchStagesOutput{Stages: make([]ResolvedStage, 0, len(in.Stages))}
 	hasDependencies := false
@@ -653,6 +662,8 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 			OnFailure: onFail, DependsOn: append([]string(nil), st.DependsOn...),
 			Bucket: st.Bucket, Key: st.Key, Filename: st.Filename, Size: st.Size, ETag: st.ETag,
 			TemplateDigest: tplDigest,
+			Requires:       append([]batch.DependencyRef(nil), st.Requires...),
+			Provides:       append([]batch.DependencyRef(nil), st.Provides...),
 		})
 		sha := st.SHA256
 		if boundSHA != nil {
@@ -666,6 +677,14 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 			DependsOn: deps,
 			OnFailure: onFail,
 		})
+	}
+	policy, err := completionPolicyOfPlan(ctx, tx, planID)
+	if err != nil {
+		return out, err
+	}
+	if err := checkCrossPackageAdmission(ctx, tx, depScope{OrgID: in.OrgID, CampaignID: campaignID, Environment: environment},
+		in.BatchID, in.BatchKey, in.Stages, policy); err != nil {
+		return out, err
 	}
 	bindingJSON, err := json.Marshal(binding)
 	if err != nil {
@@ -822,6 +841,16 @@ func (a *Activities) StartBatchStageJob(ctx context.Context, in StartBatchStageJ
 	}
 	if batchOrg != in.OrgID || !strings.HasPrefix(in.Key, fmt.Sprintf("batches/%d/stages/", in.BatchID)) {
 		return StartBatchStageJobOutput{}, notAuthorized("stage object %s is not part of batch %d for org %d", in.Key, in.BatchID, in.OrgID)
+	}
+	if err := releaseWithdrawnClaims(ctx, tx, workflowID, in.StageRowID); err != nil {
+		if errors.Is(err, errPrerequisiteWithdrawn) {
+			// Commit the release so the stage shows why it did not start.
+			if cerr := tx.Commit(ctx); cerr != nil {
+				return StartBatchStageJobOutput{}, cerr
+			}
+			return StartBatchStageJobOutput{}, temporal.NewNonRetryableApplicationError(err.Error(), ErrTypePrerequisiteWithdrawn, nil)
+		}
+		return StartBatchStageJobOutput{}, err
 	}
 	sourceID, err := registerSource(ctx, tx, newSource{
 		OrgID: in.OrgID, Bucket: in.Bucket, Key: in.Key, Filename: in.Filename,

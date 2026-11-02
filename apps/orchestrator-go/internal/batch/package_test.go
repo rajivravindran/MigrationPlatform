@@ -56,7 +56,7 @@ func TestParsePackageV1KeepsSequentialOrder(t *testing.T) {
 	}
 	require.Equal(t, []string{"c", "a", "b"}, ids)
 	require.Equal(t, []string{"continue", "stop", "continue"}, onFail)
-	require.NoError(t, p.RequireSelfContained())
+	require.Empty(t, p.ExternalRefs())
 }
 
 func TestParsePackageV1KeepsDAG(t *testing.T) {
@@ -178,7 +178,7 @@ func TestParsePackageV2ExternalRequirements(t *testing.T) {
 	require.NoError(t, err, "a plan archive may rely on earlier packages")
 	require.Equal(t, []batch.ExternalRequirement{{FileID: "orders", Ref: batch.DependencyRef{Key: "customers", Version: "1"}}}, p.External)
 	require.False(t, p.UsesDependsOn())
-	require.ErrorContains(t, p.RequireSelfContained(), "orders requires customers@1")
+	require.Equal(t, []batch.DependencyRef{{Key: "customers", Version: "1"}}, p.ExternalRefs())
 }
 
 func TestVerifyFilesChecksContentAndPresence(t *testing.T) {

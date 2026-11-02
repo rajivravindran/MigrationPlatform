@@ -52,6 +52,13 @@ type CheckPlanRunGateOutput struct {
 // Production cannot inherit UAT completion, one campaign cannot satisfy
 // another, and a completion at an older dependency version does not satisfy
 // a plan version that requires a newer one.
+//
+// P4 (ADR 0008): a completed prerequisite counts only while its completion
+// evidence qualifies under the plan's completion policy (reopened or
+// contradicted evidence blocks; a policy of 'reconciled' waits for a clean
+// reconciliation), and the step's external `requires` are resolved against
+// the campaign's completion index. This check records the reason; the
+// evidence is claimed atomically when the job starts (StartPlanRunJob).
 func (a *Activities) CheckPlanRunGate(ctx context.Context, in CheckPlanRunGateInput) (CheckPlanRunGateOutput, error) {
 	var (
 		orgID       int64
@@ -61,14 +68,17 @@ func (a *Activities) CheckPlanRunGate(ctx context.Context, in CheckPlanRunGateIn
 		campaignID  int64
 		environment *string
 		deps        []string
+		policy      string
+		reqRaw      []byte
 	)
 	err := a.d.DB.QueryRow(ctx, `
-		SELECT r.org_id, r.plan_id, p.plan_key, r.status, r.campaign_id, r.environment, COALESCE(s.depends_on, '{}')
+		SELECT r.org_id, r.plan_id, p.plan_key, r.status, r.campaign_id, r.environment, COALESCE(s.depends_on, '{}'),
+		       p.completion_policy, COALESCE(s.requires, '[]'::jsonb)
 		FROM plan_runs r
 		JOIN plans p ON p.id = r.plan_id
 		LEFT JOIN plan_steps s ON s.plan_id = r.plan_id AND s.step_key = r.step_key
 		WHERE r.id = $1`, in.PlanRunID,
-	).Scan(&orgID, &planID, &planKey, &status, &campaignID, &environment, &deps)
+	).Scan(&orgID, &planID, &planKey, &status, &campaignID, &environment, &deps, &policy, &reqRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CheckPlanRunGateOutput{Stop: true, Reason: "plan run no longer exists"}, nil
 	}
@@ -100,6 +110,7 @@ func (a *Activities) CheckPlanRunGate(ctx context.Context, in CheckPlanRunGateIn
 		return CheckPlanRunGateOutput{}, err
 	}
 
+	scope := depScope{OrgID: orgID, CampaignID: campaignID, Environment: environment}
 	prereqs := make([]plan.Prerequisite, 0, len(deps))
 	for _, dep := range deps {
 		version := required[dep]
@@ -136,6 +147,45 @@ func (a *Activities) CheckPlanRunGate(ctx context.Context, in CheckPlanRunGateIn
 				p.FailedReason = *latestReason
 			}
 		}
+		// A completion counts only while its evidence still qualifies.
+		if p.Completed {
+			res, err := resolveRequirement(ctx, a.d.DB, scope, requirement{
+				Ref: batch.DependencyRef{Key: dep, Version: version}, Provider: planProviderKey(planKey, dep),
+			}, policy, false)
+			if err != nil {
+				return CheckPlanRunGateOutput{}, err
+			}
+			if res.Outcome != "selected" {
+				p.Completed = false
+				switch res.Outcome {
+				case "ambiguous", "invalidated":
+					p.FailedReason = res.Reason
+					p.Running = false
+				default:
+					p.Note = res.Reason
+				}
+			}
+		}
+		prereqs = append(prereqs, p)
+	}
+	// External prerequisites: keys other packages or plans provide.
+	external, err := parseRefs(reqRaw)
+	if err != nil {
+		return CheckPlanRunGateOutput{}, err
+	}
+	for _, ref := range external {
+		res, err := resolveRequirement(ctx, a.d.DB, scope, requirement{Ref: ref}, policy, false)
+		if err != nil {
+			return CheckPlanRunGateOutput{}, err
+		}
+		p := plan.Prerequisite{Step: ref.String(), Version: ref.Version, Completed: res.Outcome == "selected"}
+		switch res.Outcome {
+		case "selected":
+		case "ambiguous", "invalidated":
+			p.FailedReason = res.Reason
+		default:
+			p.Note = res.Reason
+		}
 		prereqs = append(prereqs, p)
 	}
 	d := plan.Gate(prereqs)
@@ -167,10 +217,20 @@ type StartPlanRunJobOutput struct {
 	SourceRef           map[string]any `json:"sourceRef"`
 	// Stop: the run left 'waiting' before it could start (e.g. cancelled).
 	Stop bool `json:"stop,omitempty"`
+	// NotReady: the prerequisites could not be claimed at start time (their
+	// evidence changed since the gate check); the workflow keeps waiting.
+	NotReady bool   `json:"notReady,omitempty"`
+	Blocked  bool   `json:"blocked,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
-// StartPlanRunJob creates the migration job for a ready run and marks the run
-// running. Idempotent: a retry finds the job it already created.
+// StartPlanRunJob claims the run's prerequisites and creates its migration
+// job in one transaction, then marks the run running. The prerequisites
+// (in-plan steps at the required dependency version, and the step's external
+// `requires`) are resolved under the plan's completion policy with the
+// candidate completions locked, and the chosen evidence is recorded in
+// dependency_claims before the job exists (ADR 0008). Idempotent: a retry
+// finds the job it already created.
 func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInput) (StartPlanRunJobOutput, error) {
 	tx, err := a.d.DB.Begin(ctx)
 	if err != nil {
@@ -179,19 +239,32 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 	defer tx.Rollback(ctx)
 
 	var (
-		out        StartPlanRunJobOutput
-		status     string
-		scheduleID *int64
-		templateID *int64
-		version    *int32
-		srcJSON    []byte
-		jobID      *int64
-		campaignID int64
+		out         StartPlanRunJobOutput
+		status      string
+		scheduleID  *int64
+		templateID  *int64
+		version     *int32
+		srcJSON     []byte
+		jobID       *int64
+		campaignID  int64
+		environment *string
+		planID      int64
+		planKey     string
+		policy      string
+		stepKey     *string
+		deps        []string
+		reqRaw      []byte
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT org_id, status, schedule_id, rule_template_id, rule_template_version, source_ref, job_id, campaign_id
-		FROM plan_runs WHERE id = $1 FOR UPDATE`, in.PlanRunID,
-	).Scan(&out.OrgID, &status, &scheduleID, &templateID, &version, &srcJSON, &jobID, &campaignID)
+		SELECT r.org_id, r.status, r.schedule_id, r.rule_template_id, r.rule_template_version, r.source_ref, r.job_id,
+		       r.campaign_id, r.environment, r.plan_id, p.plan_key, p.completion_policy, r.step_key,
+		       COALESCE(s.depends_on, '{}'), COALESCE(s.requires, '[]'::jsonb)
+		FROM plan_runs r
+		JOIN plans p ON p.id = r.plan_id
+		LEFT JOIN plan_steps s ON s.plan_id = r.plan_id AND s.step_key = r.step_key
+		WHERE r.id = $1 FOR UPDATE OF r`, in.PlanRunID,
+	).Scan(&out.OrgID, &status, &scheduleID, &templateID, &version, &srcJSON, &jobID, &campaignID,
+		&environment, &planID, &planKey, &policy, &stepKey, &deps, &reqRaw)
 	if err != nil {
 		return out, fmt.Errorf("load plan run %d: %w", in.PlanRunID, err)
 	}
@@ -216,6 +289,27 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 		return out, nil
 	}
 
+	// Claim the evidence this run starts on, atomically with the job.
+	reqs, err := planRunRequirements(ctx, tx, planID, planKey, deps, reqRaw)
+	if err != nil {
+		return out, err
+	}
+	gate, err := a.claimRequirements(ctx, tx, depScope{OrgID: out.OrgID, CampaignID: campaignID, Environment: environment},
+		dependentRef{Kind: "plan_run", PlanRunID: in.PlanRunID}, policy, reqs)
+	if err != nil {
+		return out, err
+	}
+	if !gate.Ready {
+		_ = tx.Rollback(ctx)
+		if _, err := a.d.DB.Exec(ctx, `
+			UPDATE plan_runs SET blocked = $2, reason = $3, updated_at = now()
+			WHERE id = $1 AND status = 'waiting'`, in.PlanRunID, gate.Blocked, truncateErr(gate.Reason, 2000)); err != nil {
+			return out, err
+		}
+		out.NotReady, out.Blocked, out.Reason = true, gate.Blocked, gate.Reason
+		return out, nil
+	}
+
 	// The job is recorded in the run's campaign (the plan's).
 	err = tx.QueryRow(ctx, `
 		INSERT INTO jobs (
@@ -237,6 +331,39 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 		return out, err
 	}
 	return out, tx.Commit(ctx)
+}
+
+// planRunRequirements lists what a run of a step must claim: every in-plan
+// prerequisite at the dependency version this plan version requires,
+// provided by the same plan, plus the step's external requirements.
+func planRunRequirements(ctx context.Context, tx pgx.Tx, planID int64, planKey string, deps []string, reqRaw []byte) ([]requirement, error) {
+	var reqs []requirement
+	if len(deps) > 0 {
+		rows, err := tx.Query(ctx, `SELECT step_key, dependency_version FROM plan_steps WHERE plan_id = $1 AND step_key = ANY($2) ORDER BY ordinal, id`, planID, deps)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k, v string
+			if err := rows.Scan(&k, &v); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			reqs = append(reqs, requirement{Ref: batch.DependencyRef{Key: k, Version: v}, Provider: planProviderKey(planKey, k), Source: "package"})
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	external, err := parseRefs(reqRaw)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range external {
+		reqs = append(reqs, requirement{Ref: ref, Source: "history"})
+	}
+	return reqs, nil
 }
 
 // ---------------- FinalizePlanRun ----------------

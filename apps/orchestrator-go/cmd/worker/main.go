@@ -192,6 +192,8 @@ func main() {
 		"FailPlanIntake":       acts.FailPlanIntake,
 		"CreatePlanIntake":     acts.CreatePlanIntake,
 		"RoutePlanFile":        acts.RoutePlanFile,
+		// Cross-package prerequisites (P4, ADR 0008).
+		"ClaimStagePrerequisites": acts.ClaimStagePrerequisites,
 		// Reconciliation (R11, ADR 0006).
 		"StartReconciliation":    acts.StartReconciliation,
 		"ReconcilePage":          acts.ReconcilePage,

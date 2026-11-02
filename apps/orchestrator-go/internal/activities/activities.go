@@ -64,7 +64,11 @@ type Activities struct {
 	secrets   secretResolver
 	jobOrgs   *jobOrgCache
 	// chunkFx overrides the side effects of ProcessRowChunk (tests).
-	chunkFx    chunkEffects
+	chunkFx chunkEffects
+	// claimHook runs inside a prerequisite claim after the candidate
+	// completions are locked and before the claims are written (tests of
+	// the claim/invalidation interleaving).
+	claimHook  func()
 	chunkSleep func(context.Context, time.Duration) error
 	rowSlots   chan struct{}
 	// tokens is the OAuth2 client-credentials token cache shared by every
