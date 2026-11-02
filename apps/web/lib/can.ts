@@ -19,6 +19,7 @@ export type Action =
   | "manage_credentials"
   | "manage_campaigns"
   | "manage_plans"
+  | "act_on_dependencies"
   | "manage_releases"
   | "approve_release"
   | "view_activity"
@@ -39,6 +40,7 @@ const ROLES: Record<Action, Me["role"][]> = {
   manage_credentials: ["admin"],
   manage_campaigns: ["admin", "editor", "operator"],
   manage_plans: ["admin", "editor", "operator"],
+  act_on_dependencies: ["admin", "editor", "operator"],
   manage_releases: ["admin", "editor"],
   approve_release: ["admin"],
   view_activity: ["admin"],
