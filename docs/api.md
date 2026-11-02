@@ -6,7 +6,9 @@ This page is a human-readable summary of the most important routes.
 
 ## Conventions
 
-- All mutating endpoints require `Authorization: Bearer <jwt>`.
+- All mutating endpoints require `Authorization: Bearer <credential>`: a
+  person's JWT from `POST /auth/login`, or a service-account API key
+  (`mpk_…`, see [Service accounts and API keys](#service-accounts-and-api-keys-bl-009)).
 - JSON bodies; content type negotiation supports `application/json`.
 - Every response includes `X-Request-Id`; pass it back when filing issues.
 - Errors use RFC 7807 Problem Details with a platform extension `code`:
@@ -29,7 +31,64 @@ Returns `{ "token":"<jwt>", "expires_at":"..." }`. JWT is RS256, 1h TTL.
 
 ### `GET /auth/me`
 
-Returns the caller's user record + role. Used by the UI for RBAC gating.
+Returns the caller: `{ id, email, org_id, role, kind }`. `kind` is
+`person` or `service`; for a service account `email` is `null` and the
+response adds `service_account` (its name) and `api_key_id` (the key the
+request used). Used by the UI for RBAC gating and by agents (`whoami`).
+
+## Service accounts and API keys (BL-009)
+
+Machine identities for agents, the MCP server ([agents.md](agents.md)) and
+CI. A service account belongs to one organization and has a role like a
+person; it authenticates with long-lived API keys sent as
+`Authorization: Bearer mpk_…` on every route of this API. Details and key
+handling: [security.md](security.md#service-accounts-and-api-keys-bl-009).
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET    | `/service-accounts` | admin (person) | List: `{items, total, limit, offset}`; `q`, `limit` (≤ 200), `offset`. Each item: `id`, `name`, `description`, `role`, `disabled`, `key_count`, `active_key_count`, `last_used_at`, `created_at`, `updated_at`. |
+| POST   | `/service-accounts` | admin (person) | Create: `{ name, role, description? }`. `name` is 1–64 letters, digits, spaces, `-_.`, unique in the organization (`409`). `role` is `admin`, `editor`, `operator` or `viewer`. |
+| GET    | `/service-accounts/scopes` | admin | The scope catalogue: `{items: [{scope, description}]}`. |
+| GET    | `/service-accounts/{id}` | admin (person) | The account plus `keys`. |
+| PATCH  | `/service-accounts/{id}` | admin (person) | `{ role?, description?, disabled? }`. A new role applies to the account's next request. `disabled: true` stops every key at once; `false` restores them. |
+| GET    | `/service-accounts/{id}/keys` | admin (person) | `{items}`: `id`, `name`, `key_prefix`, `scopes`, `expires_at`, `last_used_at`, `revoked_at`, `created_at`. Never the key or its hash. |
+| POST   | `/service-accounts/{id}/keys` | admin (person) | Issue: `{ name, scopes: [...], expires_in_days? }` (1–3650; omitted = never). Returns the key's metadata plus **`key`, the full key, returned only this once**. `400` for an unknown or empty scope list, `409` for a disabled account. |
+| DELETE | `/service-accounts/{id}/keys/{key_id}` | admin (person) | Revoke; the key fails (`401`) on its next request. Revoking again returns the key unchanged. |
+
+"(person)": these routes refuse API keys (`403`), even an admin account's
+key with every scope, so a key can never mint or extend keys. Another
+organization's accounts and keys are `404`. Every create, update,
+disable/enable, issue and revoke is recorded in Activity (`service_account`
+/ `api_key` entries naming the key by prefix); the key itself is never
+recorded.
+
+**Scopes.** A key needs the scope of the route it calls, on top of the
+account's role; a missing scope is `403` with
+`this API key lacks the <scope> scope`. A write scope includes its read
+scope; `schedules:trigger` includes `schedules:read`; `*` is every scope.
+Routes not listed need `*`.
+
+| Scope | Routes |
+| ----- | ------ |
+| `templates:read` / `templates:write` | `/rule-templates/**`, `/templates/match`, fixtures |
+| `python:read` / `python:write` | `/python-modules/**` |
+| `dry_run` | `POST /dry-run` |
+| `files:write` | `POST /files`, `POST /files/sample` |
+| `preflight:read` / `preflight:write` | `/preflight/**` |
+| `jobs:read` / `jobs:write` | `/jobs/**` (including reconciliations), `GET /destinations/capacity` |
+| `exceptions:read` / `exceptions:write` | `/exceptions/**` |
+| `batches:read` / `batches:write` | `/batches/**`, `/plans/**`, `/plan-runs/**` |
+| `schedules:read` / `schedules:trigger` / `schedules:write` | `/schedules/**` (`trigger`, `pause`, `resume` need `schedules:trigger`) |
+| `mapping_suggestions` | `POST /mapping-suggestions` |
+| `reports:read` | `GET` of `/reports/**`, `/activity/**`, `/notifications/**`, `/notification-events`, `/notification-deliveries`, `/campaigns/**` |
+| none | `GET /auth/me`, `/healthz`, `/readyz`, `/openapi.json` |
+
+**Live jobs from API keys.** `POST /jobs` and `POST /jobs/{id}/rerun` with
+`execution_mode` `standard` (a live run) from an API key are `403` unless
+a person approved the template version: published it or made it the active
+version (a `rule_template publish` or `activate` Activity entry by a person
+account), or activated a release that carried it.
+`test` executions are not affected, and neither are people.
 
 ## Rule templates
 

@@ -398,10 +398,10 @@ creation time.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-11-02) |
 | **Priority** | P1 (ecosystem) |
 | **Added** | 2026-08-07 |
-| **Related** | REST + `/openapi.json`; `POST /mapping-suggestions`; dry-run; no MCP server in-repo today |
+| **Related** | REST + `/openapi.json`; `POST /mapping-suggestions`; dry-run; `apps/mcp-server`; [agents.md](agents.md); migration 0035 |
 
 **Problem**
 
@@ -419,6 +419,60 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 - Documented “agent playbook” (idempotent publish, dry-run before job)
 - Keep LLM output schema-validated (never execute unvalidated model JSON)
 
+**Implementation (2026-11-02, implemented-unverified).**
+
+Done:
+
+- **Machine identity** (migration 0035): service accounts with a role,
+  backed by a non-login `users` row (`account_kind = 'service'`), and
+  scoped, long-lived API keys (`mpk_…`): SHA-256 hashed at rest, prefix
+  shown, full key shown once, optional expiry, revocable, `last_used_at`,
+  every change in Activity (the actor of a key's actions is the service
+  account). Keys are bearer credentials on the existing REST API through the
+  same `AuthUser` extractor as JWTs; the account's current role applies and
+  each key's scopes are checked per route (unlisted routes need `*`).
+- **Guards**: keys can never manage accounts or keys; a key may start a live
+  (`standard`) job or re-run only on a template version a person published
+  or activated (else `403`), test executions are always allowed.
+- **Admin API** `/service-accounts…`, **Settings → Service accounts** page
+  (FitPage / Panel / Pager, light and dark), and
+  `migration-admin create-service-account` (prints the key once).
+- **MCP server** `apps/mcp-server` (TypeScript, official SDK; stdio and
+  stateless streamable HTTP): 22 tools — whoami; list / get / validate /
+  create (idempotent) / publish (idempotent) templates; list Python
+  modules; dry-run; upload, preflight, get preflight; start job (test or
+  live, live needs `confirm_live` and can be disabled by the operator);
+  pause / resume / cancel; job progress; list jobs, packages, schedules;
+  trigger schedule; mapping suggestions; list exceptions. Strict Zod input
+  schemas checked before any API call; template JSON validated against
+  `packages/rule-schema` (JSON Schema + Zod) before create, publish and
+  dry-run; compact, paged results. HTTP callers must authenticate (own key
+  passed through, or a shared host token). Dockerfile, opt-in compose
+  profile `mcp`, `make test-mcp`, CI job `mcp`.
+- **Agent playbook** [agents.md](agents.md); api.md, security.md,
+  install.md, USER_HANDBOOK.md §4a, development.md.
+- Tests: Rust route tests on Postgres (`tests/service_accounts.rs`: role and
+  scope limits, revoked / expired / disabled / forged keys, cross-org,
+  editors refused, keys refused on key management, the live-job rule); MCP
+  unit tests (every tool schema, validation) and integration against a
+  stubbed API over in-memory, streamable HTTP and stdio.
+
+Not done / open:
+
+- Not verified against a running stack: the MCP integration test uses a
+  stubbed API, not the real API with Temporal and the transform worker; no
+  Playwright test for the Settings page.
+- No "login/token" tool: agents use an API key, never a person's password.
+- No MCP resources or prompts (the playbook is in the server's
+  `instructions` and in agents.md), no MCP OAuth for the HTTP transport (a
+  bearer key or host token instead), no rate limit per key.
+- Key scopes cover routes by path prefix; a finer, per-action scope model
+  and IP allow-lists per key are not implemented.
+- The live-job rule covers `POST /jobs` and re-runs; packages, plan runs and
+  schedules created by a key are not gated (agents should not be given
+  `batches:write` or `schedules:write`).
+- Not an always-on chat agent inside the product.
+
 ---
 
 ## Index
@@ -433,4 +487,4 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 | BL-006 | Notify a person when a job (or batch) fails | P0 | in progress (implemented-unverified) |
 | BL-007 | Intake priority queues for watched buckets / SFTP | P1 | proposed |
 | BL-008 | Processing ETA + per-file / per-class SLA | P1 | in progress (implemented-unverified) |
-| BL-009 | First-class agent / MCP surface | P1 | proposed |
+| BL-009 | First-class agent / MCP surface | P1 | implemented-unverified (2026-11-02) |

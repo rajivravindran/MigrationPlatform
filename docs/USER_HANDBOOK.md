@@ -15,6 +15,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 2. [Start the stack and log in](#2-start-the-stack-and-log-in)
 3. [How a click becomes a migration](#3-how-a-click-becomes-a-migration)
 4. [Screens and roles](#4-screens-and-roles)
+    - 4a. [Service accounts and agents](#4a-service-accounts-and-agents)
 5. [First job (CSV → HTTP)](#5-first-job-csv--http)
 6. [JSON and XML sources](#6-json-and-xml-sources)
 7. [Templates — the mapping contract](#7-templates--the-mapping-contract)
@@ -258,6 +259,49 @@ overview, for the campaign chosen in the top bar, shows:
 
 Buttons for actions your role cannot take are hidden (the API refuses them
 anyway). The seed user is `admin`.
+
+---
+
+## 4a. Service accounts and agents
+
+An AI agent, a CI pipeline or the MCP server should not sign in as a
+person. Give it a **service account** instead: **Settings → Service
+accounts** (administrators only).
+
+1. **New service account**: a name (it appears in Activity as the actor of
+   everything the account does), a role (same roles as people; agents that
+   design and test templates need `editor`, agents that only run approved
+   templates `operator`), and a description of who owns it.
+2. **Issue key**: a key name (where it will live), an expiry, and the
+   **scopes** — which parts of the API the key may call, on top of the
+   role. Prefer specific scopes to `*`.
+3. Copy the key from the green box and store it in the agent's secret
+   store. It starts with `mpk_` and is **shown only once**; afterwards the
+   page shows only its prefix (`mpk_AbC123xYz9…`).
+
+The account list shows each account's role, how many keys are active and
+when it was last used. Select an account to change its role, see its keys
+(scopes, expiry, last used) and:
+
+- **Revoke** a key: anything using it fails on its next request.
+- **Disable** the account: all its keys stop at once. **Enable** restores
+  them.
+
+Rules the platform enforces for keys:
+
+- A key cannot manage service accounts or keys, whatever its role.
+- A key can start a **live** job only on a template version a **person**
+  published or activated. Agents run **test** executions; you review the
+  version (its JSON, the agent's dry-run and test results) and publish it
+  yourself when it is ready for live work.
+- Everything a key does is in **Activity**, under the service account's
+  name, like a person's actions; issuing and revoking keys are recorded too
+  (by prefix — the key itself is never shown or stored).
+
+The agent side — the MCP server, its tools, and the playbook agents
+follow (dry-run before a job, test before live, how to read progress and
+exceptions, what they must never do) — is in [agents.md](agents.md);
+running the MCP server is in [install.md](install.md#mcp-server-for-agents-bl-009).
 
 ---
 
@@ -1341,6 +1385,7 @@ activity failures.
 |-----|----------|
 | [install.md](install.md) | Trial / commercial deploy |
 | [api.md](api.md) | REST surface |
+| [agents.md](agents.md) | AI agents: MCP server tools and the agent playbook |
 | [connectors.md](connectors.md) | Connector internals |
 | [scheduling.md](scheduling.md) | Cron, overlap, cursors |
 | [url-templating.md](url-templating.md) | Path/query/header grammar |

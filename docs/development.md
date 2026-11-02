@@ -58,6 +58,7 @@ Main ones:
 MigrationPlatform/
 ├── apps/
 │   ├── api/                  # Rust axum API + sqlx migrations + admin CLI
+│   ├── mcp-server/           # Optional MCP server for agents (TypeScript, BL-009)
 │   ├── orchestrator-go/      # Go Temporal worker + connectors
 │   ├── transform-worker/     # Python sandboxed transform worker
 │   └── web/                  # Next.js UI
@@ -132,6 +133,8 @@ NEXT_PUBLIC_API_URL=http://localhost:8080 npm run dev
 | Go                      | `cd apps/orchestrator-go && go test ./...`        |
 | Python                  | `cd apps/transform-worker && pytest`              |
 | Web unit                | `cd apps/web && npm run lint && npm run build`    |
+| MCP server              | `make test-mcp` (`cd apps/mcp-server && npm ci && npm run typecheck && npm test`): tool schemas, rule-schema validation, and the server against a stubbed API over in-memory, streamable HTTP and stdio |
+| Service accounts / keys | `make test-rust-service-accounts` (`cargo test --manifest-path apps/api/Cargo.toml --test service_accounts -- --ignored`, Docker) |
 | Playwright e2e          | `cd apps/web && npx playwright test`              |
 | k6 smoke                | `k6 run tests/load/smoke_laptop.js`               |
 
