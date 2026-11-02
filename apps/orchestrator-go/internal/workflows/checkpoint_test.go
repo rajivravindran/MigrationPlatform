@@ -153,6 +153,7 @@ func registerPaged(env *testsuite.TestWorkflowEnvironment, src *pagedSource,
 	ingest func(context.Context, activities.IngestInput) (activities.IngestOutput, error)) {
 	stub := &src.stubActivities
 	env.RegisterActivityWithOptions(src.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(src.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))

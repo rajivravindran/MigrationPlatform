@@ -11,6 +11,7 @@ pub mod job_source;
 pub mod license_server;
 pub mod middleware;
 pub mod notifications;
+pub mod priority;
 pub mod progress;
 pub mod python_library;
 pub mod releases;

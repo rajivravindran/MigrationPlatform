@@ -55,6 +55,13 @@ pub struct BatchRow {
     pub manifest_version: Option<i32>,
     pub plan_id: Option<i64>,
     pub binding_json: Option<Value>,
+    /// Intake band (BL-007), fixed when the package is recorded; its stage
+    /// jobs take it. `priority_source` is `null` for packages recorded
+    /// before bands existed (they are P1).
+    #[serde(serialize_with = "crate::priority::ser_band")]
+    pub priority: i16,
+    pub priority_source: Option<String>,
+    pub priority_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -99,7 +106,7 @@ pub struct ListQuery {
     pub campaign_id: Option<i64>,
 }
 
-const BATCH_COLS: &str = "id, org_id, schedule_id, connector_id, batch_key, source_ref, status::text AS status, on_stage_failure, manifest_json, temporal_workflow_id, temporal_run_id, error_message, quarantine_ref, started_at, finished_at, created_at, updated_at, campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = batches.campaign_id) AS campaign_name, environment, manifest_version, plan_id, binding_json";
+const BATCH_COLS: &str = "id, org_id, schedule_id, connector_id, batch_key, source_ref, status::text AS status, on_stage_failure, manifest_json, temporal_workflow_id, temporal_run_id, error_message, quarantine_ref, started_at, finished_at, created_at, updated_at, campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = batches.campaign_id) AS campaign_name, environment, manifest_version, plan_id, binding_json, priority, priority_source, priority_reason";
 
 const STAGE_COLS: &str = "id, batch_id, stage_index, stage_key, file_path, template_key, rule_template_id, rule_template_version, job_id, status::text AS status, on_stage_failure, depends_on, sha256, template_digest, requires, provides, error_message, created_at, updated_at";
 
@@ -164,6 +171,10 @@ pub struct BatchCreate {
     /// a rewritten package (`.zip`, v1 manifest) and runs that instead.
     #[serde(default)]
     pub stages: Option<Vec<crate::routes::template_match::StageChoice>>,
+    /// Intake band for the package and its stage jobs (BL-007); P1 when
+    /// omitted.
+    #[serde(default)]
+    pub priority: Option<Value>,
 }
 
 async fn create_batch(
@@ -173,6 +184,7 @@ async fn create_batch(
 ) -> ApiResult<Json<BatchRow>> {
     require_role(&claims, &["admin", "editor", "operator"])?;
     crate::security::license::require_licensed()?;
+    let priority = crate::priority::decide_for_request(req.priority.as_ref(), None)?;
 
     let source_req = sources::parse_source_request(&req.source_ref)?;
     let mut source = sources::resolve_object(&state.db, claims.org, &source_req).await?;
@@ -202,8 +214,9 @@ async fn create_batch(
     let workflow_id = format!("batch-{}-{}", claims.org, uuid::Uuid::new_v4().simple());
 
     let mut row: BatchRow = sqlx::query_as(&format!(
-        "INSERT INTO batches (org_id, connector_id, source_ref, status, temporal_workflow_id, started_at, campaign_id)
-         VALUES ($1, $2, $3, 'pending'::batch_status, $4, now(), $5)
+        "INSERT INTO batches (org_id, connector_id, source_ref, status, temporal_workflow_id, started_at, campaign_id,
+                              priority, priority_source, priority_reason)
+         VALUES ($1, $2, $3, 'pending'::batch_status, $4, now(), $5, $6, $7, $8)
          RETURNING {BATCH_COLS}"
     ))
     .bind(claims.org)
@@ -211,6 +224,9 @@ async fn create_batch(
     .bind(&source_ref)
     .bind(&workflow_id)
     .bind(campaign.id)
+    .bind(priority.band)
+    .bind(priority.source)
+    .bind(&priority.reason)
     .fetch_one(&state.db)
     .await?;
 

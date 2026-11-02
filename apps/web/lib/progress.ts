@@ -117,7 +117,62 @@ export type LiveJob = {
   campaign_name?: string | null;
   last_error?: string | null;
   source_size?: number | null;
+} & IntakeFields;
+
+/** Intake priority band (BL-007): P0 starts first, P1 is the default. */
+export type Band = "P0" | "P1" | "P2";
+
+/** A job's band, why it has it, and its place in the admission queue. */
+export type IntakeFields = {
+  priority?: Band;
+  priority_source?: string | null;
+  priority_reason?: string | null;
+  queue_state?: "queued" | "admitted" | null;
+  queued_at?: string | null;
+  admitted_at?: string | null;
+  /** Waiting for a running-job slot now. */
+  queued?: boolean;
+  queue_wait_seconds?: number | null;
+  /** 1 = starts next (queue order: band, then arrival). */
+  queue_position?: number | null;
 };
+
+/** The installation's admission queue as the orchestrator last reported it. */
+export type QueueInfo = {
+  max_running: number;
+  fair_share_every: number;
+  capped: boolean;
+  reported_at?: string | null;
+  total_queued: number;
+  items?: LiveJob[];
+};
+
+export const PRIORITY_SOURCE_LABEL: Record<string, string> = {
+  schedule: "schedule setting",
+  connector: "connector setting",
+  pattern: "filename rule",
+  metadata: "object metadata",
+  package: "its package",
+  request: "chosen at submission",
+  rerun: "kept from the job it repeats",
+  default: "default"
+};
+
+/** "No. 3 of 7 waiting · at most 4 jobs run at once". */
+export function queueText(position: number | null | undefined, q?: QueueInfo | null): string {
+  const parts = [position ? `No. ${position}${q?.total_queued ? ` of ${q.total_queued}` : ""} waiting` : "waiting to start"];
+  if (q?.capped) parts.push(`at most ${q.max_running} job${q.max_running === 1 ? "" : "s"} run at once`);
+  return parts.join(" · ");
+}
+
+/** How the queue chooses, in words. */
+export function fairShareText(q?: QueueInfo | null): string {
+  if (!q) return "";
+  const order = "Higher bands start first, oldest first within a band";
+  return q.fair_share_every > 0
+    ? `${order}; after ${q.fair_share_every} start${q.fair_share_every === 1 ? "" : "s"} in a row that pass over lower-band work, the longest-waiting lower-band job starts next.`
+    : `${order} (strict priority: lower bands wait until higher bands are empty).`;
+}
 
 export type Capacity = {
   destination: string;

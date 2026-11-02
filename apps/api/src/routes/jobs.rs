@@ -45,9 +45,9 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Columns on `jobs` that map to [`JobRow`], including batch provenance.
-const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error, campaign_id, environment, execution_mode";
+const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error, campaign_id, environment, execution_mode, priority, priority_source, priority_reason, queue_state, queued_at, admitted_at";
 
-const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.campaign_id, j.environment, j.execution_mode, c.name AS campaign_name, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file, t.name AS template_name, t.template_key, j.expected_rows";
+const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.campaign_id, j.environment, j.execution_mode, j.priority, j.priority_source, j.priority_reason, j.queue_state, j.queued_at, j.admitted_at, c.name AS campaign_name, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file, t.name AS template_name, t.template_key, j.expected_rows";
 
 #[derive(sqlx::FromRow)]
 struct JobJoinRow {
@@ -103,6 +103,10 @@ pub struct JobCreate {
     /// so the job, its results and any retry read exactly them.
     #[serde(default)]
     pub limit_records: Option<u32>,
+    /// Intake band (BL-007): `P0`, `P1` (default) or `P2`. Fixed once the
+    /// job is admitted.
+    #[serde(default)]
+    pub priority: Option<Value>,
 }
 
 /// Most records a limited (test) run may take.
@@ -180,6 +184,7 @@ async fn create_job(
     crate::security::license::require_licensed()?;
     let execution_mode =
         crate::row_corrections::parse_execution_mode(req.execution_mode.as_deref())?;
+    let priority = crate::priority::decide_for_request(req.priority.as_ref(), None)?;
 
     let tpl_version =
         crate::admission::admit_template(&state.db, claims.org, req.rule_template_id, None)
@@ -225,8 +230,9 @@ async fn create_job(
     // Insert the job first so the workflow input can carry the real job id
     // (row/step outcomes are keyed by it).
     let mut row: JobRow = sqlx::query_as(&format!(
-        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by, campaign_id, execution_mode)
-         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7, $8)
+        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by, campaign_id, execution_mode,
+                           priority, priority_source, priority_reason)
+         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7, $8, $9, $10, $11)
          RETURNING {JOB_COLS}"
     ))
     .bind(claims.org)
@@ -237,6 +243,9 @@ async fn create_job(
     .bind(created_by)
     .bind(campaign.id)
     .bind(execution_mode)
+    .bind(priority.band)
+    .bind(priority.source)
+    .bind(&priority.reason)
     .fetch_one(&state.db)
     .await?;
 
@@ -517,6 +526,16 @@ async fn get_job(
     .fetch_optional(&state.db)
     .await?;
     let mut job = row.map(JobJoinRow::into_json).ok_or(ApiError::NotFound)?;
+    // Place in the admission queue while waiting for a slot (BL-007).
+    let waiting = job["queue_state"] == "queued"
+        && matches!(job["status"].as_str(), Some("pending" | "running" | "paused"));
+    if waiting {
+        let queue = crate::priority::load_queue(&state.db).await?;
+        if let Some(obj) = job.as_object_mut() {
+            obj.insert("queue_position".into(), json!(queue.position(id)));
+            obj.insert("queue".into(), queue.settings_json());
+        }
+    }
     // Throughput, ETA, SLA and stall state (BL-008); additive field.
     let progress = crate::progress::load_job_progress(
         &state.db,

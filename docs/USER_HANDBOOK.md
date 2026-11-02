@@ -897,6 +897,20 @@ several steps share a `quota.key`), or the orchestrator default marked
 carry counts, a search box (template, file or `#id`) and a template filter
 (`/jobs?template=`).
 
+When the installation limits how many jobs run at once (an operator sets
+`ADMISSION_MAX_RUNNING`), jobs that cannot start yet are listed under
+**Waiting to start** in the same panel, in the order they will start: their
+place ("No. 2"), band (**P0**, **P1**, **P2**), where the band came from,
+why, and how long they have waited. Higher bands start first, oldest first
+within a band, and every few starts the longest-waiting lower-band job gets
+its turn, so nothing waits forever. Running jobs are never stopped to make
+room. In **All jobs** a waiting job shows as **Queued**, and every job has
+its band in the **Priority** column. On the job page the status reads
+"Queued · No. N", the progress band says where it is in the queue, and
+**Run details → Priority** says why it has its band and, once started, how
+long it waited. See [§13](#priority-of-watched-files) for how a band is
+chosen.
+
 Job page (`/jobs/{id}`), one screen with no scrolling:
 
 | Control | API | Effect |
@@ -1206,6 +1220,31 @@ Watched-prefix / SFTP schedules do **not** start a single
 `MigrationWorkflow`. They run `WatchPrefixWorkflow`: list objects, skip
 already-seen keys, start **one job per new file**, or **one batch per
 archive**.
+
+### Priority of watched files
+
+Each new file or package gets a band: **P0** (first), **P1** (normal) or
+**P2** (last). The first of these that applies decides:
+
+1. the schedule's **priority** (`"priority": "P0"` on `POST /schedules`
+   or `PUT /schedules/{id}`; `null` clears it);
+2. the connector's `priority` (everything it picks up);
+3. the connector's `priority_rules`, for example
+   `[{"pattern": "*.vip.csv", "priority": "P0"}, {"pattern": "bulk-*", "priority": "P2"}]`
+   (first match wins, matched on the file name, then the full path);
+4. the file's object metadata `priority` (upload with
+   `x-amz-meta-priority: P0`) or an object tag `priority` (MinIO/S3 only);
+5. otherwise **P1**.
+
+The band is fixed when the job is recorded. Changing a setting affects
+files picked up afterwards. A package's stage jobs take the package's band.
+Files you upload yourself take the **priority** you send with `POST /jobs`
+(default P1); **Run again** keeps the original job's band unless you send
+another. The band only decides which waiting job starts next when the
+installation is at its running-job limit; it does not speed up a running
+job or change its SLA target (a template's SLA clock starts when the job is
+created, so queue time counts). Full rule:
+[scheduling](scheduling.md#intake-priority-and-the-admission-queue-bl-007).
 
 ### Batch archives
 

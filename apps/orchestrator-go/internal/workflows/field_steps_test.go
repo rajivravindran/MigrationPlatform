@@ -142,6 +142,7 @@ func TestMigrationWorkflowRoutesFieldStepsToThePythonTier(t *testing.T) {
 		return activities.CallEndpointOutput{Status: 200, Succeeded: true}, nil
 	}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(call, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))

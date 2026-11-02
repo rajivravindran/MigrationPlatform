@@ -54,6 +54,9 @@ type Deps struct {
 	// AllowPrivateDestinations mirrors ALLOW_PRIVATE_DESTINATIONS: it also
 	// permits http:// OAuth2 token URLs (development only).
 	AllowPrivateDestinations bool
+	// Admission is the intake queue setting (BL-007); nil admits every job
+	// at once.
+	Admission *AdmissionConfig
 }
 
 type Activities struct {

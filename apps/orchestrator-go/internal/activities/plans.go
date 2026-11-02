@@ -16,6 +16,7 @@ import (
 
 	"github.com/migration-platform/orchestrator/internal/batch"
 	"github.com/migration-platform/orchestrator/internal/plan"
+	"github.com/migration-platform/orchestrator/internal/priority"
 )
 
 // Plan runs: a file bound to a step of a migration plan. A run waits until
@@ -216,15 +217,27 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 		return out, nil
 	}
 
+	// A plan run's band is the schedule's explicit setting, else the
+	// default (BL-007); plan steps have no filename rules of their own.
+	decision := priority.DefaultDecision()
+	if band, err := scheduleBand(ctx, tx, out.ScheduleID); err != nil {
+		return out, err
+	} else if band != nil {
+		decision = priority.Decision{Band: *band, Source: priority.SourceSchedule,
+			Reason: fmt.Sprintf("the schedule sets %s for everything it picks up", *band)}
+	}
+
 	// The job is recorded in the run's campaign (the plan's).
 	err = tx.QueryRow(ctx, `
 		INSERT INTO jobs (
 			org_id, rule_template_id, rule_template_version, schedule_id,
-			source_ref, status, temporal_workflow_id, started_at, campaign_id
-		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7)
+			source_ref, status, temporal_workflow_id, started_at, campaign_id,
+			priority, priority_source, priority_reason
+		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7, $8, $9, $10)
 		ON CONFLICT (temporal_workflow_id) DO UPDATE SET updated_at = jobs.updated_at
 		RETURNING id`,
 		out.OrgID, out.RuleTemplateID, out.RuleTemplateVersion, scheduleID, srcJSON, out.WorkflowID, campaignID,
+		int16(decision.Band), decision.Source, decision.Reason,
 	).Scan(&out.JobID)
 	if err != nil {
 		return out, fmt.Errorf("insert plan run job: %w", err)

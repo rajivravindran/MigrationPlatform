@@ -60,10 +60,19 @@ var (
 		Name: "job_reconcile_errors_total",
 		Help: "Reconciler passes or job/batch repairs that failed.",
 	})
+	// Intake priority queue (BL-007).
+	IntakeAdmissions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "intake_admissions_total",
+		Help: "Queued jobs admitted to run, by band and whether the start was the queue head or a fair-share start of a lower band.",
+	}, []string{"band", "how"})
+	IntakeQueued = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "intake_queued_jobs",
+		Help: "Jobs waiting in the intake queue, by band (as of the last admission decision).",
+	}, []string{"band"})
 )
 
 func init() {
-	prometheus.MustRegister(RowsProcessed, RowsFailed, EndpointLatency, LicenseDenied, SFTPFailures, QuarantinedBatches, WatchLag, DAGBatches, JobsReconciled, BatchesReconciled, ReconcileErrors)
+	prometheus.MustRegister(RowsProcessed, RowsFailed, EndpointLatency, LicenseDenied, SFTPFailures, QuarantinedBatches, WatchLag, DAGBatches, JobsReconciled, BatchesReconciled, ReconcileErrors, IntakeAdmissions, IntakeQueued)
 }
 
 func ServeHTTP(addr string) *http.Server {

@@ -33,6 +33,11 @@ pub struct RerunRequest {
     /// `standard` (default) or `test`.
     #[serde(default)]
     pub execution_mode: Option<String>,
+    /// Intake band for the new job (BL-007); the original job's band when
+    /// omitted. Either way it is the new job's own choice: neither job's
+    /// band changes afterwards.
+    #[serde(default)]
+    pub priority: Option<Value>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -44,6 +49,7 @@ struct Original {
     source_ref: Value,
     campaign_id: i64,
     status: String,
+    priority: i16,
 }
 
 /// The warning shown before and returned after a re-run.
@@ -68,7 +74,7 @@ async fn rerun_job(
 
     let original: Original = sqlx::query_as(
         "SELECT j.rule_template_id, j.rule_template_version, t.template_key, t.name AS template_name,
-                j.source_ref, j.campaign_id, j.status::text AS status
+                j.source_ref, j.campaign_id, j.status::text AS status, j.priority
            FROM jobs j JOIN rule_templates t ON t.id = j.rule_template_id
           WHERE j.id = $1 AND j.org_id = $2",
     )
@@ -77,6 +83,8 @@ async fn rerun_job(
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound)?;
+    let priority =
+        crate::priority::decide_for_request(req.priority.as_ref(), Some((id, original.priority)))?;
 
     let template_id = req.rule_template_id.unwrap_or(original.rule_template_id);
     if template_id != original.rule_template_id {
@@ -138,8 +146,9 @@ async fn rerun_job(
     let mut tx = state.db.begin().await?;
     let new_id: i64 = sqlx::query_scalar(
         "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status,
-                           temporal_workflow_id, created_by, campaign_id, execution_mode)
-         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7, $8)
+                           temporal_workflow_id, created_by, campaign_id, execution_mode,
+                           priority, priority_source, priority_reason)
+         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id",
     )
     .bind(claims.org)
@@ -150,6 +159,9 @@ async fn rerun_job(
     .bind(created_by)
     .bind(campaign.id)
     .bind(execution_mode)
+    .bind(priority.band)
+    .bind(priority.source)
+    .bind(&priority.reason)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -168,6 +180,8 @@ async fn rerun_job(
         "rule_template_id": binding.id,
         "rule_template_version": binding.version,
         "execution_mode": execution_mode,
+        "priority": crate::priority::label(priority.band),
+        "priority_source": priority.source,
         "campaign_id": campaign.id,
         "source_ref": source_ref,
         "original_status": original.status,
@@ -185,6 +199,11 @@ async fn rerun_job(
             Some(format!("{} v{}", original.template_name, binding.version)),
         ),
         Change::new("Run type", None, Some(run_type.into())),
+        Change::new(
+            "Priority",
+            Some(crate::priority::label(original.priority)),
+            Some(crate::priority::label(priority.band)),
+        ),
     ];
     if let Some(f) = &filename {
         changes.insert(

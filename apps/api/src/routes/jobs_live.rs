@@ -149,13 +149,20 @@ struct LiveRow {
     campaign_name: Option<String>,
     execution_mode: String,
     last_error: Option<String>,
+    priority: i16,
+    priority_source: Option<String>,
+    priority_reason: Option<String>,
+    queue_state: Option<String>,
+    queued_at: Option<DateTime<Utc>>,
+    admitted_at: Option<DateTime<Utc>>,
 }
 
 const LIVE_SELECT: &str = "SELECT j.id, j.status::text AS status, j.rule_template_id, j.rule_template_version,
         t.template_key, t.name AS template_name, t.schema_json, j.source_ref, s.file_path AS stage_file,
         j.batch_id, j.totals_json, j.expected_rows, j.expected_rows_basis, j.created_at, j.started_at,
         j.finished_at, j.paused_at, u.email::text AS created_by_email, c.name AS campaign_name,
-        j.execution_mode, j.last_error
+        j.execution_mode, j.last_error, j.priority, j.priority_source, j.priority_reason,
+        j.queue_state, j.queued_at, j.admitted_at
      FROM jobs j
      LEFT JOIN rule_templates t ON t.id = j.rule_template_id
      LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
@@ -168,6 +175,12 @@ fn count(totals: &Value, key: &str) -> Option<i64> {
 
 fn is_active(status: &str) -> bool {
     matches!(status, "pending" | "running" | "paused")
+}
+
+/// Waiting in the admission queue (BL-007): its workflow has started but
+/// has not been given a running-job slot, so no record is being read.
+fn is_queued(row: &LiveRow) -> bool {
+    row.queue_state.as_deref() == Some("queued") && is_active(&row.status)
 }
 
 /// Whether `jobs.totals_json` moves per row: the engine's live-progress
@@ -399,6 +412,21 @@ fn live(row: &LiveRow, samples: Vec<Sample>, now: DateTime<Utc>, sample_secs: u6
         "source_size": row.source_ref.get("size").and_then(Value::as_i64),
         "counts_source": t.get("counts_source").and_then(Value::as_str).unwrap_or("totals"),
     });
+    let mut json = json;
+    // Intake priority and the admission queue (BL-007).
+    let intake = json!({
+        "priority": crate::priority::label(row.priority),
+        "priority_source": row.priority_source,
+        "priority_reason": row.priority_reason,
+        "queue_state": row.queue_state,
+        "queued_at": row.queued_at,
+        "admitted_at": row.admitted_at,
+        "queued": is_queued(row),
+        "queue_wait_seconds": row.queued_at.map(|q| (row.admitted_at.unwrap_or(now) - q).num_seconds().max(0)),
+    });
+    if let (Some(obj), Value::Object(extra)) = (json.as_object_mut(), intake) {
+        obj.extend(extra);
+    }
     Live {
         json,
         rate,
@@ -470,10 +498,25 @@ async fn running_jobs(
 ) -> ApiResult<Json<Value>> {
     let jobs = load_live(&state, claims.org, ACTIVE, None).await?;
     let combined: f64 = jobs.iter().filter_map(|l| l.rate).sum();
+    // Queued jobs are listed apart, in the order the gate starts them
+    // (band, then arrival), with their place in the installation's queue.
+    let queue = crate::priority::load_queue(&state.db).await?;
+    let (mut queued, running): (Vec<Value>, Vec<Value>) = jobs
+        .into_iter()
+        .map(|l| l.json)
+        .partition(|j| j["queued"] == true);
+    for j in queued.iter_mut() {
+        let id = j["id"].as_i64().unwrap_or(0);
+        j["queue_position"] = json!(queue.position(id));
+    }
+    queued.sort_by_key(|j| j["queue_position"].as_i64().unwrap_or(i64::MAX));
+    let mut settings = queue.settings_json();
+    settings["items"] = json!(queued);
     Ok(Json(json!({
-        "items": jobs.iter().map(|l| &l.json).collect::<Vec<_>>(),
+        "items": running,
         "combined_rps": (combined * 100.0).round() / 100.0,
         "sample_seconds": crate::notifications::config().sample_secs,
+        "queue": settings,
     })))
 }
 
@@ -533,6 +576,11 @@ async fn job_progress(
     };
     let mut out = l.json;
     let now = Utc::now();
+    if out["queued"] == true {
+        let queue = crate::priority::load_queue(&state.db).await?;
+        out["queue_position"] = json!(queue.position(id));
+        out["queue"] = queue.settings_json();
+    }
     out["series"] = json!(series(&l.samples, now));
     out["window_seconds"] = json!(progress::WINDOW_SECS);
     // The destination this job draws most from, with every running job's
@@ -820,7 +868,34 @@ mod tests {
             campaign_name: None,
             execution_mode: "standard".into(),
             last_error: None,
+            priority: 1,
+            priority_source: Some("default".into()),
+            priority_reason: None,
+            queue_state: None,
+            queued_at: None,
+            admitted_at: None,
         }
+    }
+
+    #[test]
+    fn queued_jobs_report_band_and_wait() {
+        let now = t0() + Duration::seconds(300);
+        let mut r = row("running", json!({}));
+        r.priority = 0;
+        r.queue_state = Some("queued".into());
+        r.queued_at = Some(t0() + Duration::seconds(60));
+        let l = live(&r, vec![], now, 5);
+        assert_eq!(l.json["priority"], "P0");
+        assert_eq!(l.json["queued"], true);
+        assert_eq!(l.json["queue_wait_seconds"], 240);
+        r.queue_state = Some("admitted".into());
+        r.admitted_at = Some(t0() + Duration::seconds(120));
+        let l = live(&r, vec![], now, 5);
+        assert_eq!(l.json["queued"], false);
+        assert_eq!(l.json["queue_wait_seconds"], 60);
+        r.status = "succeeded".into();
+        r.queue_state = Some("queued".into());
+        assert_eq!(live(&r, vec![], now, 5).json["queued"], false, "a finished job is not waiting");
     }
 
     #[test]

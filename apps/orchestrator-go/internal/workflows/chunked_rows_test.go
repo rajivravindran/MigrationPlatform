@@ -172,6 +172,7 @@ func newChunkEnv(t *testing.T, s *chunkSource) (*testsuite.TestWorkflowEnvironme
 	env.RegisterWorkflow(MigrationWorkflow)
 	stub := &s.stubActivities
 	env.RegisterActivityWithOptions(s.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(s.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(s.ProcessRowChunk, activities.RegisterOptions("ProcessRowChunk"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))

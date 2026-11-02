@@ -57,6 +57,7 @@ func registerStub(env *testsuite.TestWorkflowEnvironment, stub interface {
 	ExportJobResults(any, activities.ExportJobResultsInput) error
 }) {
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
@@ -114,6 +115,7 @@ func TestRetryRowWorkflowUsesPersistedRowData(t *testing.T) {
 		return activities.CallEndpointOutput{Status: 200, Succeeded: true}, nil
 	}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(capture, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -202,6 +204,7 @@ func TestMigrationWorkflowRendersTemplatedDestinationPerRow(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(captureCallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -239,6 +242,7 @@ func TestMigrationWorkflowFailsRowOnUnresolvedPathParam(t *testing.T) {
 	}
 	stub := &stubActivities{tpl: tpl, rows: []connectors.Row{{Index: 0, Data: map[string]any{}}}}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -314,6 +318,7 @@ func TestMigrationWorkflowExecutesChainPerRow(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -373,6 +378,7 @@ func TestMigrationWorkflowChainStopsAtFailedStep(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -444,6 +450,7 @@ func TestMigrationWorkflowChainContinuesOnFailure(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -489,6 +496,7 @@ func TestRetryRowResumesAtFailedStep(t *testing.T) {
 		return activities.CallEndpointOutput{Status: 200, Succeeded: true, Body: []byte(`{"ok":true}`)}, nil
 	}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -587,6 +595,7 @@ func TestMigrationWorkflowHappyPath(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))

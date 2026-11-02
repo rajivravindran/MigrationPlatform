@@ -245,6 +245,7 @@ func runPreflightWF(t *testing.T, stub *preflightStub, in PreflightInput) prefli
 	env := ts.NewTestWorkflowEnvironment()
 	env.SetTestTimeout(10 * time.Second)
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.PreflightScan, activities.RegisterOptions("PreflightScan"))
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.RecordPreflight, activities.RegisterOptions("RecordPreflight"))
