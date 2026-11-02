@@ -1,0 +1,102 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job: org A source_ref",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source not found for this organization; upload the file with POST /files first"
+      }
+    },
+    {
+      "check": "job: org A source_id",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source not found for this organization; upload the file with POST /files first"
+      }
+    },
+    {
+      "check": "job: local path",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source_ref.path is not accepted; expected {\"source_id\": N}, an upload source_ref ({\"type\":\"minio\",\"bucket\",\"key\"} from POST /files), or {\"type\":\"connector\",\"connector_id\": N, \"extra\": {...}}"
+      }
+    },
+    {
+      "check": "job: metadata url",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source_ref.url is not accepted; expected {\"source_id\": N}, an upload source_ref ({\"type\":\"minio\",\"bucket\",\"key\"} from POST /files), or {\"type\":\"connector\",\"connector_id\": N, \"extra\": {...}}"
+      }
+    },
+    {
+      "check": "job: JSON string",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source_ref must be a JSON object; expected {\"source_id\": N}, an upload source_ref ({\"type\":\"minio\",\"bucket\",\"key\"} from POST /files), or {\"type\":\"connector\",\"connector_id\": N, \"extra\": {...}}"
+      }
+    },
+    {
+      "check": "sample: org A key",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source not found for this organization; upload the file with POST /files first"
+      }
+    },
+    {
+      "check": "sample: org A source_id",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source not found for this organization; upload the file with POST /files first"
+      }
+    },
+    {
+      "check": "batch: org A source_id",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: source not found for this organization; upload the file with POST /files first"
+      }
+    },
+    {
+      "check": "watched connector over org A uploads",
+      "passed": true,
+      "status": 400,
+      "detail": {
+        "code": "bad_request",
+        "message": "bad request: prefix must start with orgs/3/ (got \"uploads/1/\")"
+      }
+    },
+    {
+      "check": "no org B job row created",
+      "passed": true,
+      "before": null,
+      "after": null
+    },
+    {
+      "check": "no org B destination receipts",
+      "passed": true,
+      "receipts": 0
+    }
+  ],
+  "org_a_source_id": 2,
+  "scenario": "source-authz",
+  "duration_s": 0.4,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

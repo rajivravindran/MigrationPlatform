@@ -1,0 +1,117 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "migration succeeded despite the export failure",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "export failure is visible on the job",
+      "passed": true,
+      "detail": "activity error (type: ExportJobResults, scheduledEventID: 70, startedEventID: 75, identity: 1@fd76fb2fd147@): put results jobs/170/exports/40/results.csv: Bucket quota exceeded (type: wrapError, retryable: true): Bucket quota exceeded (type: ErrorResponse, retryable: true)"
+    },
+    {
+      "check": "results still download (from the database)",
+      "passed": true,
+      "detail": {
+        "got": 40,
+        "want": 40
+      }
+    },
+    {
+      "check": "export retry accepted (202)",
+      "passed": true,
+      "detail": {
+        "got": 202,
+        "want": 202
+      }
+    },
+    {
+      "check": "the export workflow completed",
+      "passed": true,
+      "detail": {
+        "got": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "want": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+      }
+    },
+    {
+      "check": "export retry succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "job outcome unchanged",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "results file covers every row",
+      "passed": true,
+      "detail": {
+        "got": 40,
+        "want": 40
+      }
+    },
+    {
+      "check": "results download from the exported file",
+      "passed": true,
+      "detail": {
+        "got": 40,
+        "want": 40
+      }
+    },
+    {
+      "check": "export retry made zero destination calls",
+      "passed": true,
+      "detail": {
+        "got": 40,
+        "want": 40
+      }
+    },
+    {
+      "check": "destination effects unchanged",
+      "passed": true,
+      "detail": {
+        "got": 40,
+        "want": 40
+      }
+    },
+    {
+      "check": "one export workflow ran",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    }
+  ],
+  "job": {
+    "id": 170,
+    "status": "succeeded",
+    "export_status": "succeeded",
+    "export_error": null,
+    "results_ref": {
+      "bucket": "migration",
+      "failed_key": "jobs/170/exports/40/results-failed.csv",
+      "failed_rows": 0,
+      "key": "jobs/170/exports/40/results.csv",
+      "revision": 40,
+      "rows": 40,
+      "type": "minio"
+    }
+  },
+  "scenario": "export-recovery",
+  "duration_s": 19.0,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

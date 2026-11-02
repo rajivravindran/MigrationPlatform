@@ -60,6 +60,37 @@ func (a *Activities) quotaRequest(ctx context.Context, in CallEndpointInput) (qu
 	return quota.Request{Scope: quota.Scope(org, key, host, secret), JobID: in.JobID, RPS: rps, Burst: burst}, nil
 }
 
+// chunkHeartbeatKey marks the context of a row run by ProcessRowChunk.
+type chunkHeartbeatKey struct{}
+
+// withChunkHeartbeat marks ctx as belonging to a row chunk, whose own ticker
+// heartbeats with the activity's context (DEF-023).
+func withChunkHeartbeat(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chunkHeartbeatKey{}, true)
+}
+
+func chunkOwnsHeartbeat(ctx context.Context) bool {
+	v, _ := ctx.Value(chunkHeartbeatKey{}).(bool)
+	return v
+}
+
+// quotaWaitHeartbeat is what a quota wait calls while it waits: the
+// activity's heartbeat, except inside a row chunk. There a row's context
+// is a short-lived per-attempt context; the SDK batches heartbeats and
+// flushes the last one with the context it was given, after the row has
+// finished and cancelled it. That flush fails, the SDK treats the failure
+// as a lost heartbeat and cancels the whole chunk activity locally, and
+// the server only notices at the heartbeat timeout: under destination
+// quota backpressure chunks were cancelled and retried with growing
+// backoff and throughput collapsed (DEF-023). The chunk's ticker keeps
+// the activity alive instead.
+func quotaWaitHeartbeat(ctx context.Context) func() {
+	if chunkOwnsHeartbeat(ctx) {
+		return nil
+	}
+	return func() { activity.RecordHeartbeat(ctx) }
+}
+
 // admitDestination waits for destination quota. It runs before the
 // operation ledger opens an attempt, so a wait that ends the activity
 // (worker loss, timeout) leaves no "sending" operation behind.
@@ -78,7 +109,7 @@ func (a *Activities) admitDestination(ctx context.Context, in CallEndpointInput)
 }
 
 func (a *Activities) admit(ctx context.Context, req quota.Request) error {
-	_, err := a.d.Quota.Acquire(ctx, req, func() { activity.RecordHeartbeat(ctx) })
+	_, err := a.d.Quota.Acquire(ctx, req, quotaWaitHeartbeat(ctx))
 	if w, ok := quota.IsWaitExceeded(err); ok {
 		return temporal.NewApplicationErrorWithOptions(w.Error(), ErrTypeQuotaWait,
 			temporal.ApplicationErrorOptions{NextRetryDelay: w.RetryAfter})

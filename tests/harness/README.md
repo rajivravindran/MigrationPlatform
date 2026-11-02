@@ -113,6 +113,13 @@ with other runs:
 | `two-schedules-redelivery` | A4: two schedules over one watched connector execute once each; repeat triggers and a lost cursor start nothing |
 | `archive-overwrite` | F3: archive overwritten before unpack is quarantined; staged file overwritten before its stage fails that stage only |
 | `long-chain` | F4: 10-step chain through two continue-as-new, then input ending exactly at the continuation boundary (slow: ~1h) |
+
+`continue-as-new` and `long-chain` need the per-row workflow path: with row
+chunks (the default) these inputs never reach the history budget, so the
+scenarios fail their "continued as new" checks. Run them with the
+orchestrator's `ROW_CHUNKS=off`, for example with an override file that sets
+it and `HARNESS_COMPOSE="docker compose -f infra/docker-compose.yml -f
+infra/docker-compose.harness.yml -f <override>"` (P8 record, section 1).
 | `export-race` | F5: export racing a row retry is fenced; published `exports/<rev>/` files and export status stay current |
 | `from-start-redelivery` | F1: from-start resend whose activity completion is lost (Temporal frozen, worker killed) is replayed, not re-sent |
 

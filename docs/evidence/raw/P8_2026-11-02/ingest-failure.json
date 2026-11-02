@@ -1,0 +1,54 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "the job records the ingest failure",
+      "passed": true,
+      "detail": "ingest: activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@fd76fb2fd147@): stat source 2: The specified key does not exist. (type: wrapError, retryable: true): The specified key does not exist. (type: ErrorResponse, retryable: true)"
+    },
+    {
+      "check": "nothing was sent to the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "job totals agree with persisted rows",
+      "passed": true,
+      "detail": {
+        "got": {
+          "processed": 0,
+          "failed": 0,
+          "unresolved": 0,
+          "total": 0
+        },
+        "want": {
+          "processed": 0,
+          "failed": 0,
+          "unresolved": 0,
+          "total": 0
+        }
+      }
+    }
+  ],
+  "job": {
+    "id": 168,
+    "status": "failed",
+    "last_error": "ingest: activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@fd76fb2fd147@): stat source 2: The specified key does not exist. (type: wrapError, retryable: true): The specified key does not exist. (type: ErrorResponse, retryable: true)",
+    "export_status": "succeeded"
+  },
+  "scenario": "ingest-failure",
+  "duration_s": 3.5,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

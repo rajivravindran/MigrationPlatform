@@ -318,7 +318,7 @@ function AuthSection({ tpl, active, canEdit, onChange }: { tpl: TemplateJson; ac
 
   return (
     <section className="flex flex-col gap-2">
-      <SectionTitle right={canManageCredentials ? <a className="text-brand-700 hover:underline" href="/settings/credentials">Manage credentials</a> : undefined}>Authentication</SectionTitle>
+      <SectionTitle right={canManageCredentials ? <a className="text-brand-700 hover:underline" href="/settings/destination-credentials">Manage credentials</a> : undefined}>Authentication</SectionTitle>
       <Setting label="Type" hint="The credential value is resolved when the call is made and never stored in the template.">
         <Select
           id="auth-type"

@@ -6,7 +6,7 @@
 //! previously uploaded object out of S3 and asks `crate::sampling` to derive a
 //! column palette + a few preview rows for the Designer UI.
 
-use axum::extract::{Multipart, State};
+use axum::extract::{DefaultBodyLimit, Multipart, State};
 use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
@@ -23,8 +23,43 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/files", post(upload_file))
+        .route(
+            "/files",
+            post(upload_file).layer(DefaultBodyLimit::max(upload_limit_bytes(
+                std::env::var("MAX_UPLOAD_MB").ok().as_deref(),
+            ))),
+        )
         .route("/files/sample", post(sample_file))
+}
+
+/// Largest upload `POST /files` accepts, in MiB, when `MAX_UPLOAD_MB` is unset.
+pub const DEFAULT_MAX_UPLOAD_MB: usize = 512;
+
+/// The upload limit in bytes from `MAX_UPLOAD_MB` (1–16384), else
+/// [`DEFAULT_MAX_UPLOAD_MB`]. Without it axum's default body limit of 2 MB
+/// applied, so a 100,000-row CSV (about 4 MB) failed with "Error parsing
+/// `multipart/form-data` request" (DEF-036). The file is held in memory
+/// while it is hashed and stored, so size this to the API's memory.
+pub fn upload_limit_bytes(max_upload_mb: Option<&str>) -> usize {
+    let mb = max_upload_mb
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|mb| (1..=16_384).contains(mb))
+        .unwrap_or(DEFAULT_MAX_UPLOAD_MB);
+    mb * 1024 * 1024
+}
+
+#[cfg(test)]
+mod upload_limit_tests {
+    use super::*;
+
+    #[test]
+    fn upload_limit_defaults_and_bounds() {
+        assert_eq!(upload_limit_bytes(None), 512 * 1024 * 1024);
+        assert_eq!(upload_limit_bytes(Some("64")), 64 * 1024 * 1024);
+        assert_eq!(upload_limit_bytes(Some("0")), 512 * 1024 * 1024);
+        assert_eq!(upload_limit_bytes(Some("x")), 512 * 1024 * 1024);
+        assert_eq!(upload_limit_bytes(Some("99999")), 512 * 1024 * 1024);
+    }
 }
 
 #[derive(Serialize)]

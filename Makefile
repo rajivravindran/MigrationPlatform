@@ -23,7 +23,7 @@ help:
 	@echo "  make build       Build all images"
 	@echo "  make rebuild     Force rebuild of all images"
 	@echo "  make seed        Create demo org, admin user, sample template + CSV"
-	@echo "  make smoke       Run the k6 laptop smoke against the running stack (10k rows)"
+	@echo "  make smoke       Run the k6 smoke: 1,000 rows to the harness fixture (make harness-up, seed)"
 	@echo "  make test        Run all unit/integration tests"
 	@echo "  make harness-up  Stack + destination fixture; then make harness-setup harness"
 	@echo
@@ -116,13 +116,18 @@ rebuild:
 seed:
 	./scripts/seed.sh
 
-# Laptop smoke (tests/load/README.md): needs the stack up and seeded, and k6.
+# Laptop smoke (tests/load/README.md): the CI compose-smoke k6 step. Needs the
+# stack with the harness overlay (make harness-up), seeded, and k6. Rows go to
+# the destination fixture (DEST_URL); `make smoke DEST_URL= RULE_TEMPLATE_ID=<id>`
+# runs an existing template instead. The target used to run
+# tests/load/smoke-compose.js, which does not exist (DEF-026).
 SMOKE_CSV ?= /tmp/migration-smoke.csv
 smoke:
-	python3 tests/load/generate_csv.py --rows $${ROWS:-10000} --out $(SMOKE_CSV)
+	python3 tests/load/generate_csv.py --rows $${ROWS:-1000} --out $(SMOKE_CSV)
 	API=$${API:-http://localhost:8080}; \
 	  API=$$API TOKEN=$$(API=$$API ./scripts/login.sh) \
 	  RULE_TEMPLATE_ID=$${RULE_TEMPLATE_ID:-1} SOURCE_CSV=$(SMOKE_CSV) \
+	  DEST_URL=$${DEST_URL-http://destination-fixture:8099/v1/smoke} \
 	  k6 run tests/load/smoke_laptop.js
 
 test: test-rust test-go test-py test-web test-schema test-mcp

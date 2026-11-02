@@ -44,17 +44,22 @@ pub struct CandidateTemplate {
 }
 
 /// The version of each template that a new job from the dialog would run:
-/// today the latest published version. The one place that decides it, so it
-/// can follow an "active version" when templates have one.
+/// the template's *active* version (DEF-016), else its latest published
+/// version. It must agree with `GET /rule-templates?published=true`, which
+/// fills the dialog's template choices: after "Make v1 active" the match
+/// used to preselect the newer v2 and start the job on it (DEF-020).
 pub(crate) async fn candidate_templates(
     db: &sqlx::PgPool,
     org: i64,
 ) -> sqlx::Result<Vec<CandidateTemplate>> {
     sqlx::query_as(
-        "SELECT DISTINCT ON (template_key) id, template_key, version, name, schema_json
-         FROM rule_templates
-         WHERE org_id = $1 AND published
-         ORDER BY template_key, version DESC",
+        "SELECT DISTINCT ON (t.template_key) t.id, t.template_key, t.version, t.name, t.schema_json
+         FROM rule_templates t
+         LEFT JOIN template_active_versions a ON a.org_id = t.org_id AND a.template_key = t.template_key
+         WHERE t.org_id = $1 AND t.published
+         ORDER BY t.template_key,
+                  CASE WHEN a.rule_template_id = t.id THEN 0 ELSE 1 END,
+                  t.version DESC",
     )
     .bind(org)
     .fetch_all(db)
@@ -722,6 +727,18 @@ pub struct StageChoice {
     pub template_id: i64,
 }
 
+/// The operator chose exactly a v2 manifest's files, each with a version
+/// of the template the manifest names (the manifest pins which version
+/// runs). Order does not matter: v2 stages run by their dependency graph.
+pub(crate) fn v2_choices_match(m: &archive::Manifest, plan: &[archive::StagePlan]) -> bool {
+    m.files.len() == plan.len()
+        && m.files.iter().all(|f| {
+            plan.iter().any(|p| {
+                p.path == f.path && f.template_key.as_deref() == Some(p.template_key.as_str())
+            })
+        })
+}
+
 /// A package that runs exactly `choices`, in that order: the original
 /// archive when its v1 manifest already says so, otherwise a `.zip` with a
 /// rewritten v1 manifest (keeping manifest stage ids, dependencies between
@@ -798,6 +815,22 @@ pub(crate) async fn repack_package(
             on_failure: declared.and_then(|f| f.on_failure.clone()),
         });
     }
+    // A version 2 manifest pins template versions, file checksums and
+    // cross-package prerequisites (requires/provides, P4). A v1 rewrite
+    // would silently drop all of them (DEF-024), so a v2 package runs as
+    // packaged when the choices are its own files and templates, and is
+    // refused otherwise.
+    if let Some(m) = manifest.as_ref().filter(|m| m.version >= 2) {
+        if v2_choices_match(m, &plan) {
+            return Ok(source.clone());
+        }
+        return Err(ApiError::BadRequest(
+            "this package has a version 2 manifest, which pins each file's template version, checksum and \
+             prerequisites; run it with the files and templates its manifest names, or change manifest.json"
+                .into(),
+        ));
+    }
+
     let kept: HashSet<String> = plan.iter().map(|s| s.id.clone()).collect();
     for s in &mut plan {
         s.depends_on.retain(|d| kept.contains(d));

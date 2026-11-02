@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { Chip } from "@/components/ops";
+import { FitPage, Panel } from "@/components/layout";
+import { Chip, Tabs } from "@/components/ops";
 import { Button, Card, EmptyState, ErrorState, FormField, Input, LoadingState, PageHeader, Select, Textarea, formatDateTime } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { canEdit, useMe } from "@/lib/auth";
@@ -35,27 +36,51 @@ export default function ReleasesPage() {
     queryFn: () => apiFetch<{ installation: Installation; items: Release[]; exports: ReleaseExport[] }>("/releases")
   });
   const inst = data?.installation;
+  const canPromote = canEdit(role) || role === "admin";
+  // DEF-021: the page fits the window (no page scroll at 1440x900 / 1280x800);
+  // each part is a tab that scrolls inside its panel.
+  const [tab, setTab] = useState<ReleasesTab>("history");
+  const tabs: { id: ReleasesTab; label: string; count?: number }[] = [
+    { id: "history", label: "Releases", count: data?.items.length },
+    ...(canPromote ? [{ id: "promote" as const, label: role === "admin" ? "Export and import" : "Export" }] : []),
+    { id: "bindings", label: "Bindings" },
+    ...(data?.exports.length ? [{ id: "exports" as const, label: "Exports", count: data.exports.length }] : [])
+  ];
   return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow={inst ? <EnvironmentTag installation={inst} /> : null}
-        title="Releases"
-        description="Promote published templates and plans between separate Development, UAT and Production installations as immutable, digest-addressed bundles. A bundle carries definitions, transformation code and synthetic fixtures — never credentials, customer data or execution history."
-      />
+    <FitPage
+      header={
+        <PageHeader
+          eyebrow={inst ? <EnvironmentTag installation={inst} /> : null}
+          title="Releases"
+          description="Promote published templates and plans between separate Development, UAT and Production installations as immutable, digest-addressed bundles. A bundle carries definitions, transformation code and synthetic fixtures — never credentials, customer data or execution history."
+        />
+      }
+    >
       {isLoading ? <LoadingState label="Loading releases" /> : null}
       {error ? <ErrorState error={error} retry={() => refetch()} /> : null}
-      {inst ? (
-        <div className="grid gap-6 lg:grid-cols-2">
-          {canEdit(role) ? <ExportCard /> : null}
-          {role === "admin" ? <ImportCard installation={inst} /> : null}
-        </div>
+      {data && inst ? (
+        <Panel className="flex-1" bodyClassName="flex flex-col">
+          <div className="shrink-0 px-4 pt-2">
+            <Tabs idBase="releases" value={tab} onChange={setTab} tabs={tabs} />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4" data-testid={`releases-tab-${tab}`}>
+            {tab === "history" ? <History items={data.items} /> : null}
+            {tab === "promote" && canPromote ? (
+              <div className="grid gap-6 lg:grid-cols-2">
+                {canEdit(role) ? <ExportCard /> : null}
+                {role === "admin" ? <ImportCard installation={inst} /> : null}
+              </div>
+            ) : null}
+            {tab === "bindings" ? <BindingsCard admin={role === "admin"} /> : null}
+            {tab === "exports" && data.exports.length ? <Exports items={data.exports} /> : null}
+          </div>
+        </Panel>
       ) : null}
-      {data ? <BindingsCard admin={role === "admin"} /> : null}
-      {data ? <History items={data.items} /> : null}
-      {data && data.exports.length ? <Exports items={data.exports} /> : null}
-    </div>
+    </FitPage>
   );
 }
+
+type ReleasesTab = "history" | "promote" | "bindings" | "exports";
 
 function EnvironmentTag({ installation }: { installation: Installation }) {
   return (

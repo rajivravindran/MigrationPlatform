@@ -2,6 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Visually hidden content must never make the page scroll (UI rule 3).
+   Tailwind's sr-only is position: absolute; inside a panel that scrolls on
+   its own (no positioned ancestor) it escaped the panel's clipping and
+   lengthened the document: Executive at 1280x800 (DEF-027) and Settings →
+   Notifications with several channels (DEF-033). Fixed boxes never add to
+   the document's scroll height. focus:not-sr-only still wins on focus. */
+.sr-only {
+  position: fixed;
+}
+
 :root {
   color-scheme: dark;
   --page: #0f1522;

@@ -1,0 +1,6386 @@
+{
+  "passed": true,
+  "job": {
+    "id": 218,
+    "status": "succeeded",
+    "totals_json": {
+      "blocked": 0,
+      "execution": {
+        "chunks": {
+          "active": 0,
+          "created": 3,
+          "done": 3,
+          "rows": 250,
+          "rowsDispatched": 1250,
+          "total": 3
+        },
+        "ingestDone": true,
+        "maxActiveChunks": 1,
+        "maxParallelRows": 1,
+        "mode": "workflow",
+        "rows": "sequential"
+      },
+      "expected": 1250,
+      "failed": 0,
+      "processed": 1250,
+      "total": 1250,
+      "unresolved": 0
+    },
+    "temporal_workflow_id": "mig-1-aa969760-cc1b-4c67-9ee2-7f8074226545"
+  },
+  "template_id": 156,
+  "row_errors": [],
+  "source": {
+    "path": "tests/harness/out/generated/org-a-customers-1250.csv",
+    "records": 1250,
+    "sha256": "8a95ba3c7c2d8cf38240da501b6695efaacdfaaf341f09e22c3f8bf98d346bcf"
+  },
+  "faults": [],
+  "checks": [
+    {
+      "check": "every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 1250,
+        "source": 1250
+      }
+    },
+    {
+      "check": "dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 3,
+              "done": 3,
+              "rows": 250,
+              "rowsDispatched": 1250,
+              "total": 3
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "workflow",
+            "rows": "sequential"
+          },
+          "expected": 1250,
+          "failed": 0,
+          "processed": 1250,
+          "total": 1250,
+          "unresolved": 0
+        },
+        "rows_succeeded": 1250,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 1250,
+        "source": 1250
+      }
+    },
+    {
+      "check": "job continued as new at least once and its last run completed",
+      "passed": true,
+      "detail": {
+        "runs": 3,
+        "statuses": [
+          "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+          "WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW",
+          "WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW"
+        ]
+      }
+    }
+  ],
+  "dispositions": {
+    "A-GEN-00000": {
+      "row_index": 0,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00001": {
+      "row_index": 1,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00002": {
+      "row_index": 2,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00003": {
+      "row_index": 3,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00004": {
+      "row_index": 4,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00005": {
+      "row_index": 5,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00006": {
+      "row_index": 6,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00007": {
+      "row_index": 7,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00008": {
+      "row_index": 8,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00009": {
+      "row_index": 9,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00010": {
+      "row_index": 10,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00011": {
+      "row_index": 11,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00012": {
+      "row_index": 12,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00013": {
+      "row_index": 13,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00014": {
+      "row_index": 14,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00015": {
+      "row_index": 15,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00016": {
+      "row_index": 16,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00017": {
+      "row_index": 17,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00018": {
+      "row_index": 18,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00019": {
+      "row_index": 19,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00020": {
+      "row_index": 20,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00021": {
+      "row_index": 21,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00022": {
+      "row_index": 22,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00023": {
+      "row_index": 23,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00024": {
+      "row_index": 24,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00025": {
+      "row_index": 25,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00026": {
+      "row_index": 26,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00027": {
+      "row_index": 27,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00028": {
+      "row_index": 28,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00029": {
+      "row_index": 29,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00030": {
+      "row_index": 30,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00031": {
+      "row_index": 31,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00032": {
+      "row_index": 32,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00033": {
+      "row_index": 33,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00034": {
+      "row_index": 34,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00035": {
+      "row_index": 35,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00036": {
+      "row_index": 36,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00037": {
+      "row_index": 37,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00038": {
+      "row_index": 38,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00039": {
+      "row_index": 39,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00040": {
+      "row_index": 40,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00041": {
+      "row_index": 41,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00042": {
+      "row_index": 42,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00043": {
+      "row_index": 43,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00044": {
+      "row_index": 44,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00045": {
+      "row_index": 45,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00046": {
+      "row_index": 46,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00047": {
+      "row_index": 47,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00048": {
+      "row_index": 48,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00049": {
+      "row_index": 49,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00050": {
+      "row_index": 50,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00051": {
+      "row_index": 51,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00052": {
+      "row_index": 52,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00053": {
+      "row_index": 53,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00054": {
+      "row_index": 54,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00055": {
+      "row_index": 55,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00056": {
+      "row_index": 56,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00057": {
+      "row_index": 57,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00058": {
+      "row_index": 58,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00059": {
+      "row_index": 59,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00060": {
+      "row_index": 60,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00061": {
+      "row_index": 61,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00062": {
+      "row_index": 62,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00063": {
+      "row_index": 63,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00064": {
+      "row_index": 64,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00065": {
+      "row_index": 65,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00066": {
+      "row_index": 66,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00067": {
+      "row_index": 67,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00068": {
+      "row_index": 68,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00069": {
+      "row_index": 69,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00070": {
+      "row_index": 70,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00071": {
+      "row_index": 71,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00072": {
+      "row_index": 72,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00073": {
+      "row_index": 73,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00074": {
+      "row_index": 74,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00075": {
+      "row_index": 75,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00076": {
+      "row_index": 76,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00077": {
+      "row_index": 77,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00078": {
+      "row_index": 78,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00079": {
+      "row_index": 79,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00080": {
+      "row_index": 80,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00081": {
+      "row_index": 81,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00082": {
+      "row_index": 82,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00083": {
+      "row_index": 83,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00084": {
+      "row_index": 84,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00085": {
+      "row_index": 85,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00086": {
+      "row_index": 86,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00087": {
+      "row_index": 87,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00088": {
+      "row_index": 88,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00089": {
+      "row_index": 89,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00090": {
+      "row_index": 90,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00091": {
+      "row_index": 91,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00092": {
+      "row_index": 92,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00093": {
+      "row_index": 93,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00094": {
+      "row_index": 94,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00095": {
+      "row_index": 95,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00096": {
+      "row_index": 96,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00097": {
+      "row_index": 97,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00098": {
+      "row_index": 98,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00099": {
+      "row_index": 99,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00100": {
+      "row_index": 100,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00101": {
+      "row_index": 101,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00102": {
+      "row_index": 102,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00103": {
+      "row_index": 103,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00104": {
+      "row_index": 104,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00105": {
+      "row_index": 105,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00106": {
+      "row_index": 106,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00107": {
+      "row_index": 107,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00108": {
+      "row_index": 108,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00109": {
+      "row_index": 109,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00110": {
+      "row_index": 110,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00111": {
+      "row_index": 111,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00112": {
+      "row_index": 112,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00113": {
+      "row_index": 113,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00114": {
+      "row_index": 114,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00115": {
+      "row_index": 115,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00116": {
+      "row_index": 116,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00117": {
+      "row_index": 117,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00118": {
+      "row_index": 118,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00119": {
+      "row_index": 119,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00120": {
+      "row_index": 120,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00121": {
+      "row_index": 121,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00122": {
+      "row_index": 122,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00123": {
+      "row_index": 123,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00124": {
+      "row_index": 124,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00125": {
+      "row_index": 125,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00126": {
+      "row_index": 126,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00127": {
+      "row_index": 127,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00128": {
+      "row_index": 128,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00129": {
+      "row_index": 129,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00130": {
+      "row_index": 130,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00131": {
+      "row_index": 131,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00132": {
+      "row_index": 132,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00133": {
+      "row_index": 133,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00134": {
+      "row_index": 134,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00135": {
+      "row_index": 135,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00136": {
+      "row_index": 136,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00137": {
+      "row_index": 137,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00138": {
+      "row_index": 138,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00139": {
+      "row_index": 139,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00140": {
+      "row_index": 140,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00141": {
+      "row_index": 141,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00142": {
+      "row_index": 142,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00143": {
+      "row_index": 143,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00144": {
+      "row_index": 144,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00145": {
+      "row_index": 145,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00146": {
+      "row_index": 146,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00147": {
+      "row_index": 147,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00148": {
+      "row_index": 148,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00149": {
+      "row_index": 149,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00150": {
+      "row_index": 150,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00151": {
+      "row_index": 151,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00152": {
+      "row_index": 152,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00153": {
+      "row_index": 153,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00154": {
+      "row_index": 154,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00155": {
+      "row_index": 155,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00156": {
+      "row_index": 156,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00157": {
+      "row_index": 157,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00158": {
+      "row_index": 158,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00159": {
+      "row_index": 159,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00160": {
+      "row_index": 160,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00161": {
+      "row_index": 161,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00162": {
+      "row_index": 162,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00163": {
+      "row_index": 163,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00164": {
+      "row_index": 164,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00165": {
+      "row_index": 165,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00166": {
+      "row_index": 166,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00167": {
+      "row_index": 167,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00168": {
+      "row_index": 168,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00169": {
+      "row_index": 169,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00170": {
+      "row_index": 170,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00171": {
+      "row_index": 171,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00172": {
+      "row_index": 172,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00173": {
+      "row_index": 173,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00174": {
+      "row_index": 174,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00175": {
+      "row_index": 175,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00176": {
+      "row_index": 176,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00177": {
+      "row_index": 177,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00178": {
+      "row_index": 178,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00179": {
+      "row_index": 179,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00180": {
+      "row_index": 180,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00181": {
+      "row_index": 181,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00182": {
+      "row_index": 182,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00183": {
+      "row_index": 183,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00184": {
+      "row_index": 184,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00185": {
+      "row_index": 185,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00186": {
+      "row_index": 186,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00187": {
+      "row_index": 187,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00188": {
+      "row_index": 188,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00189": {
+      "row_index": 189,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00190": {
+      "row_index": 190,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00191": {
+      "row_index": 191,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00192": {
+      "row_index": 192,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00193": {
+      "row_index": 193,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00194": {
+      "row_index": 194,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00195": {
+      "row_index": 195,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00196": {
+      "row_index": 196,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00197": {
+      "row_index": 197,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00198": {
+      "row_index": 198,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00199": {
+      "row_index": 199,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00200": {
+      "row_index": 200,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00201": {
+      "row_index": 201,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00202": {
+      "row_index": 202,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00203": {
+      "row_index": 203,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00204": {
+      "row_index": 204,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00205": {
+      "row_index": 205,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00206": {
+      "row_index": 206,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00207": {
+      "row_index": 207,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00208": {
+      "row_index": 208,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00209": {
+      "row_index": 209,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00210": {
+      "row_index": 210,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00211": {
+      "row_index": 211,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00212": {
+      "row_index": 212,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00213": {
+      "row_index": 213,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00214": {
+      "row_index": 214,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00215": {
+      "row_index": 215,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00216": {
+      "row_index": 216,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00217": {
+      "row_index": 217,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00218": {
+      "row_index": 218,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00219": {
+      "row_index": 219,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00220": {
+      "row_index": 220,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00221": {
+      "row_index": 221,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00222": {
+      "row_index": 222,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00223": {
+      "row_index": 223,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00224": {
+      "row_index": 224,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00225": {
+      "row_index": 225,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00226": {
+      "row_index": 226,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00227": {
+      "row_index": 227,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00228": {
+      "row_index": 228,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00229": {
+      "row_index": 229,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00230": {
+      "row_index": 230,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00231": {
+      "row_index": 231,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00232": {
+      "row_index": 232,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00233": {
+      "row_index": 233,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00234": {
+      "row_index": 234,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00235": {
+      "row_index": 235,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00236": {
+      "row_index": 236,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00237": {
+      "row_index": 237,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00238": {
+      "row_index": 238,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00239": {
+      "row_index": 239,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00240": {
+      "row_index": 240,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00241": {
+      "row_index": 241,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00242": {
+      "row_index": 242,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00243": {
+      "row_index": 243,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00244": {
+      "row_index": 244,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00245": {
+      "row_index": 245,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00246": {
+      "row_index": 246,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00247": {
+      "row_index": 247,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00248": {
+      "row_index": 248,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00249": {
+      "row_index": 249,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00250": {
+      "row_index": 250,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00251": {
+      "row_index": 251,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00252": {
+      "row_index": 252,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00253": {
+      "row_index": 253,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00254": {
+      "row_index": 254,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00255": {
+      "row_index": 255,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00256": {
+      "row_index": 256,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00257": {
+      "row_index": 257,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00258": {
+      "row_index": 258,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00259": {
+      "row_index": 259,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00260": {
+      "row_index": 260,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00261": {
+      "row_index": 261,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00262": {
+      "row_index": 262,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00263": {
+      "row_index": 263,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00264": {
+      "row_index": 264,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00265": {
+      "row_index": 265,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00266": {
+      "row_index": 266,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00267": {
+      "row_index": 267,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00268": {
+      "row_index": 268,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00269": {
+      "row_index": 269,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00270": {
+      "row_index": 270,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00271": {
+      "row_index": 271,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00272": {
+      "row_index": 272,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00273": {
+      "row_index": 273,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00274": {
+      "row_index": 274,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00275": {
+      "row_index": 275,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00276": {
+      "row_index": 276,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00277": {
+      "row_index": 277,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00278": {
+      "row_index": 278,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00279": {
+      "row_index": 279,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00280": {
+      "row_index": 280,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00281": {
+      "row_index": 281,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00282": {
+      "row_index": 282,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00283": {
+      "row_index": 283,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00284": {
+      "row_index": 284,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00285": {
+      "row_index": 285,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00286": {
+      "row_index": 286,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00287": {
+      "row_index": 287,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00288": {
+      "row_index": 288,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00289": {
+      "row_index": 289,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00290": {
+      "row_index": 290,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00291": {
+      "row_index": 291,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00292": {
+      "row_index": 292,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00293": {
+      "row_index": 293,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00294": {
+      "row_index": 294,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00295": {
+      "row_index": 295,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00296": {
+      "row_index": 296,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00297": {
+      "row_index": 297,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00298": {
+      "row_index": 298,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00299": {
+      "row_index": 299,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00300": {
+      "row_index": 300,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00301": {
+      "row_index": 301,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00302": {
+      "row_index": 302,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00303": {
+      "row_index": 303,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00304": {
+      "row_index": 304,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00305": {
+      "row_index": 305,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00306": {
+      "row_index": 306,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00307": {
+      "row_index": 307,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00308": {
+      "row_index": 308,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00309": {
+      "row_index": 309,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00310": {
+      "row_index": 310,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00311": {
+      "row_index": 311,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00312": {
+      "row_index": 312,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00313": {
+      "row_index": 313,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00314": {
+      "row_index": 314,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00315": {
+      "row_index": 315,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00316": {
+      "row_index": 316,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00317": {
+      "row_index": 317,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00318": {
+      "row_index": 318,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00319": {
+      "row_index": 319,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00320": {
+      "row_index": 320,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00321": {
+      "row_index": 321,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00322": {
+      "row_index": 322,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00323": {
+      "row_index": 323,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00324": {
+      "row_index": 324,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00325": {
+      "row_index": 325,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00326": {
+      "row_index": 326,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00327": {
+      "row_index": 327,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00328": {
+      "row_index": 328,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00329": {
+      "row_index": 329,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00330": {
+      "row_index": 330,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00331": {
+      "row_index": 331,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00332": {
+      "row_index": 332,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00333": {
+      "row_index": 333,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00334": {
+      "row_index": 334,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00335": {
+      "row_index": 335,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00336": {
+      "row_index": 336,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00337": {
+      "row_index": 337,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00338": {
+      "row_index": 338,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00339": {
+      "row_index": 339,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00340": {
+      "row_index": 340,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00341": {
+      "row_index": 341,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00342": {
+      "row_index": 342,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00343": {
+      "row_index": 343,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00344": {
+      "row_index": 344,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00345": {
+      "row_index": 345,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00346": {
+      "row_index": 346,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00347": {
+      "row_index": 347,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00348": {
+      "row_index": 348,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00349": {
+      "row_index": 349,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00350": {
+      "row_index": 350,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00351": {
+      "row_index": 351,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00352": {
+      "row_index": 352,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00353": {
+      "row_index": 353,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00354": {
+      "row_index": 354,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00355": {
+      "row_index": 355,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00356": {
+      "row_index": 356,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00357": {
+      "row_index": 357,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00358": {
+      "row_index": 358,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00359": {
+      "row_index": 359,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00360": {
+      "row_index": 360,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00361": {
+      "row_index": 361,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00362": {
+      "row_index": 362,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00363": {
+      "row_index": 363,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00364": {
+      "row_index": 364,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00365": {
+      "row_index": 365,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00366": {
+      "row_index": 366,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00367": {
+      "row_index": 367,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00368": {
+      "row_index": 368,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00369": {
+      "row_index": 369,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00370": {
+      "row_index": 370,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00371": {
+      "row_index": 371,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00372": {
+      "row_index": 372,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00373": {
+      "row_index": 373,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00374": {
+      "row_index": 374,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00375": {
+      "row_index": 375,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00376": {
+      "row_index": 376,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00377": {
+      "row_index": 377,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00378": {
+      "row_index": 378,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00379": {
+      "row_index": 379,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00380": {
+      "row_index": 380,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00381": {
+      "row_index": 381,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00382": {
+      "row_index": 382,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00383": {
+      "row_index": 383,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00384": {
+      "row_index": 384,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00385": {
+      "row_index": 385,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00386": {
+      "row_index": 386,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00387": {
+      "row_index": 387,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00388": {
+      "row_index": 388,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00389": {
+      "row_index": 389,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00390": {
+      "row_index": 390,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00391": {
+      "row_index": 391,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00392": {
+      "row_index": 392,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00393": {
+      "row_index": 393,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00394": {
+      "row_index": 394,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00395": {
+      "row_index": 395,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00396": {
+      "row_index": 396,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00397": {
+      "row_index": 397,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00398": {
+      "row_index": 398,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00399": {
+      "row_index": 399,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00400": {
+      "row_index": 400,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00401": {
+      "row_index": 401,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00402": {
+      "row_index": 402,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00403": {
+      "row_index": 403,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00404": {
+      "row_index": 404,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00405": {
+      "row_index": 405,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00406": {
+      "row_index": 406,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00407": {
+      "row_index": 407,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00408": {
+      "row_index": 408,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00409": {
+      "row_index": 409,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00410": {
+      "row_index": 410,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00411": {
+      "row_index": 411,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00412": {
+      "row_index": 412,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00413": {
+      "row_index": 413,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00414": {
+      "row_index": 414,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00415": {
+      "row_index": 415,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00416": {
+      "row_index": 416,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00417": {
+      "row_index": 417,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00418": {
+      "row_index": 418,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00419": {
+      "row_index": 419,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00420": {
+      "row_index": 420,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00421": {
+      "row_index": 421,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00422": {
+      "row_index": 422,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00423": {
+      "row_index": 423,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00424": {
+      "row_index": 424,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00425": {
+      "row_index": 425,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00426": {
+      "row_index": 426,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00427": {
+      "row_index": 427,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00428": {
+      "row_index": 428,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00429": {
+      "row_index": 429,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00430": {
+      "row_index": 430,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00431": {
+      "row_index": 431,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00432": {
+      "row_index": 432,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00433": {
+      "row_index": 433,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00434": {
+      "row_index": 434,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00435": {
+      "row_index": 435,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00436": {
+      "row_index": 436,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00437": {
+      "row_index": 437,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00438": {
+      "row_index": 438,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00439": {
+      "row_index": 439,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00440": {
+      "row_index": 440,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00441": {
+      "row_index": 441,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00442": {
+      "row_index": 442,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00443": {
+      "row_index": 443,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00444": {
+      "row_index": 444,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00445": {
+      "row_index": 445,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00446": {
+      "row_index": 446,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00447": {
+      "row_index": 447,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00448": {
+      "row_index": 448,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00449": {
+      "row_index": 449,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00450": {
+      "row_index": 450,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00451": {
+      "row_index": 451,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00452": {
+      "row_index": 452,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00453": {
+      "row_index": 453,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00454": {
+      "row_index": 454,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00455": {
+      "row_index": 455,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00456": {
+      "row_index": 456,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00457": {
+      "row_index": 457,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00458": {
+      "row_index": 458,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00459": {
+      "row_index": 459,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00460": {
+      "row_index": 460,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00461": {
+      "row_index": 461,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00462": {
+      "row_index": 462,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00463": {
+      "row_index": 463,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00464": {
+      "row_index": 464,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00465": {
+      "row_index": 465,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00466": {
+      "row_index": 466,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00467": {
+      "row_index": 467,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00468": {
+      "row_index": 468,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00469": {
+      "row_index": 469,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00470": {
+      "row_index": 470,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00471": {
+      "row_index": 471,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00472": {
+      "row_index": 472,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00473": {
+      "row_index": 473,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00474": {
+      "row_index": 474,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00475": {
+      "row_index": 475,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00476": {
+      "row_index": 476,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00477": {
+      "row_index": 477,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00478": {
+      "row_index": 478,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00479": {
+      "row_index": 479,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00480": {
+      "row_index": 480,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00481": {
+      "row_index": 481,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00482": {
+      "row_index": 482,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00483": {
+      "row_index": 483,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00484": {
+      "row_index": 484,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00485": {
+      "row_index": 485,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00486": {
+      "row_index": 486,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00487": {
+      "row_index": 487,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00488": {
+      "row_index": 488,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00489": {
+      "row_index": 489,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00490": {
+      "row_index": 490,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00491": {
+      "row_index": 491,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00492": {
+      "row_index": 492,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00493": {
+      "row_index": 493,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00494": {
+      "row_index": 494,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00495": {
+      "row_index": 495,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00496": {
+      "row_index": 496,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00497": {
+      "row_index": 497,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00498": {
+      "row_index": 498,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00499": {
+      "row_index": 499,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00500": {
+      "row_index": 500,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00501": {
+      "row_index": 501,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00502": {
+      "row_index": 502,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00503": {
+      "row_index": 503,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00504": {
+      "row_index": 504,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00505": {
+      "row_index": 505,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00506": {
+      "row_index": 506,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00507": {
+      "row_index": 507,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00508": {
+      "row_index": 508,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00509": {
+      "row_index": 509,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00510": {
+      "row_index": 510,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00511": {
+      "row_index": 511,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00512": {
+      "row_index": 512,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00513": {
+      "row_index": 513,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00514": {
+      "row_index": 514,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00515": {
+      "row_index": 515,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00516": {
+      "row_index": 516,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00517": {
+      "row_index": 517,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00518": {
+      "row_index": 518,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00519": {
+      "row_index": 519,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00520": {
+      "row_index": 520,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00521": {
+      "row_index": 521,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00522": {
+      "row_index": 522,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00523": {
+      "row_index": 523,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00524": {
+      "row_index": 524,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00525": {
+      "row_index": 525,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00526": {
+      "row_index": 526,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00527": {
+      "row_index": 527,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00528": {
+      "row_index": 528,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00529": {
+      "row_index": 529,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00530": {
+      "row_index": 530,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00531": {
+      "row_index": 531,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00532": {
+      "row_index": 532,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00533": {
+      "row_index": 533,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00534": {
+      "row_index": 534,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00535": {
+      "row_index": 535,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00536": {
+      "row_index": 536,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00537": {
+      "row_index": 537,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00538": {
+      "row_index": 538,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00539": {
+      "row_index": 539,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00540": {
+      "row_index": 540,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00541": {
+      "row_index": 541,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00542": {
+      "row_index": 542,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00543": {
+      "row_index": 543,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00544": {
+      "row_index": 544,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00545": {
+      "row_index": 545,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00546": {
+      "row_index": 546,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00547": {
+      "row_index": 547,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00548": {
+      "row_index": 548,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00549": {
+      "row_index": 549,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00550": {
+      "row_index": 550,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00551": {
+      "row_index": 551,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00552": {
+      "row_index": 552,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00553": {
+      "row_index": 553,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00554": {
+      "row_index": 554,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00555": {
+      "row_index": 555,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00556": {
+      "row_index": 556,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00557": {
+      "row_index": 557,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00558": {
+      "row_index": 558,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00559": {
+      "row_index": 559,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00560": {
+      "row_index": 560,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00561": {
+      "row_index": 561,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00562": {
+      "row_index": 562,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00563": {
+      "row_index": 563,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00564": {
+      "row_index": 564,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00565": {
+      "row_index": 565,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00566": {
+      "row_index": 566,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00567": {
+      "row_index": 567,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00568": {
+      "row_index": 568,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00569": {
+      "row_index": 569,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00570": {
+      "row_index": 570,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00571": {
+      "row_index": 571,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00572": {
+      "row_index": 572,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00573": {
+      "row_index": 573,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00574": {
+      "row_index": 574,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00575": {
+      "row_index": 575,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00576": {
+      "row_index": 576,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00577": {
+      "row_index": 577,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00578": {
+      "row_index": 578,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00579": {
+      "row_index": 579,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00580": {
+      "row_index": 580,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00581": {
+      "row_index": 581,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00582": {
+      "row_index": 582,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00583": {
+      "row_index": 583,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00584": {
+      "row_index": 584,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00585": {
+      "row_index": 585,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00586": {
+      "row_index": 586,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00587": {
+      "row_index": 587,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00588": {
+      "row_index": 588,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00589": {
+      "row_index": 589,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00590": {
+      "row_index": 590,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00591": {
+      "row_index": 591,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00592": {
+      "row_index": 592,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00593": {
+      "row_index": 593,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00594": {
+      "row_index": 594,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00595": {
+      "row_index": 595,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00596": {
+      "row_index": 596,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00597": {
+      "row_index": 597,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00598": {
+      "row_index": 598,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00599": {
+      "row_index": 599,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00600": {
+      "row_index": 600,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00601": {
+      "row_index": 601,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00602": {
+      "row_index": 602,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00603": {
+      "row_index": 603,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00604": {
+      "row_index": 604,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00605": {
+      "row_index": 605,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00606": {
+      "row_index": 606,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00607": {
+      "row_index": 607,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00608": {
+      "row_index": 608,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00609": {
+      "row_index": 609,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00610": {
+      "row_index": 610,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00611": {
+      "row_index": 611,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00612": {
+      "row_index": 612,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00613": {
+      "row_index": 613,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00614": {
+      "row_index": 614,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00615": {
+      "row_index": 615,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00616": {
+      "row_index": 616,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00617": {
+      "row_index": 617,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00618": {
+      "row_index": 618,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00619": {
+      "row_index": 619,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00620": {
+      "row_index": 620,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00621": {
+      "row_index": 621,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00622": {
+      "row_index": 622,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00623": {
+      "row_index": 623,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00624": {
+      "row_index": 624,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00625": {
+      "row_index": 625,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00626": {
+      "row_index": 626,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00627": {
+      "row_index": 627,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00628": {
+      "row_index": 628,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00629": {
+      "row_index": 629,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00630": {
+      "row_index": 630,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00631": {
+      "row_index": 631,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00632": {
+      "row_index": 632,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00633": {
+      "row_index": 633,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00634": {
+      "row_index": 634,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00635": {
+      "row_index": 635,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00636": {
+      "row_index": 636,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00637": {
+      "row_index": 637,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00638": {
+      "row_index": 638,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00639": {
+      "row_index": 639,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00640": {
+      "row_index": 640,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00641": {
+      "row_index": 641,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00642": {
+      "row_index": 642,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00643": {
+      "row_index": 643,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00644": {
+      "row_index": 644,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00645": {
+      "row_index": 645,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00646": {
+      "row_index": 646,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00647": {
+      "row_index": 647,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00648": {
+      "row_index": 648,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00649": {
+      "row_index": 649,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00650": {
+      "row_index": 650,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00651": {
+      "row_index": 651,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00652": {
+      "row_index": 652,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00653": {
+      "row_index": 653,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00654": {
+      "row_index": 654,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00655": {
+      "row_index": 655,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00656": {
+      "row_index": 656,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00657": {
+      "row_index": 657,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00658": {
+      "row_index": 658,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00659": {
+      "row_index": 659,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00660": {
+      "row_index": 660,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00661": {
+      "row_index": 661,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00662": {
+      "row_index": 662,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00663": {
+      "row_index": 663,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00664": {
+      "row_index": 664,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00665": {
+      "row_index": 665,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00666": {
+      "row_index": 666,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00667": {
+      "row_index": 667,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00668": {
+      "row_index": 668,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00669": {
+      "row_index": 669,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00670": {
+      "row_index": 670,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00671": {
+      "row_index": 671,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00672": {
+      "row_index": 672,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00673": {
+      "row_index": 673,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00674": {
+      "row_index": 674,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00675": {
+      "row_index": 675,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00676": {
+      "row_index": 676,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00677": {
+      "row_index": 677,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00678": {
+      "row_index": 678,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00679": {
+      "row_index": 679,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00680": {
+      "row_index": 680,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00681": {
+      "row_index": 681,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00682": {
+      "row_index": 682,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00683": {
+      "row_index": 683,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00684": {
+      "row_index": 684,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00685": {
+      "row_index": 685,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00686": {
+      "row_index": 686,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00687": {
+      "row_index": 687,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00688": {
+      "row_index": 688,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00689": {
+      "row_index": 689,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00690": {
+      "row_index": 690,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00691": {
+      "row_index": 691,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00692": {
+      "row_index": 692,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00693": {
+      "row_index": 693,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00694": {
+      "row_index": 694,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00695": {
+      "row_index": 695,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00696": {
+      "row_index": 696,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00697": {
+      "row_index": 697,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00698": {
+      "row_index": 698,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00699": {
+      "row_index": 699,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00700": {
+      "row_index": 700,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00701": {
+      "row_index": 701,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00702": {
+      "row_index": 702,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00703": {
+      "row_index": 703,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00704": {
+      "row_index": 704,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00705": {
+      "row_index": 705,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00706": {
+      "row_index": 706,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00707": {
+      "row_index": 707,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00708": {
+      "row_index": 708,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00709": {
+      "row_index": 709,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00710": {
+      "row_index": 710,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00711": {
+      "row_index": 711,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00712": {
+      "row_index": 712,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00713": {
+      "row_index": 713,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00714": {
+      "row_index": 714,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00715": {
+      "row_index": 715,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00716": {
+      "row_index": 716,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00717": {
+      "row_index": 717,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00718": {
+      "row_index": 718,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00719": {
+      "row_index": 719,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00720": {
+      "row_index": 720,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00721": {
+      "row_index": 721,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00722": {
+      "row_index": 722,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00723": {
+      "row_index": 723,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00724": {
+      "row_index": 724,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00725": {
+      "row_index": 725,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00726": {
+      "row_index": 726,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00727": {
+      "row_index": 727,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00728": {
+      "row_index": 728,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00729": {
+      "row_index": 729,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00730": {
+      "row_index": 730,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00731": {
+      "row_index": 731,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00732": {
+      "row_index": 732,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00733": {
+      "row_index": 733,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00734": {
+      "row_index": 734,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00735": {
+      "row_index": 735,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00736": {
+      "row_index": 736,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00737": {
+      "row_index": 737,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00738": {
+      "row_index": 738,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00739": {
+      "row_index": 739,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00740": {
+      "row_index": 740,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00741": {
+      "row_index": 741,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00742": {
+      "row_index": 742,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00743": {
+      "row_index": 743,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00744": {
+      "row_index": 744,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00745": {
+      "row_index": 745,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00746": {
+      "row_index": 746,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00747": {
+      "row_index": 747,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00748": {
+      "row_index": 748,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00749": {
+      "row_index": 749,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00750": {
+      "row_index": 750,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00751": {
+      "row_index": 751,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00752": {
+      "row_index": 752,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00753": {
+      "row_index": 753,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00754": {
+      "row_index": 754,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00755": {
+      "row_index": 755,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00756": {
+      "row_index": 756,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00757": {
+      "row_index": 757,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00758": {
+      "row_index": 758,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00759": {
+      "row_index": 759,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00760": {
+      "row_index": 760,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00761": {
+      "row_index": 761,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00762": {
+      "row_index": 762,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00763": {
+      "row_index": 763,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00764": {
+      "row_index": 764,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00765": {
+      "row_index": 765,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00766": {
+      "row_index": 766,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00767": {
+      "row_index": 767,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00768": {
+      "row_index": 768,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00769": {
+      "row_index": 769,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00770": {
+      "row_index": 770,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00771": {
+      "row_index": 771,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00772": {
+      "row_index": 772,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00773": {
+      "row_index": 773,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00774": {
+      "row_index": 774,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00775": {
+      "row_index": 775,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00776": {
+      "row_index": 776,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00777": {
+      "row_index": 777,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00778": {
+      "row_index": 778,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00779": {
+      "row_index": 779,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00780": {
+      "row_index": 780,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00781": {
+      "row_index": 781,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00782": {
+      "row_index": 782,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00783": {
+      "row_index": 783,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00784": {
+      "row_index": 784,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00785": {
+      "row_index": 785,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00786": {
+      "row_index": 786,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00787": {
+      "row_index": 787,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00788": {
+      "row_index": 788,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00789": {
+      "row_index": 789,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00790": {
+      "row_index": 790,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00791": {
+      "row_index": 791,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00792": {
+      "row_index": 792,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00793": {
+      "row_index": 793,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00794": {
+      "row_index": 794,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00795": {
+      "row_index": 795,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00796": {
+      "row_index": 796,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00797": {
+      "row_index": 797,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00798": {
+      "row_index": 798,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00799": {
+      "row_index": 799,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00800": {
+      "row_index": 800,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00801": {
+      "row_index": 801,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00802": {
+      "row_index": 802,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00803": {
+      "row_index": 803,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00804": {
+      "row_index": 804,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00805": {
+      "row_index": 805,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00806": {
+      "row_index": 806,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00807": {
+      "row_index": 807,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00808": {
+      "row_index": 808,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00809": {
+      "row_index": 809,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00810": {
+      "row_index": 810,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00811": {
+      "row_index": 811,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00812": {
+      "row_index": 812,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00813": {
+      "row_index": 813,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00814": {
+      "row_index": 814,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00815": {
+      "row_index": 815,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00816": {
+      "row_index": 816,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00817": {
+      "row_index": 817,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00818": {
+      "row_index": 818,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00819": {
+      "row_index": 819,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00820": {
+      "row_index": 820,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00821": {
+      "row_index": 821,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00822": {
+      "row_index": 822,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00823": {
+      "row_index": 823,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00824": {
+      "row_index": 824,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00825": {
+      "row_index": 825,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00826": {
+      "row_index": 826,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00827": {
+      "row_index": 827,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00828": {
+      "row_index": 828,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00829": {
+      "row_index": 829,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00830": {
+      "row_index": 830,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00831": {
+      "row_index": 831,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00832": {
+      "row_index": 832,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00833": {
+      "row_index": 833,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00834": {
+      "row_index": 834,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00835": {
+      "row_index": 835,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00836": {
+      "row_index": 836,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00837": {
+      "row_index": 837,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00838": {
+      "row_index": 838,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00839": {
+      "row_index": 839,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00840": {
+      "row_index": 840,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00841": {
+      "row_index": 841,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00842": {
+      "row_index": 842,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00843": {
+      "row_index": 843,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00844": {
+      "row_index": 844,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00845": {
+      "row_index": 845,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00846": {
+      "row_index": 846,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00847": {
+      "row_index": 847,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00848": {
+      "row_index": 848,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00849": {
+      "row_index": 849,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00850": {
+      "row_index": 850,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00851": {
+      "row_index": 851,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00852": {
+      "row_index": 852,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00853": {
+      "row_index": 853,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00854": {
+      "row_index": 854,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00855": {
+      "row_index": 855,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00856": {
+      "row_index": 856,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00857": {
+      "row_index": 857,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00858": {
+      "row_index": 858,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00859": {
+      "row_index": 859,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00860": {
+      "row_index": 860,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00861": {
+      "row_index": 861,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00862": {
+      "row_index": 862,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00863": {
+      "row_index": 863,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00864": {
+      "row_index": 864,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00865": {
+      "row_index": 865,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00866": {
+      "row_index": 866,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00867": {
+      "row_index": 867,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00868": {
+      "row_index": 868,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00869": {
+      "row_index": 869,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00870": {
+      "row_index": 870,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00871": {
+      "row_index": 871,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00872": {
+      "row_index": 872,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00873": {
+      "row_index": 873,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00874": {
+      "row_index": 874,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00875": {
+      "row_index": 875,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00876": {
+      "row_index": 876,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00877": {
+      "row_index": 877,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00878": {
+      "row_index": 878,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00879": {
+      "row_index": 879,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00880": {
+      "row_index": 880,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00881": {
+      "row_index": 881,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00882": {
+      "row_index": 882,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00883": {
+      "row_index": 883,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00884": {
+      "row_index": 884,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00885": {
+      "row_index": 885,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00886": {
+      "row_index": 886,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00887": {
+      "row_index": 887,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00888": {
+      "row_index": 888,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00889": {
+      "row_index": 889,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00890": {
+      "row_index": 890,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00891": {
+      "row_index": 891,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00892": {
+      "row_index": 892,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00893": {
+      "row_index": 893,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00894": {
+      "row_index": 894,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00895": {
+      "row_index": 895,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00896": {
+      "row_index": 896,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00897": {
+      "row_index": 897,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00898": {
+      "row_index": 898,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00899": {
+      "row_index": 899,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00900": {
+      "row_index": 900,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00901": {
+      "row_index": 901,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00902": {
+      "row_index": 902,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00903": {
+      "row_index": 903,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00904": {
+      "row_index": 904,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00905": {
+      "row_index": 905,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00906": {
+      "row_index": 906,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00907": {
+      "row_index": 907,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00908": {
+      "row_index": 908,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00909": {
+      "row_index": 909,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00910": {
+      "row_index": 910,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00911": {
+      "row_index": 911,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00912": {
+      "row_index": 912,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00913": {
+      "row_index": 913,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00914": {
+      "row_index": 914,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00915": {
+      "row_index": 915,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00916": {
+      "row_index": 916,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00917": {
+      "row_index": 917,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00918": {
+      "row_index": 918,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00919": {
+      "row_index": 919,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00920": {
+      "row_index": 920,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00921": {
+      "row_index": 921,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00922": {
+      "row_index": 922,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00923": {
+      "row_index": 923,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00924": {
+      "row_index": 924,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00925": {
+      "row_index": 925,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00926": {
+      "row_index": 926,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00927": {
+      "row_index": 927,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00928": {
+      "row_index": 928,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00929": {
+      "row_index": 929,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00930": {
+      "row_index": 930,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00931": {
+      "row_index": 931,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00932": {
+      "row_index": 932,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00933": {
+      "row_index": 933,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00934": {
+      "row_index": 934,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00935": {
+      "row_index": 935,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00936": {
+      "row_index": 936,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00937": {
+      "row_index": 937,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00938": {
+      "row_index": 938,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00939": {
+      "row_index": 939,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00940": {
+      "row_index": 940,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00941": {
+      "row_index": 941,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00942": {
+      "row_index": 942,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00943": {
+      "row_index": 943,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00944": {
+      "row_index": 944,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00945": {
+      "row_index": 945,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00946": {
+      "row_index": 946,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00947": {
+      "row_index": 947,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00948": {
+      "row_index": 948,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00949": {
+      "row_index": 949,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00950": {
+      "row_index": 950,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00951": {
+      "row_index": 951,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00952": {
+      "row_index": 952,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00953": {
+      "row_index": 953,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00954": {
+      "row_index": 954,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00955": {
+      "row_index": 955,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00956": {
+      "row_index": 956,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00957": {
+      "row_index": 957,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00958": {
+      "row_index": 958,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00959": {
+      "row_index": 959,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00960": {
+      "row_index": 960,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00961": {
+      "row_index": 961,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00962": {
+      "row_index": 962,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00963": {
+      "row_index": 963,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00964": {
+      "row_index": 964,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00965": {
+      "row_index": 965,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00966": {
+      "row_index": 966,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00967": {
+      "row_index": 967,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00968": {
+      "row_index": 968,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00969": {
+      "row_index": 969,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00970": {
+      "row_index": 970,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00971": {
+      "row_index": 971,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00972": {
+      "row_index": 972,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00973": {
+      "row_index": 973,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00974": {
+      "row_index": 974,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00975": {
+      "row_index": 975,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00976": {
+      "row_index": 976,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00977": {
+      "row_index": 977,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00978": {
+      "row_index": 978,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00979": {
+      "row_index": 979,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00980": {
+      "row_index": 980,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00981": {
+      "row_index": 981,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00982": {
+      "row_index": 982,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00983": {
+      "row_index": 983,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00984": {
+      "row_index": 984,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00985": {
+      "row_index": 985,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00986": {
+      "row_index": 986,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00987": {
+      "row_index": 987,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00988": {
+      "row_index": 988,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00989": {
+      "row_index": 989,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00990": {
+      "row_index": 990,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00991": {
+      "row_index": 991,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00992": {
+      "row_index": 992,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00993": {
+      "row_index": 993,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00994": {
+      "row_index": 994,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00995": {
+      "row_index": 995,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00996": {
+      "row_index": 996,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00997": {
+      "row_index": 997,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00998": {
+      "row_index": 998,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-00999": {
+      "row_index": 999,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01000": {
+      "row_index": 1000,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01001": {
+      "row_index": 1001,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01002": {
+      "row_index": 1002,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01003": {
+      "row_index": 1003,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01004": {
+      "row_index": 1004,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01005": {
+      "row_index": 1005,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01006": {
+      "row_index": 1006,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01007": {
+      "row_index": 1007,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01008": {
+      "row_index": 1008,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01009": {
+      "row_index": 1009,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01010": {
+      "row_index": 1010,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01011": {
+      "row_index": 1011,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01012": {
+      "row_index": 1012,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01013": {
+      "row_index": 1013,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01014": {
+      "row_index": 1014,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01015": {
+      "row_index": 1015,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01016": {
+      "row_index": 1016,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01017": {
+      "row_index": 1017,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01018": {
+      "row_index": 1018,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01019": {
+      "row_index": 1019,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01020": {
+      "row_index": 1020,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01021": {
+      "row_index": 1021,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01022": {
+      "row_index": 1022,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01023": {
+      "row_index": 1023,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01024": {
+      "row_index": 1024,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01025": {
+      "row_index": 1025,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01026": {
+      "row_index": 1026,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01027": {
+      "row_index": 1027,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01028": {
+      "row_index": 1028,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01029": {
+      "row_index": 1029,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01030": {
+      "row_index": 1030,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01031": {
+      "row_index": 1031,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01032": {
+      "row_index": 1032,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01033": {
+      "row_index": 1033,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01034": {
+      "row_index": 1034,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01035": {
+      "row_index": 1035,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01036": {
+      "row_index": 1036,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01037": {
+      "row_index": 1037,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01038": {
+      "row_index": 1038,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01039": {
+      "row_index": 1039,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01040": {
+      "row_index": 1040,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01041": {
+      "row_index": 1041,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01042": {
+      "row_index": 1042,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01043": {
+      "row_index": 1043,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01044": {
+      "row_index": 1044,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01045": {
+      "row_index": 1045,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01046": {
+      "row_index": 1046,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01047": {
+      "row_index": 1047,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01048": {
+      "row_index": 1048,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01049": {
+      "row_index": 1049,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01050": {
+      "row_index": 1050,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01051": {
+      "row_index": 1051,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01052": {
+      "row_index": 1052,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01053": {
+      "row_index": 1053,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01054": {
+      "row_index": 1054,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01055": {
+      "row_index": 1055,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01056": {
+      "row_index": 1056,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01057": {
+      "row_index": 1057,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01058": {
+      "row_index": 1058,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01059": {
+      "row_index": 1059,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01060": {
+      "row_index": 1060,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01061": {
+      "row_index": 1061,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01062": {
+      "row_index": 1062,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01063": {
+      "row_index": 1063,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01064": {
+      "row_index": 1064,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01065": {
+      "row_index": 1065,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01066": {
+      "row_index": 1066,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01067": {
+      "row_index": 1067,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01068": {
+      "row_index": 1068,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01069": {
+      "row_index": 1069,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01070": {
+      "row_index": 1070,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01071": {
+      "row_index": 1071,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01072": {
+      "row_index": 1072,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01073": {
+      "row_index": 1073,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01074": {
+      "row_index": 1074,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01075": {
+      "row_index": 1075,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01076": {
+      "row_index": 1076,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01077": {
+      "row_index": 1077,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01078": {
+      "row_index": 1078,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01079": {
+      "row_index": 1079,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01080": {
+      "row_index": 1080,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01081": {
+      "row_index": 1081,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01082": {
+      "row_index": 1082,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01083": {
+      "row_index": 1083,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01084": {
+      "row_index": 1084,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01085": {
+      "row_index": 1085,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01086": {
+      "row_index": 1086,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01087": {
+      "row_index": 1087,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01088": {
+      "row_index": 1088,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01089": {
+      "row_index": 1089,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01090": {
+      "row_index": 1090,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01091": {
+      "row_index": 1091,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01092": {
+      "row_index": 1092,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01093": {
+      "row_index": 1093,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01094": {
+      "row_index": 1094,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01095": {
+      "row_index": 1095,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01096": {
+      "row_index": 1096,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01097": {
+      "row_index": 1097,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01098": {
+      "row_index": 1098,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01099": {
+      "row_index": 1099,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01100": {
+      "row_index": 1100,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01101": {
+      "row_index": 1101,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01102": {
+      "row_index": 1102,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01103": {
+      "row_index": 1103,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01104": {
+      "row_index": 1104,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01105": {
+      "row_index": 1105,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01106": {
+      "row_index": 1106,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01107": {
+      "row_index": 1107,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01108": {
+      "row_index": 1108,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01109": {
+      "row_index": 1109,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01110": {
+      "row_index": 1110,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01111": {
+      "row_index": 1111,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01112": {
+      "row_index": 1112,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01113": {
+      "row_index": 1113,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01114": {
+      "row_index": 1114,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01115": {
+      "row_index": 1115,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01116": {
+      "row_index": 1116,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01117": {
+      "row_index": 1117,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01118": {
+      "row_index": 1118,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01119": {
+      "row_index": 1119,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01120": {
+      "row_index": 1120,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01121": {
+      "row_index": 1121,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01122": {
+      "row_index": 1122,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01123": {
+      "row_index": 1123,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01124": {
+      "row_index": 1124,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01125": {
+      "row_index": 1125,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01126": {
+      "row_index": 1126,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01127": {
+      "row_index": 1127,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01128": {
+      "row_index": 1128,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01129": {
+      "row_index": 1129,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01130": {
+      "row_index": 1130,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01131": {
+      "row_index": 1131,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01132": {
+      "row_index": 1132,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01133": {
+      "row_index": 1133,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01134": {
+      "row_index": 1134,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01135": {
+      "row_index": 1135,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01136": {
+      "row_index": 1136,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01137": {
+      "row_index": 1137,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01138": {
+      "row_index": 1138,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01139": {
+      "row_index": 1139,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01140": {
+      "row_index": 1140,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01141": {
+      "row_index": 1141,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01142": {
+      "row_index": 1142,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01143": {
+      "row_index": 1143,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01144": {
+      "row_index": 1144,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01145": {
+      "row_index": 1145,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01146": {
+      "row_index": 1146,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01147": {
+      "row_index": 1147,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01148": {
+      "row_index": 1148,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01149": {
+      "row_index": 1149,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01150": {
+      "row_index": 1150,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01151": {
+      "row_index": 1151,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01152": {
+      "row_index": 1152,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01153": {
+      "row_index": 1153,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01154": {
+      "row_index": 1154,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01155": {
+      "row_index": 1155,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01156": {
+      "row_index": 1156,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01157": {
+      "row_index": 1157,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01158": {
+      "row_index": 1158,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01159": {
+      "row_index": 1159,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01160": {
+      "row_index": 1160,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01161": {
+      "row_index": 1161,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01162": {
+      "row_index": 1162,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01163": {
+      "row_index": 1163,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01164": {
+      "row_index": 1164,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01165": {
+      "row_index": 1165,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01166": {
+      "row_index": 1166,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01167": {
+      "row_index": 1167,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01168": {
+      "row_index": 1168,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01169": {
+      "row_index": 1169,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01170": {
+      "row_index": 1170,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01171": {
+      "row_index": 1171,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01172": {
+      "row_index": 1172,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01173": {
+      "row_index": 1173,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01174": {
+      "row_index": 1174,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01175": {
+      "row_index": 1175,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01176": {
+      "row_index": 1176,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01177": {
+      "row_index": 1177,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01178": {
+      "row_index": 1178,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01179": {
+      "row_index": 1179,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01180": {
+      "row_index": 1180,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01181": {
+      "row_index": 1181,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01182": {
+      "row_index": 1182,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01183": {
+      "row_index": 1183,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01184": {
+      "row_index": 1184,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01185": {
+      "row_index": 1185,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01186": {
+      "row_index": 1186,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01187": {
+      "row_index": 1187,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01188": {
+      "row_index": 1188,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01189": {
+      "row_index": 1189,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01190": {
+      "row_index": 1190,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01191": {
+      "row_index": 1191,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01192": {
+      "row_index": 1192,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01193": {
+      "row_index": 1193,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01194": {
+      "row_index": 1194,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01195": {
+      "row_index": 1195,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01196": {
+      "row_index": 1196,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01197": {
+      "row_index": 1197,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01198": {
+      "row_index": 1198,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01199": {
+      "row_index": 1199,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01200": {
+      "row_index": 1200,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01201": {
+      "row_index": 1201,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01202": {
+      "row_index": 1202,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01203": {
+      "row_index": 1203,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01204": {
+      "row_index": 1204,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01205": {
+      "row_index": 1205,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01206": {
+      "row_index": 1206,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01207": {
+      "row_index": 1207,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01208": {
+      "row_index": 1208,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01209": {
+      "row_index": 1209,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01210": {
+      "row_index": 1210,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01211": {
+      "row_index": 1211,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01212": {
+      "row_index": 1212,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01213": {
+      "row_index": 1213,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01214": {
+      "row_index": 1214,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01215": {
+      "row_index": 1215,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01216": {
+      "row_index": 1216,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01217": {
+      "row_index": 1217,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01218": {
+      "row_index": 1218,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01219": {
+      "row_index": 1219,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01220": {
+      "row_index": 1220,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01221": {
+      "row_index": 1221,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01222": {
+      "row_index": 1222,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01223": {
+      "row_index": 1223,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01224": {
+      "row_index": 1224,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01225": {
+      "row_index": 1225,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01226": {
+      "row_index": 1226,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01227": {
+      "row_index": 1227,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01228": {
+      "row_index": 1228,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01229": {
+      "row_index": 1229,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01230": {
+      "row_index": 1230,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01231": {
+      "row_index": 1231,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01232": {
+      "row_index": 1232,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01233": {
+      "row_index": 1233,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01234": {
+      "row_index": 1234,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01235": {
+      "row_index": 1235,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01236": {
+      "row_index": 1236,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01237": {
+      "row_index": 1237,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01238": {
+      "row_index": 1238,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01239": {
+      "row_index": 1239,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01240": {
+      "row_index": 1240,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01241": {
+      "row_index": 1241,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01242": {
+      "row_index": 1242,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01243": {
+      "row_index": 1243,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01244": {
+      "row_index": 1244,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01245": {
+      "row_index": 1245,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01246": {
+      "row_index": 1246,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01247": {
+      "row_index": 1247,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01248": {
+      "row_index": 1248,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-GEN-01249": {
+      "row_index": 1249,
+      "platform": "succeeded",
+      "receipts": 1
+    }
+  },
+  "destination_attempts": 1250,
+  "destination_receipts": 1250,
+  "scenario": "continue-as-new",
+  "duration_s": 252.2,
+  "api": "http://localhost:8080",
+  "git_sha": "29be63dee21b3e100df722c97ac04457b3a2b2d2"
+}

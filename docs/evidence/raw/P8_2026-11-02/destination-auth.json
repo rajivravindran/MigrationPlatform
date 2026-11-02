@@ -1,0 +1,625 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "authorized: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "authorized: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "authorized: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "authorized: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "authorized: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "authorized: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "authorized: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "authorized: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 5,
+              "rowsDispatched": 5,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 5,
+          "failed": 0,
+          "processed": 5,
+          "total": 5,
+          "unresolved": 0
+        },
+        "rows_succeeded": 5,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "missing secret: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "missing secret: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "missing secret: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "missing secret: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "missing secret: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "missing secret: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "missing secret: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "failed",
+        "expected": "failed"
+      }
+    },
+    {
+      "check": "missing secret: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 5,
+              "rowsDispatched": 5,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 5,
+          "failed": 5,
+          "processed": 0,
+          "total": 5,
+          "unresolved": 0
+        },
+        "rows_succeeded": 0,
+        "rows_failed": 5,
+        "rows_unresolved": 0,
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "missing secret: nothing was sent to the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "other org's secret: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "other org's secret: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "other org's secret: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "other org's secret: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "other org's secret: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "other org's secret: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "other org's secret: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "failed",
+        "expected": "failed"
+      }
+    },
+    {
+      "check": "other org's secret: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 5,
+              "rowsDispatched": 5,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 5,
+          "failed": 5,
+          "processed": 0,
+          "total": 5,
+          "unresolved": 0
+        },
+        "rows_succeeded": 0,
+        "rows_failed": 5,
+        "rows_unresolved": 0,
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "other org's secret: nothing was sent to the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "rotated (same template): every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "rotated (same template): no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "rotated (same template): platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "rotated (same template): dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "rotated (same template): no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "rotated (same template): no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "rotated (same template): job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "rotated (same template): job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 5,
+              "rowsDispatched": 5,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 5,
+          "failed": 0,
+          "processed": 5,
+          "total": 5,
+          "unresolved": 0
+        },
+        "rows_succeeded": 5,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "revoked (same template): every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked (same template): no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked (same template): platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "revoked (same template): dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked (same template): no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked (same template): no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked (same template): job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "failed",
+        "expected": "failed"
+      }
+    },
+    {
+      "check": "revoked (same template): job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 5,
+              "rowsDispatched": 5,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 5,
+          "failed": 5,
+          "processed": 0,
+          "total": 5,
+          "unresolved": 0
+        },
+        "rows_succeeded": 0,
+        "rows_failed": 5,
+        "rows_unresolved": 0,
+        "rows": 5,
+        "source": 5
+      }
+    },
+    {
+      "check": "revoked (same template): nothing was sent to the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "missing secret: rows say the secret is unavailable",
+      "passed": true,
+      "detail": [
+        "secret \"hx_missing_2ab425\" is not available to this job's organization (missing, revoked, or not a destination secret) (type: DestinationSecretUnavailable, retryable: false)"
+      ]
+    },
+    {
+      "check": "other org's secret: rows say the secret is unavailable",
+      "passed": true,
+      "detail": [
+        "secret \"hx_orgb_868dd9\" is not available to this job's organization (missing, revoked, or not a destination secret) (type: DestinationSecretUnavailable, retryable: false)"
+      ]
+    },
+    {
+      "check": "revoked (same template): rows say the secret is unavailable",
+      "passed": true,
+      "detail": [
+        "secret \"hx_crm_352160\" is not available to this job's organization (missing, revoked, or not a destination secret) (type: DestinationSecretUnavailable, retryable: false)"
+      ]
+    },
+    {
+      "check": "service logs were collected",
+      "passed": true,
+      "detail": 39126
+    },
+    {
+      "check": "secret values absent from workflow history, job rows and service logs",
+      "passed": true,
+      "detail": {
+        "leaked": [],
+        "history_bytes": 227298,
+        "log_bytes": 39126
+      }
+    }
+  ],
+  "jobs": {
+    "authorized": {
+      "id": 162,
+      "status": "succeeded",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 5,
+            "rowsDispatched": 5,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 5,
+        "failed": 0,
+        "processed": 5,
+        "total": 5,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-3b0f666b-c783-4ff3-87b7-7c91708e729e"
+    },
+    "missing secret": {
+      "id": 163,
+      "status": "failed",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 5,
+            "rowsDispatched": 5,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 5,
+        "failed": 5,
+        "processed": 0,
+        "total": 5,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-98d510e1-dd9d-4a51-ae01-6554306a7380"
+    },
+    "other org's secret": {
+      "id": 164,
+      "status": "failed",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 5,
+            "rowsDispatched": 5,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 5,
+        "failed": 5,
+        "processed": 0,
+        "total": 5,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-1f86bd10-d9bc-40c9-b6cd-25d77ad3931f"
+    },
+    "rotated (same template)": {
+      "id": 165,
+      "status": "succeeded",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 5,
+            "rowsDispatched": 5,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 5,
+        "failed": 0,
+        "processed": 5,
+        "total": 5,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-221399fc-6096-4c34-b3e1-d24d30d1da33"
+    },
+    "revoked (same template)": {
+      "id": 166,
+      "status": "failed",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 5,
+            "rowsDispatched": 5,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 5,
+        "failed": 5,
+        "processed": 0,
+        "total": 5,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-0c4cf934-4b88-4083-9d2f-2e00f2224eda"
+    }
+  },
+  "scenario": "destination-auth",
+  "duration_s": 6.4,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

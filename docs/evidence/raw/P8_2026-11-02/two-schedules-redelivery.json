@@ -1,0 +1,431 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "schedule 1: exactly one job for the object",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "schedule 2: exactly one job for the object",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "the two jobs have distinct execution ids",
+      "passed": true,
+      "detail": {
+        "got": 2,
+        "want": 2
+      }
+    },
+    {
+      "check": "schedule 1: job succeeded with every row",
+      "passed": true,
+      "detail": {
+        "got": [
+          "succeeded",
+          {
+            "processed": 40,
+            "failed": 0,
+            "unresolved": 0,
+            "total": 40
+          }
+        ],
+        "want": [
+          "succeeded",
+          {
+            "processed": 40,
+            "failed": 0,
+            "unresolved": 0,
+            "total": 40
+          }
+        ]
+      }
+    },
+    {
+      "check": "schedule 2: job succeeded with every row",
+      "passed": true,
+      "detail": {
+        "got": [
+          "succeeded",
+          {
+            "processed": 40,
+            "failed": 0,
+            "unresolved": 0,
+            "total": 40
+          }
+        ],
+        "want": [
+          "succeeded",
+          {
+            "processed": 40,
+            "failed": 0,
+            "unresolved": 0,
+            "total": 40
+          }
+        ]
+      }
+    },
+    {
+      "check": "schedule 1: one destination effect per record",
+      "passed": true,
+      "detail": {
+        "got": {
+          "A-CUS-0000": 1,
+          "A-CUS-0001": 1,
+          "A-CUS-0002": 1,
+          "A-CUS-0003": 1,
+          "A-CUS-0004": 1,
+          "A-CUS-0005": 1,
+          "A-CUS-0006": 1,
+          "A-CUS-0007": 1,
+          "A-CUS-0008": 1,
+          "A-CUS-0009": 1,
+          "A-CUS-0010": 1,
+          "A-CUS-0011": 1,
+          "A-CUS-0012": 1,
+          "A-CUS-0013": 1,
+          "A-CUS-0014": 1,
+          "A-CUS-0015": 1,
+          "A-CUS-0016": 1,
+          "A-CUS-0017": 1,
+          "A-CUS-0018": 1,
+          "A-CUS-0019": 1,
+          "A-CUS-0020": 1,
+          "A-CUS-0021": 1,
+          "A-CUS-0022": 1,
+          "A-CUS-0023": 1,
+          "A-CUS-0024": 1,
+          "A-CUS-0025": 1,
+          "A-CUS-0026": 1,
+          "A-CUS-0027": 1,
+          "A-CUS-0028": 1,
+          "A-CUS-0029": 1,
+          "A-CUS-0030": 1,
+          "A-CUS-0031": 1,
+          "A-CUS-0032": 1,
+          "A-CUS-0033": 1,
+          "A-CUS-0034": 1,
+          "A-CUS-0035": 1,
+          "A-CUS-0036": 1,
+          "A-CUS-0037": 1,
+          "A-CUS-0038": 1,
+          "A-CUS-0039": 1
+        },
+        "want": {
+          "A-CUS-0000": 1,
+          "A-CUS-0001": 1,
+          "A-CUS-0002": 1,
+          "A-CUS-0003": 1,
+          "A-CUS-0004": 1,
+          "A-CUS-0005": 1,
+          "A-CUS-0006": 1,
+          "A-CUS-0007": 1,
+          "A-CUS-0008": 1,
+          "A-CUS-0009": 1,
+          "A-CUS-0010": 1,
+          "A-CUS-0011": 1,
+          "A-CUS-0012": 1,
+          "A-CUS-0013": 1,
+          "A-CUS-0014": 1,
+          "A-CUS-0015": 1,
+          "A-CUS-0016": 1,
+          "A-CUS-0017": 1,
+          "A-CUS-0018": 1,
+          "A-CUS-0019": 1,
+          "A-CUS-0020": 1,
+          "A-CUS-0021": 1,
+          "A-CUS-0022": 1,
+          "A-CUS-0023": 1,
+          "A-CUS-0024": 1,
+          "A-CUS-0025": 1,
+          "A-CUS-0026": 1,
+          "A-CUS-0027": 1,
+          "A-CUS-0028": 1,
+          "A-CUS-0029": 1,
+          "A-CUS-0030": 1,
+          "A-CUS-0031": 1,
+          "A-CUS-0032": 1,
+          "A-CUS-0033": 1,
+          "A-CUS-0034": 1,
+          "A-CUS-0035": 1,
+          "A-CUS-0036": 1,
+          "A-CUS-0037": 1,
+          "A-CUS-0038": 1,
+          "A-CUS-0039": 1
+        }
+      }
+    },
+    {
+      "check": "schedule 2: one destination effect per record",
+      "passed": true,
+      "detail": {
+        "got": {
+          "A-CUS-0000": 1,
+          "A-CUS-0001": 1,
+          "A-CUS-0002": 1,
+          "A-CUS-0003": 1,
+          "A-CUS-0004": 1,
+          "A-CUS-0005": 1,
+          "A-CUS-0006": 1,
+          "A-CUS-0007": 1,
+          "A-CUS-0008": 1,
+          "A-CUS-0009": 1,
+          "A-CUS-0010": 1,
+          "A-CUS-0011": 1,
+          "A-CUS-0012": 1,
+          "A-CUS-0013": 1,
+          "A-CUS-0014": 1,
+          "A-CUS-0015": 1,
+          "A-CUS-0016": 1,
+          "A-CUS-0017": 1,
+          "A-CUS-0018": 1,
+          "A-CUS-0019": 1,
+          "A-CUS-0020": 1,
+          "A-CUS-0021": 1,
+          "A-CUS-0022": 1,
+          "A-CUS-0023": 1,
+          "A-CUS-0024": 1,
+          "A-CUS-0025": 1,
+          "A-CUS-0026": 1,
+          "A-CUS-0027": 1,
+          "A-CUS-0028": 1,
+          "A-CUS-0029": 1,
+          "A-CUS-0030": 1,
+          "A-CUS-0031": 1,
+          "A-CUS-0032": 1,
+          "A-CUS-0033": 1,
+          "A-CUS-0034": 1,
+          "A-CUS-0035": 1,
+          "A-CUS-0036": 1,
+          "A-CUS-0037": 1,
+          "A-CUS-0038": 1,
+          "A-CUS-0039": 1
+        },
+        "want": {
+          "A-CUS-0000": 1,
+          "A-CUS-0001": 1,
+          "A-CUS-0002": 1,
+          "A-CUS-0003": 1,
+          "A-CUS-0004": 1,
+          "A-CUS-0005": 1,
+          "A-CUS-0006": 1,
+          "A-CUS-0007": 1,
+          "A-CUS-0008": 1,
+          "A-CUS-0009": 1,
+          "A-CUS-0010": 1,
+          "A-CUS-0011": 1,
+          "A-CUS-0012": 1,
+          "A-CUS-0013": 1,
+          "A-CUS-0014": 1,
+          "A-CUS-0015": 1,
+          "A-CUS-0016": 1,
+          "A-CUS-0017": 1,
+          "A-CUS-0018": 1,
+          "A-CUS-0019": 1,
+          "A-CUS-0020": 1,
+          "A-CUS-0021": 1,
+          "A-CUS-0022": 1,
+          "A-CUS-0023": 1,
+          "A-CUS-0024": 1,
+          "A-CUS-0025": 1,
+          "A-CUS-0026": 1,
+          "A-CUS-0027": 1,
+          "A-CUS-0028": 1,
+          "A-CUS-0029": 1,
+          "A-CUS-0030": 1,
+          "A-CUS-0031": 1,
+          "A-CUS-0032": 1,
+          "A-CUS-0033": 1,
+          "A-CUS-0034": 1,
+          "A-CUS-0035": 1,
+          "A-CUS-0036": 1,
+          "A-CUS-0037": 1,
+          "A-CUS-0038": 1,
+          "A-CUS-0039": 1
+        }
+      }
+    },
+    {
+      "check": "redelivery: both schedules skip the object they have seen",
+      "passed": true,
+      "detail": {
+        "got": [
+          0,
+          0
+        ],
+        "want": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "check": "lost cursor: schedule 1 rediscovers the object but starts nothing",
+      "passed": true,
+      "detail": {
+        "got": [
+          1,
+          0,
+          1
+        ],
+        "want": [
+          1,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "check": "still exactly one job per schedule",
+      "passed": true,
+      "detail": {
+        "got": [
+          1,
+          1
+        ],
+        "want": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "check": "redeliveries made zero destination calls",
+      "passed": true,
+      "detail": {
+        "got": 80,
+        "want": 80
+      }
+    },
+    {
+      "check": "each job's workflow ran once",
+      "passed": true,
+      "detail": {
+        "got": [
+          1,
+          1
+        ],
+        "want": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "check": "cursors are kept per schedule",
+      "passed": true,
+      "detail": {
+        "got": [
+          "4",
+          "5"
+        ],
+        "want": [
+          "4",
+          "5"
+        ]
+      }
+    }
+  ],
+  "connector": 3,
+  "schedules": [
+    4,
+    5
+  ],
+  "jobs": [
+    {
+      "id": 215,
+      "status": "succeeded",
+      "temporal_workflow_id": "watch-1-181530e3f0410b69bb23664e3f6d56dc"
+    },
+    {
+      "id": 216,
+      "status": "succeeded",
+      "temporal_workflow_id": "watch-1-dab07479e677b1831392cb85925c3775"
+    }
+  ],
+  "watch_runs": {
+    "first": [
+      {
+        "workflow_id": "17c32fbc-9be9-427f-a472-c87f648aae9f-2026-11-02T13:17:08Z",
+        "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "result": {
+          "listed": 1,
+          "started": 1,
+          "skipped": 0,
+          "failed": 0
+        }
+      },
+      {
+        "workflow_id": "ed3e6e31-e0ff-4c89-a11c-796690c8ef98-2026-11-02T13:17:09Z",
+        "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "result": {
+          "listed": 1,
+          "started": 1,
+          "skipped": 0,
+          "failed": 0
+        }
+      }
+    ],
+    "again": [
+      {
+        "workflow_id": "17c32fbc-9be9-427f-a472-c87f648aae9f-2026-11-02T13:17:11Z",
+        "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "result": {
+          "listed": 1,
+          "started": 0,
+          "skipped": 1,
+          "failed": 0
+        }
+      },
+      {
+        "workflow_id": "ed3e6e31-e0ff-4c89-a11c-796690c8ef98-2026-11-02T13:17:12Z",
+        "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "result": {
+          "listed": 1,
+          "started": 0,
+          "skipped": 1,
+          "failed": 0
+        }
+      }
+    ],
+    "lost_cursor": {
+      "workflow_id": "17c32fbc-9be9-427f-a472-c87f648aae9f-2026-11-02T13:17:13Z",
+      "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+      "result": {
+        "listed": 1,
+        "started": 0,
+        "skipped": 1,
+        "failed": 0
+      }
+    }
+  },
+  "cursor": {
+    "updatedAt": "2026-11-02T13:17:13Z",
+    "bySchedule": {
+      "4": {
+        "seen": {
+          "orgs/1/harness-a4-a3a3995e/customers.csv": "0c52229088afcfecc2e61cf6492e95ff-1"
+        },
+        "updatedAt": "2026-11-02T13:17:13Z"
+      },
+      "5": {
+        "seen": {
+          "orgs/1/harness-a4-a3a3995e/customers.csv": "0c52229088afcfecc2e61cf6492e95ff-1"
+        },
+        "updatedAt": "2026-11-02T13:17:10Z"
+      }
+    }
+  },
+  "scenario": "two-schedules-redelivery",
+  "duration_s": 7.0,
+  "api": "http://localhost:8080",
+  "git_sha": "29be63dee21b3e100df722c97ac04457b3a2b2d2"
+}

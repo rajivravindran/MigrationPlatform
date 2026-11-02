@@ -31,6 +31,26 @@ user.
 | DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | fixed | 2026-11-02 |
 | DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | fixed | 2026-11-02 |
 | DEF-017 | Field pipelines were skipped when rows ran in chunks | S1 | fixed | 2026-11-02 |
+| DEF-018 | Administrator sidebar "Credentials" opens a page that does not exist (404) | S2 | fixed | 2026-11-02 |
+| DEF-019 | Harness CI scenario set fails: totals check rejects the live-progress fields added by WS5/R10 | S2 | fixed | 2026-11-02 |
+| DEF-020 | Upload auto-match ignores the active template version (runs v2 after "Make v1 active") | S2 | fixed | 2026-11-02 |
+| DEF-021 | Releases page needs page scrolling at 1440×900 and 1280×800 | S3 | fixed | 2026-11-02 |
+| DEF-022 | Job page shows "Succeeded" next to a stale "345 of 400 · 86%" band | S3 | fixed | 2026-11-02 |
+| DEF-023 | Row chunks are cancelled and retried while waiting for destination quota; throughput collapses | S1 | fixed | 2026-11-02 |
+| DEF-024 | Upload dialog rewrites a version 2 package as version 1, dropping its prerequisites | S1 | fixed | 2026-11-02 |
+| DEF-025 | `docker compose up --scale orchestrator=N` fails: fixed host port | S2 | fixed | 2026-11-02 |
+| DEF-026 | k6 smoke passes without running; `make smoke` runs a missing script; seed prints an unusable curl | S2 | fixed | 2026-11-02 |
+| DEF-027 | Executive overview scrolls 4 px at 1280×800 (screen-reader table not clipped) | S3 | fixed | 2026-11-02 |
+| DEF-028 | Playwright e2e suite fails on the current UI (ambiguous headings and links) | S2 | fixed | 2026-11-02 |
+| DEF-029 | Two orchestrator replicas exhaust Postgres connections; the job fails | S1 | fixed (Compose); open (Helm sizing) | 2026-11-02 |
+| DEF-030 | A transient database error marks rows failed and fails the whole job | S2 | open | 2026-11-02 |
+| DEF-031 | Adding orchestrator replicas does not make one job faster (~140 rows/s) | S2 | open | 2026-11-02 |
+| DEF-032 | Jobs status chip counts queued jobs as "Running" | S3 | open | 2026-11-02 |
+| DEF-033 | Settings → Notifications scrolls once there are several channels (screen-reader legend not clipped) | S3 | fixed | 2026-11-02 |
+| DEF-034 | Restore runbook: the database swap is refused while the Postgres exporter is connected; object storage and Compose not covered | S3 | fixed | 2026-11-02 |
+| DEF-035 | A finished job from before the upgrade says "total not known yet" | S3 | open | 2026-11-02 |
+| DEF-036 | Uploads over 2 MB fail ("Error parsing multipart/form-data request") | S1 | fixed | 2026-11-02 |
+| DEF-037 | The install.md quick start installs the 13 August 2026 build from Docker Hub | S1 | open (needs an image push) | 2026-11-02 |
 
 ---
 
@@ -892,6 +912,15 @@ covered on the real ledger; acceptance 1 (100,000 rows on 1/2/4 pods up
 to the shared quota) and 4 (a 1,000,000-row history) have not been run on
 a live stack and remain for the P5 load test.
 
+**Live-stack measurement (P8, 2026-11-02).** One 20,000-row
+independent-rows job (quota 5,000/s, so the engine is the limit) on 1, 2
+and 4 Compose replicas: **140, 146 and 138 rows/s**; every row exactly
+once at the destination fixture; with 2 and 4 replicas the job's chunks ran
+on 2 and 4 workers. So one job now uses every backend instance and runs
+5–6× faster than the 25 rows/s found, but more instances do not make it
+faster: acceptance 1 is **not met** (DEF-031). Scaling first needed
+DEF-025 and DEF-029.
+
 ---
 
 ### DEF-013 — No UI to set destination authentication or store its token; OAuth2 not supported
@@ -1299,3 +1328,656 @@ recorded before the change replay unchanged. Verified by
 
 Pipeline templates do not get chunk throughput yet. Evaluating pipelines for
 a whole chunk on the Python tier is the follow-up.
+
+**Live-stack verification (P8, 2026-11-02):** a 60-row template with
+built-in, inline Python and imported Python library steps ran with row chunks
+on (the default); the job reported `execution.mode: workflow` and every value
+reached the destination fixture transformed (trim, title, upper case, join,
+Python, library `normalize_phone` / `initials`, `date_format`). See
+[P8 qualification](evidence/P8_QUALIFICATION_2026-11-02.md), check (b).
+
+---
+
+### DEF-018 — Administrator sidebar "Credentials" opens a page that does not exist
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (a primary admin navigation item is a 404) |
+| **Found** | 2026-11-02, P8 layout check in a real browser (`apps/web/e2e/layout.spec.ts`) |
+| **Area** | `apps/web/lib/workspace.tsx` (`navFor("admin")`), `components/mapper/SettingsPanel.tsx` |
+
+**What happened**
+
+The Administrator sidebar's **Credentials** item and the designer's
+**Manage credentials** link pointed at `/settings/credentials`. No such page
+exists (the page is `/settings/destination-credentials`), so both opened
+Next's "This page could not be found" (HTTP 404). The 404 page also scrolled.
+
+**Fix**
+
+The sidebar definitions moved to `apps/web/lib/nav.ts` (plain TypeScript,
+re-exported by `workspace.tsx`); Credentials and Manage credentials link to
+`/settings/destination-credentials` (`DESTINATION_CREDENTIALS_HREF`), which
+also stays highlighted as Credentials, not Settings.
+
+**Verification**
+
+`apps/web/lib/nav.test.ts` (`npm test`): every sidebar link of every
+workspace has an `app/<href>/page.tsx`, and the admin Credentials item opens
+destination credentials. The P8 layout spec opens every sidebar link of every
+workspace in Chromium and fails on a not-found page; it passes after the fix.
+
+---
+
+### DEF-019 — Harness CI scenario set fails: totals check rejects live-progress fields
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the compose-smoke CI gate is red on every run) |
+| **Found** | 2026-11-02, P8 `make harness-ci` on the integrated stack |
+| **Area** | `tests/harness/harness.py` (`ingest-failure`, `terminated-workflow`, `batch-lifecycle-live`) |
+
+**What happened**
+
+`make harness-ci` (the scenario set the compose-smoke job runs) passed 11 of
+13: `ingest-failure` and `terminated-workflow` failed "job totals agree with
+persisted rows". The counters agreed (for example processed 3, failed 0,
+unresolved 0, total 3), but the check compared the whole `totals_json` for
+equality, and since WS5 (DEF-008/009) and R10 it also carries `expected`,
+`execution` and `blocked`. Nothing merged since 22 Oct had run the harness,
+so CI would have failed on the next push.
+
+**Fix**
+
+`totals_agree()` compares only the outcome counters (`processed`, `failed`,
+`unresolved`, `total`) and, when the job reports blocked rows or the rows
+include any, `blocked`. Used by the three scenarios that compared totals;
+`two-schedules-redelivery` and `long-chain` compare `totals_counters()` the
+same way (they failed the same check outside the CI set).
+
+`continue-as-new` and `long-chain` assert that a job continues as new: with
+row chunks (the default since WS5) a 1,250-row or 260-row job records one
+activity per chunk and never needs to (the long-chain probe used 104 history
+events). They exercise the per-row workflow path and are run with the
+orchestrator's `ROW_CHUNKS=off` (tests/harness/README.md).
+
+**Verification**
+
+`tests/harness/test_reconcile.py` `TotalsAgreeTest` (progress fields ignored,
+a wrong counter still fails, a stale `blocked` count fails); the two
+scenarios pass on the live stack (`make harness-ci`: 13/13).
+
+---
+
+### DEF-020 — Upload auto-match ignores the active template version
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (a rollback does not apply to uploads; the job silently runs the newer version) |
+| **Found** | 2026-11-02, P8 check (e) on the live stack |
+| **Area** | `apps/api/src/routes/template_match.rs` (`candidate_templates`) |
+
+**What happened**
+
+With v1 and v2 of a template published and **Make v1 active** done,
+`GET /rule-templates?published=true` correctly listed v1 (DEF-016), but
+`POST /templates/match` ranked and preselected v2 (`best_template_id` = v2),
+because its candidate query still took the latest published version. The
+Upload dialog preselects `best_template_id`, so the next upload started on
+v2 — the version the designer had just rolled back from (DEF-016
+acceptance 1). Package files were suggested v2 the same way.
+
+**Fix**
+
+`candidate_templates` takes each template's active version
+(`template_active_versions`), else its latest published version: the same
+rule as the published list.
+
+**Verification**
+
+Route test `match_offers_the_active_version_not_the_latest`
+(`cargo test --test jobs_ui -- --ignored`): v2 offered while active; after
+`POST /rule-templates/{v1}/activate` the match and the published list agree
+on v1, v2 is not offered, and a package file is suggested v1. Live stack:
+check (e) passes (auto-match picks v1 after Make v1 active).
+
+---
+
+### DEF-021 — Releases page needs page scrolling
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (product owner UI rule 3: no page scrolling) |
+| **Found** | 2026-11-02, P8 layout check (designer and administrator workspaces) |
+| **Area** | `apps/web/app/releases/page.tsx` |
+
+**What happened**
+
+`/releases` stacked Export, Import, Bindings, History and Exports cards in
+one column: the document was 1,422–1,442 px tall at 1440×900 (light and dark)
+and scrolled at 1280×800. Every other sidebar page fitted.
+
+**Fix**
+
+The page uses the `FitPage` / `Panel` frame with tabs (Releases, Export and
+import, Bindings, Exports); each tab scrolls inside its panel.
+
+**Verification**
+
+P8 layout spec: `/releases` fits at 1440×900 and 1280×800 in both themes;
+`npx tsc --noEmit`, `npm run lint`, `npm run build`.
+
+---
+
+### DEF-022 — Job page shows "Succeeded" next to a stale progress band
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (momentary, but contradicts itself in front of the operator) |
+| **Found** | 2026-11-02, P8 check (a) screenshot of a 400-row job |
+| **Area** | `apps/web/app/jobs/[id]/page.tsx` |
+
+**What happened**
+
+The status chip (`GET /jobs/{id}`) and the progress band
+(`GET /jobs/{id}/progress`) poll separately every 5 s. When the job finished
+between the two polls the page showed **Succeeded** beside "345 of 400
+records · 86.3%", 55 remaining and "measuring" for up to 5 s.
+
+**Fix**
+
+When the job's status changes, the page refetches progress, records, latest
+failures and activity at once.
+
+**Verification**
+
+`apps/web/e2e/p8-live.spec.ts` (live stack, `P8_LIVE=1`): once the status is
+succeeded the band reads "400 of 400" within 3 s.
+
+---
+
+### DEF-023 — Row chunks are cancelled and retried while waiting for destination quota
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S1 (throughput collapses exactly when a job reaches its destination limit, the normal case for DEF-009/012) |
+| **Found** | 2026-11-02, P8 check (a): three jobs sharing a 30 rows/s quota |
+| **Area** | `apps/orchestrator-go/internal/activities/destination_quota.go`, `chunk.go` |
+
+**What happened**
+
+Three 1,500-row independent-row jobs sharing one 30 rows/s destination quota
+should take about 150 s. They took 202 s, and after the first minute their
+rates fell to 0.0, 0.18 and 2.7 rows/s. Temporal showed every
+`ProcessRowChunk` on attempt 7–8 with `activity Heartbeat timeout`, and the
+worker logged `RecordActivityHeartbeat with error … context canceled`,
+`row chunk stopped … canceled` and `unable to mark activity as canceled
+without activity being request canceled first`. A 400-row probe at 5 rows/s
+showed the server's last heartbeat frozen one second after each attempt
+started.
+
+Cause: while a row waits for quota, the quota wait calls
+`activity.RecordHeartbeat` with the **row's** per-attempt context. The SDK
+batches heartbeats and flushes the last one later with the context it was
+given; by then the row had finished and cancelled that context, the flush
+failed, and the SDK treats a failed heartbeat as a lost activity and
+**cancels the whole chunk locally**. The chunk stopped, the server timed it
+out 10 s later and retried it with growing backoff (up to a minute). Rows were
+never sent twice (the ledger replays), but throughput and ETA collapsed and
+the log filled with errors.
+
+**Fix**
+
+Rows of a chunk run on a context marked as the chunk's
+(`withChunkHeartbeat`); the quota wait then leaves heartbeats to the chunk's
+own ticker, which uses the activity's context (`quotaWaitHeartbeat`).
+Per-row `CallEndpoint` activities still heartbeat while they wait.
+
+**Verification**
+
+Go `TestQuotaWaitHeartbeatsOnlyOutsideRowChunks`,
+`TestChunkRowsLeaveHeartbeatsToTheChunk` and the existing chunk and
+`CallEndpoint` tests. Live stack: the 400-row probe at 5 rows/s ran its chunk
+in one attempt with no heartbeat errors; the three-job run is in the P8
+record, check (a).
+
+---
+
+### DEF-024 — Upload dialog rewrites a version 2 package as version 1, dropping its prerequisites
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S1 (P4 gating silently bypassed through the UI) |
+| **Found** | 2026-11-02, P8 check (f) on the live stack |
+| **Area** | `apps/api/src/routes/template_match.rs` (`repack_package`) |
+
+**What happened**
+
+The Upload dialog always sends the operator's per-file template choices
+(`POST /batches` with `stages`). The API kept the original archive only for
+an unchanged **v1** manifest; any v2 package was rewritten into a `.zip`
+with a v1 manifest. That dropped every file's pinned template version and
+checksum and its `requires` / `provides`: a package that needs customers
+from an earlier package ran at once with no prerequisite gate
+(`manifest_version: 1`, `requires: []`), and a provider package recorded no
+completion for later packages. Submitted through the API without `stages`,
+the same package was gated correctly.
+
+**Fix**
+
+For a v2 manifest the original archive runs when the choices are exactly its
+files with the templates it names (in any order: v2 runs by its graph);
+other choices are refused with `400` ("this package has a version 2
+manifest …") instead of a rewrite that would lose the pins.
+
+**Verification**
+
+Route test `v2_package_from_the_upload_dialog_keeps_its_manifest`
+(`cargo test --test jobs_ui -- --ignored`). Live stack, check (f): the same
+package submitted the dialog's way keeps `manifest_version: 2`, its
+requirement and the claim on the earlier package's completion.
+
+---
+
+### DEF-025 — `docker compose up --scale orchestrator=N` fails
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the documented way to add workers on Compose does not work) |
+| **Found** | 2026-11-02, P8 check (c) |
+| **Area** | `infra/docker-compose.yml` (orchestrator `ports`) |
+
+**What happened**
+
+The orchestrator published its metrics on the fixed host port 9465. A second
+replica failed to start: `Bind for 0.0.0.0:9465 failed: port is already
+allocated`, so one job could not be spread over several Compose workers
+(DEF-012).
+
+**Fix**
+
+The orchestrator publishes a host port range, `9470-9479:9464`: each replica
+gets the next free port (`docker compose ps` shows which). Prometheus scrapes
+`orchestrator:9464` on the compose network and is unaffected.
+
+**Verification**
+
+`docker compose … up -d --scale orchestrator=4` starts four replicas
+(9470–9473); the P8 throughput runs used 1, 2 and 4.
+
+---
+
+### DEF-026 — k6 smoke passes without running; `make smoke` runs a missing script
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the CI smoke step gave false assurance) |
+| **Found** | 2026-11-02, P8 k6 smoke run as in the compose-smoke job |
+| **Area** | `tests/load/smoke_laptop.js`, `.github/workflows/ci.yml`, `Makefile`, `scripts/seed.sh` |
+
+**What happened**
+
+- `smoke_laptop.js` called `open()` inside the default function. k6 allows
+  `open()` only in the init stage, so the iteration threw before any request
+  or check; with zero checks the `checks: rate==1.0` threshold passed and k6
+  exited 0. The CI step has never tested anything.
+- Once it ran, it used the seed template, which posts to the external
+  `httpbin.org`: 256 of 1,000 rows in 2.5 minutes, far over the 120 s limit.
+- `make smoke` ran `tests/load/smoke-compose.js`, which does not exist.
+- `scripts/seed.sh` printed `source_ref` as a Python dict, so the curl example
+  it prints was not valid JSON.
+
+**Fix**
+
+The CSV is opened in the init stage; a `smoke_jobs_checked: count>=1`
+threshold fails a run that never reached its checks; the wait is recorded in
+milliseconds. With `DEST_URL` the script creates an independent-rows template
+for the generated CSV that posts to that URL; CI and `make smoke` use the
+harness destination fixture. The seed prints JSON.
+
+**Verification**
+
+Live stack: 1,000 rows, 7/7 checks, job succeeded in 32 s, k6 exit 0; with
+the old script the same run printed `GoError: the "open" function is only
+available in the init stage` and exited 0.
+
+---
+
+### DEF-027 — Executive overview scrolls 4 px at 1280×800
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (product owner UI rule 3, Executive workspace) |
+| **Found** | 2026-11-02, P8 layout check once the installation had a week of committed rows |
+| **Area** | `apps/web/app/page.tsx` (`TrendBars`) |
+
+**What happened**
+
+At 1280×800 the Executive overview's document was 804 px tall in both
+themes. The layout check's overflow report named the last two cells of the
+screen-reader table behind "Records migrated per day" ("Today", "12816").
+The table carried `sr-only` itself; Chromium does not clip a table's rows
+with the table's `overflow: hidden`, so the rows hung 4 px below the window.
+
+**Fix**
+
+The table sits inside an `sr-only` `<div>`, which clips it.
+
+**Verification**
+
+P8 layout spec (which now names the elements that end below the window when
+a page scrolls): Executive at 1280×800 and 1440×900, light and dark, fits.
+
+---
+
+### DEF-028 — Playwright e2e suite fails on the current UI
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the compose-smoke CI job runs this suite) |
+| **Found** | 2026-11-02, P8 `npx playwright test` against the live stack |
+| **Area** | `apps/web/e2e/login.spec.ts`, `template.spec.ts`, `schedule.spec.ts` |
+
+**What happened**
+
+Three of the five existing specs failed with Playwright strict-mode
+violations: `getByRole("heading", { name: /templates/i })` matched both the
+page title "Templates" and the panel title "47 templates", and
+`getByRole("link", { name: /new schedule/i })` matched the header button and
+the empty-state link. The UI redesign (WS1) added the second elements; the
+suite had not run since.
+
+**Fix**
+
+The specs look for the level-1 heading by its exact name and the first New
+schedule link.
+
+**Verification**
+
+`npx playwright test` on the live stack: every spec passes (P8 record).
+
+---
+
+### DEF-029 — Two orchestrator replicas exhaust Postgres connections; the job fails
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` for Compose; `open` for the Helm chart's bundled Postgres |
+| **Severity** | S1 (scaling out, the documented way to go faster, breaks a running job) |
+| **Found** | 2026-11-02, P8 check (c): `--scale orchestrator=2` and `=4` |
+| **Area** | `apps/orchestrator-go/internal/db/db.go`, `infra/docker-compose.yml`, `infra/k8s/helm/values.yaml` |
+
+**What happened**
+
+A 20,000-row job with 2 replicas failed after 14 s, and with 4 after 16 s:
+2,765 and 2,822 rows done, 24 and 12 rows failed ("open operation attempt:
+failed to connect … FATAL: sorry, too many clients already (SQLSTATE
+53300)"), 7 unresolved ("another attempt is sending this operation"), and
+the job failed with "persist row 3031 outcome: failed to connect …
+RowChunkFailed, retryable: false". The Compose Postgres (one server for the
+platform and Temporal, `max_connections` 100) had 41 platform and 42
+Temporal connections with one idle replica; each orchestrator replica opens
+up to 32 more (`db.NewPool` set `MaxConns = 32` unconditionally, ignoring
+`pool_max_conns` in `DATABASE_URL`). No records were sent twice (the rows
+that failed sent nothing).
+
+The Helm chart has the same arithmetic at its defaults (orchestrator 4 ×
+32 + API 3 × 16 = 176 > 100) and far more at the HPA maximums (40 and 20
+replicas).
+
+**Fix**
+
+- The orchestrator pool honours `pool_max_conns` in `DATABASE_URL`, then
+  `DB_MAX_CONNECTIONS` (1–1000), else 32 as before.
+- Compose runs Postgres with `max_connections=300` (room for
+  `--scale orchestrator=4`).
+- `docs/operations.md` "Database connections" gives the sizing rule; the
+  Helm values carry an OPEN note. The chart's Postgres is not changed here:
+  it needs sizing (or PgBouncer) tested on a cluster.
+
+**Verification**
+
+Go `TestPoolConfigSizesThePool`. Live stack: the same 20,000-row job on 1, 2
+and 4 replicas succeeded with every row exactly once (P8 check (c)).
+
+---
+
+### DEF-030 — A transient database error marks rows failed and fails the whole job
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (no duplicate or lost effect, but a short database outage fails a large job and leaves records to retry by hand) |
+| **Found** | 2026-11-02, P8 check (c), same runs as DEF-029 |
+| **Area** | `apps/orchestrator-go/internal/activities/chunk.go` (`runChunk`, `processChunkRow`), `call_endpoint.go` |
+
+**What happened**
+
+While Postgres refused new connections, a chunk row whose ledger attempt
+could not be opened was recorded as **failed** ("open operation attempt:
+failed to connect …"), although nothing had been sent and the cause was the
+platform's own database, not the record. When a row's outcome could not be
+written, the chunk returned a non-retryable `RowChunkFailed` and the whole
+20,000-row job failed after 2,800 rows. Rows whose attempt was in flight
+became unresolved (`OperationBusy`).
+
+**Expected**
+
+A database-unavailable error is retried (with backoff) like a destination
+outage, rows are not failed for it, and the job keeps running or pauses with
+a clear reason instead of failing.
+
+**Why open**
+
+Changing which chunk errors are retryable touches the ledger and the
+row-outcome contract (ADR 0003, `TestChunkStopsWhenAnOutcomeCannotBeRecorded`)
+and needs its own fault-injection tests. Mitigation: size connections
+(DEF-029); retry the failed rows (`retry-failed`).
+
+---
+
+### DEF-031 — Adding orchestrator replicas does not make one job faster
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (DEF-012 acceptance 1 not met; one job is capped near 140 rows/s on this machine) |
+| **Found** | 2026-11-02, P8 check (c) |
+| **Area** | per-row outcome writes (`job_rows` trigger updating the job's `jobs` row, migration 0027), Postgres commit latency |
+
+**What happened**
+
+One 20,000-row independent-rows job, destination quota 5,000/s: **140.2,
+146.3 and 138.2 rows/s** (wall clock) on 1, 2 and 4 replicas; chunks ran on
+1, 2 and 4 workers. The DEF-009 evidence already named the cause: every
+row's outcome commit updates the job's single `jobs` row through the
+`job_rows` trigger (live totals), so commits of one job serialise however
+many workers send.
+
+**Why open**
+
+Removing that serialisation (batched or sharded live counters) changes the
+live-progress design (DEF-008) and the outcome-revision fence; it is the P5
+load-test work. Several jobs in parallel do use several replicas.
+
+---
+
+### DEF-032 — Jobs status chip counts queued jobs as "Running"
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S3 (wording; the queue itself is shown correctly) |
+| **Found** | 2026-11-02, P8 check (i), `jobs-waiting-to-start.png` |
+| **Area** | `apps/api/src/routes/jobs.rs` (status counts), `apps/web/app/jobs/page.tsx` |
+
+**What happened**
+
+With `ADMISSION_MAX_RUNNING=1`, one job running and six waiting, Running now
+said "1 in parallel · 6 waiting" but the All jobs chip said **Running 7**:
+the count adds `pending` jobs, and queued jobs are `pending`. The
+destination capacity bar likewise said "shared by 7 jobs".
+
+**Expected**
+
+A Queued chip (or Running excluding `queue_state = 'queued'`), and capacity
+shares only for jobs that run.
+
+---
+
+### DEF-033 — Settings → Notifications scrolls once there are several channels
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (product owner UI rule 3) |
+| **Found** | 2026-11-02, P8 layout check after the notifications check had added channels |
+| **Area** | `apps/web/app/globals.css` (all `sr-only` content) |
+
+**What happened**
+
+With four webhook channels the page was 973 px tall at 1440×900 and
+1280×800. The channel list scrolls inside its panel, but the last channel's
+`<legend className="sr-only">` (absolutely positioned, with no positioned
+ancestor inside the scrolling list) escaped the panel's clipping and
+lengthened the document — the same mechanism as DEF-027, which had been
+fixed only where it was seen.
+
+**Fix**
+
+`.sr-only` is `position: fixed` application-wide (fixed boxes never add to
+the document's scroll height; `focus:not-sr-only` still shows the skip link
+on focus). Covers the 24 `sr-only` uses, not only these two.
+
+**Verification**
+
+P8 layout spec on the live stack with the channels present: every page of
+every workspace fits at 1440×900 and 1280×800 in both themes.
+
+---
+
+### DEF-034 — Restore runbook: swap refused while the exporter is connected; storage and Compose not covered
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` (documentation) |
+| **Severity** | S3 (the procedure stops halfway in a real restore) |
+| **Found** | 2026-11-02, P8 backup and restore following `docs/runbooks/restore.md` |
+| **Area** | `docs/runbooks/restore.md` |
+
+**What happened**
+
+Step 5's `ALTER DATABASE migration RENAME TO migration_old` failed with
+"database "migration" is being accessed by other users": step 3 stops the
+app, but the Postgres exporter keeps a session on `migration`. The runbook
+also restores only the platform database (uploads, results and exports in
+object storage, and Temporal's own databases, are not mentioned), and it is
+written for Kubernetes only, while Compose has no backup job at all.
+
+**Fix**
+
+Step 5 lists the sessions to stop first; a paragraph says what the dump
+does not contain and what a restore onto empty object storage loses; a
+Compose section gives the equivalent of every step, as exercised.
+
+**Verification**
+
+The P8 restore (section 5 of the qualification record) followed the
+corrected steps end to end.
+
+---
+
+### DEF-035 — A finished job from before the upgrade says "total not known yet"
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S3 (wording on old jobs only) |
+| **Found** | 2026-11-02, P8 upgrade check (`upgrade-old-job.png`) |
+| **Area** | `apps/api/src/routes/jobs_live.rs` (`expected`), job page progress band |
+
+**What happened**
+
+Jobs that finished on `1cb02cf` have no `expected_rows`; after the upgrade
+their page reads "20 records processed · total not known yet" and Remaining
+"—", although the job is finished and its total (20) is in `totals_json`.
+
+**Expected**
+
+For a finished job without a counted total, use the final `total` ("20 of
+20 · 100 %").
+
+---
+
+### DEF-036 — Uploads over 2 MB fail
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S1 (a 100,000-row file cannot be uploaded; the product targets a million rows per run) |
+| **Found** | 2026-11-02, P8, creating demo data: a 100,000-row CSV (4.4 MB) |
+| **Area** | `apps/api/src/routes/files.rs`, `infra/k8s/helm/values.yaml` (ingress) |
+
+**What happened**
+
+`POST /files` answered `400 bad request: read: Error parsing
+multipart/form-data request` for any file over 2 MB: the route had axum's
+default request-body limit. The Upload a file dialog and the MCP server use
+the same route. The 20,000-row throughput file (0.8 MB) had fitted under it.
+Behind the Helm chart's ingress-nginx the default limit is lower still
+(1 MB).
+
+**Fix**
+
+`POST /files` accepts up to `MAX_UPLOAD_MB` (default 512, 1–16384); the
+file is held in memory while it is hashed and stored, so the setting is the
+API's memory budget per upload. The Helm ingress gets
+`nginx.ingress.kubernetes.io/proxy-body-size: 512m`.
+
+**Verification**
+
+Unit test `upload_limit_defaults_and_bounds`; route test
+`uploads_larger_than_two_megabytes_are_accepted` (4.4 MB through
+`POST /files`); on the live stack the same 100,000-row file uploads and runs
+(the demo job in the P8 record).
+
+---
+
+### DEF-037 — The install.md quick start installs the 13 August 2026 build
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` (the warning in install.md is fixed; publishing images needs the owner) |
+| **Severity** | S1 for a release (the documented customer install is not the release) |
+| **Found** | 2026-11-02, P8 fresh install following `docs/install.md` |
+| **Area** | Docker Hub `rajivravindran/migration-*:demo`, `infra/migration-demo-pack.zip` |
+
+**What happened**
+
+Following the Quick start exactly (`unzip migration-demo-pack.zip`,
+`cd demo-pack`, `./up.sh`) worked in 2 min 32 s and signed in as
+`admin@example.com`, but it installed the `:demo` images built on
+**13 August 2026** (amd64 only): 6 database migrations against the release
+candidate's 31; `/activity`, `/reports/executive`, `/service-accounts`,
+`/crypto-keys`, `/dependencies` answer 404 and the Data keys and
+Dependencies pages do not exist. `up.sh` also seeds whatever answers on
+`localhost:8080`, so on a machine with another stack it would seed that one.
+The "compose sketch" for licensed installs refers to a vendor pack and
+release images (`ghcr.io/<org>/…:vX.Y.Z`) that do not exist yet.
+
+**Needed**
+
+`make hub-push` (multi-arch) of the release candidate and `make demo-pack`,
+or a versioned install pack with released images; then repeat the
+quick start. install.md now warns about both points.

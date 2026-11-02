@@ -4,7 +4,7 @@ Two tiers:
 
 | Tier    | File                      | Where         | Rows     | Purpose                                    |
 |---------|---------------------------|---------------|----------|--------------------------------------------|
-| Laptop  | `smoke_laptop.js`         | Docker Compose| 10k      | Prove the pipeline end-to-end on a laptop. |
+| Laptop  | `smoke_laptop.js`         | Docker Compose| 1k       | Prove the pipeline end-to-end on a laptop (the CI compose-smoke step). |
 | Full    | `load_10m.js`             | Kubernetes    | 10M      | Stress test: throughput, fault tolerance.  |
 
 The full plan (stages, success criteria, chaos steps) lives in
@@ -13,8 +13,12 @@ The full plan (stages, success criteria, chaos steps) lives in
 ## Prereqs
 
 - `k6` >= 0.49 (`brew install k6` / `apt-get install k6`)
-- For laptop smoke: `make up && make seed` — this creates a published
-  template (id `1` on a fresh stack).
+- For laptop smoke: `make harness-up && make seed`. The smoke creates its own
+  independent-rows template that sends every row to the harness destination
+  fixture (`DEST_URL`, `http://destination-fixture:8099/v1/smoke` on the
+  compose network). With `DEST_URL` unset it runs `RULE_TEMPLATE_ID` instead,
+  for example the seed template (id `1`), which posts to the external
+  `httpbin.org` one row at a time and is far slower.
 - For the 10M test: the Helm chart deployed with HPA enabled and a target
   endpoint that can absorb sustained POST traffic (a staging API or your own
   sink; the repository ships none).
@@ -33,20 +37,24 @@ buffering a 10M-row file in the browser.
 ## Running the laptop smoke test
 
 ```bash
-make smoke            # generates the CSV, signs in, runs k6 (ROWS=10000 by default)
+make smoke            # generates the CSV, signs in, runs k6 (ROWS=1000 by default)
 # or by hand:
 export API=http://localhost:8080
 export TOKEN=$(./scripts/login.sh)      # or paste from /auth/login
-export RULE_TEMPLATE_ID=1
+export DEST_URL=http://destination-fixture:8099/v1/smoke
 export SOURCE_CSV=/tmp/smoke.csv
 k6 run tests/load/smoke_laptop.js
 ```
+
+The run fails unless the job succeeds within 120 s with every row accounted
+for; a run that never reaches its checks fails too (`smoke_jobs_checked`).
+Measured on the P8 live stack (12-core laptop, one orchestrator): 1,000 rows
+in 32 s.
 
 Budget on a MacBook Pro / 16 GB dev laptop (targets, not measured):
 
 - 10k rows complete in < 90 s (the template's `execution.maxParallelRows`
   and the orchestrator's `ROW_CHUNK*` settings decide row concurrency).
-- p95 end-to-end latency per row < 500 ms (httpbin.org sink).
 - Zero failed rows.
 
 ## Running the 10M-row test in Kubernetes

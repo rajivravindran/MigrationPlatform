@@ -273,6 +273,25 @@ Watch `row_chunks_total{outcome}`, `row_chunk_rows_total{how}` and
   default 2555). Uploaded files and results in object storage have no
   lifecycle rule from the chart; set one on the bucket.
 
+### Database connections
+
+Every orchestrator replica opens a pool of up to `DB_MAX_CONNECTIONS`
+connections (default 32; `pool_max_conns` in `DATABASE_URL` wins), and every
+API replica up to its own `DB_MAX_CONNECTIONS` (default 16). Temporal's
+stores take about 45 more when Temporal shares the server (Compose). Keep
+
+    orchestrator replicas × 32 + API replicas × 16 + Temporal + admin tools
+
+under Postgres `max_connections`. When the limit is reached, new
+connections fail with `FATAL: sorry, too many clients already`: rows whose
+ledger attempt could not be opened are marked failed (nothing was sent;
+retry them), and a chunk that cannot record an outcome fails its job
+(DEF-029, DEF-030). Compose sets `max_connections=300`, enough for
+`--scale orchestrator=4`; the Helm chart's bundled Postgres keeps the
+default 100, which its default replica counts already exceed — size
+`postgresql.primary.extendedConfiguration` (`max_connections = …`) and the
+pools together, or put PgBouncer in front, before scaling.
+
 ### Intake admission queue (BL-007)
 
 Without a cap every job starts as soon as its workflow does. To keep a

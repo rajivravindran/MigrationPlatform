@@ -974,10 +974,41 @@ def download_rows(token: str, job_id: int, failed: bool = False) -> int:
     return max(0, len([ln for ln in str(text).splitlines() if ln.strip()]) - 1)
 
 
+TOTAL_COUNTERS = ("processed", "failed", "unresolved", "total")
+
+
 def persisted_totals(rows: list[dict]) -> dict:
     count = lambda s: sum(1 for r in rows if r["status"] == s)  # noqa: E731
     return {"processed": count("succeeded"), "failed": count("failed"),
             "unresolved": count("unresolved"), "total": len(rows)}
+
+
+def totals_counters(totals: dict | None, rows: list[dict] | None = None) -> dict:
+    """The outcome counters of a job's ``totals_json``.
+
+    ``totals_json`` also carries live-progress fields (``expected``,
+    ``execution``, DEF-008/009) and, since R10, a ``blocked`` counter; those
+    are not outcomes. A ``blocked`` counter is kept only when it is non-zero
+    or the rows have blocked rows, so a stale blocked count still fails.
+    """
+    totals = totals or {}
+    out = {k: totals.get(k, 0) for k in TOTAL_COUNTERS}
+    blocked = sum(1 for r in rows or [] if r.get("status") == "blocked")
+    if totals.get("blocked") or blocked:
+        out["blocked"] = totals.get("blocked", 0)
+    return out
+
+
+def persisted_counters(rows: list[dict]) -> dict:
+    out = persisted_totals(rows)
+    blocked = sum(1 for r in rows if r.get("status") == "blocked")
+    if blocked:
+        out["blocked"] = blocked
+    return out
+
+
+def totals_agree(name: str, totals: dict | None, rows: list[dict]) -> dict:
+    return exact(name, totals_counters(totals, rows), persisted_counters(rows))
 
 
 def scenario_ingest_failure(_: Scenario) -> dict:
@@ -993,7 +1024,7 @@ def scenario_ingest_failure(_: Scenario) -> dict:
         {"check": "the job records the ingest failure", "passed": "ingest" in (job.get("last_error") or ""),
          "detail": job.get("last_error")},
         exact("nothing was sent to the destination", len(dest_attempts()), 0),
-        exact("job totals agree with persisted rows", job["totals_json"], persisted_totals(job_rows(token, job["id"]))),
+        totals_agree("job totals agree with persisted rows", job["totals_json"], job_rows(token, job["id"])),
     ]
     return {"passed": all(c["passed"] for c in checks), "checks": checks,
             "job": {k: job.get(k) for k in ("id", "status", "last_error", "export_status")}}
@@ -1024,7 +1055,7 @@ def scenario_terminated_workflow(_: Scenario) -> dict:
         {"check": "repaired by the reconciler within 90s", "passed": repaired_after < 90, "detail": repaired_after},
         {"check": "the reconciler logged the repair",
          "passed": "job reconciled" in logs and f'"jobId":{job["id"]}' in logs, "detail": None},
-        exact("job totals agree with persisted rows", job["totals_json"], persisted_totals(rows)),
+        totals_agree("job totals agree with persisted rows", job["totals_json"], rows),
         exact(f"{held}: no effect", receipts_for("org-a", held), 0),
         exact("no destination effects after termination", len(dest_receipts("org-a")), receipts_at_termination),
     ]
@@ -1382,7 +1413,7 @@ def scenario_batch_lifecycle_live(_: Scenario) -> dict:
         exact(f"(b) {held}: no effect", receipts_for("org-a", held), 0),
         exact("(b) s2 records: no effects", sum(receipt_count("org-a", csv_ids(t_files["s2.csv"])).values()), 0),
         exact("(b) no destination effects after termination", len(dest_receipts("org-a")), receipts_at_termination),
-        exact("(b) s1 job totals agree with persisted rows", s1["totals_json"], persisted_totals(job_rows(token, s1_job))),
+        totals_agree("(b) s1 job totals agree with persisted rows", s1["totals_json"], job_rows(token, s1_job)),
     ]
     return {"passed": all(c["passed"] for c in checks), "checks": checks,
             "lost_ack": {"batch_id": ack_batch_id, "workflow_id": ack_wid, "api_status": status,
@@ -1612,7 +1643,7 @@ def scenario_two_schedules_redelivery(_: Scenario) -> dict:
         checks.append(exact("the two jobs have distinct execution ids",
                             len({j["temporal_workflow_id"] for j in finals}), 2))
         for n, j in enumerate(finals, 1):
-            checks.append(exact(f"schedule {n}: job succeeded with every row", [j["status"], j["totals_json"]],
+            checks.append(exact(f"schedule {n}: job succeeded with every row", [j["status"], totals_counters(j["totals_json"])],
                                 ["succeeded", {"processed": len(source_ids), "failed": 0, "unresolved": 0,
                                                "total": len(source_ids)}]))
         receipts = dest_receipts("org-a")
@@ -2038,7 +2069,7 @@ def scenario_long_chain(_: Scenario) -> dict:
         statuses = [r["status"] for r in runs]
         return [
             exact(f"{label}: job succeeded", job["status"], "succeeded"),
-            exact(f"{label}: totals", job["totals_json"], {"processed": len(source), "failed": 0, "unresolved": 0,
+            exact(f"{label}: totals", totals_counters(job["totals_json"]), {"processed": len(source), "failed": 0, "unresolved": 0,
                                                           "total": len(source)}),
             exact(f"{label}: one row per record", sorted((r.get("row_json") or {}).get("external_id") for r in rows),
                   sorted(r["external_id"] for r in source)),

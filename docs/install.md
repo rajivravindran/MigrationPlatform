@@ -15,6 +15,15 @@ open http://localhost:3000   # admin@example.com / admin123
 
 Images pull from `rajivravindran/migration-*:demo`. The zip only has Compose + scripts.
 
+> **Check the image date before sharing.** On 2 November 2026 the `:demo`
+> images on Docker Hub were the 13 August 2026 build (amd64 only, 6 database
+> migrations against 31 in the current tree), and the zip's compose file is
+> from the same day: this quick start then installs that old build, not the
+> current release candidate (DEF-037). Republish first (`make hub-push`,
+> multi-arch, then `make demo-pack`). The ports the pack uses (3000, 8080,
+> 7233, 8233, 9000, 9001) must be free: `up.sh` waits for
+> `http://localhost:8080/healthz` and seeds whatever answers there.
+
 ---
 
 Self-hosted Migration Platform is a **conditional-release MVP** distributed as versioned container images (GHCR)

@@ -191,3 +191,19 @@ func TestCallEndpointLookupThenSendTakesATokenPerRequest(t *testing.T) {
 		t.Fatalf("admissions=%d, want 3 (one per destination request)", len(q.acquired))
 	}
 }
+
+// DEF-023: inside a row chunk a quota wait must not heartbeat with the row's
+// short-lived context. The SDK flushes a batched heartbeat with the context
+// it was given; once the row had cancelled it the flush failed and the SDK
+// cancelled the whole chunk. The chunk's ticker heartbeats instead.
+func TestQuotaWaitHeartbeatsOnlyOutsideRowChunks(t *testing.T) {
+	if quotaWaitHeartbeat(withChunkHeartbeat(context.Background())) != nil {
+		t.Fatal("a row chunk's quota wait must leave heartbeats to the chunk")
+	}
+	if !chunkOwnsHeartbeat(withChunkHeartbeat(context.WithoutCancel(context.Background()))) {
+		t.Fatal("the marker must survive WithoutCancel")
+	}
+	if quotaWaitHeartbeat(context.Background()) == nil {
+		t.Fatal("a per-row CallEndpoint activity still heartbeats while it waits")
+	}
+}

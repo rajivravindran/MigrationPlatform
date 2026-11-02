@@ -171,6 +171,9 @@ ingress:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    # Uploads (POST /files) up to the API's MAX_UPLOAD_MB (default 512);
+    # ingress-nginx refuses bodies over 1m by default (DEF-036).
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
   hosts:
     api: api.example.com
     web: app.example.com
@@ -209,6 +212,13 @@ postgresql:
     database: migration
     postgresPassword: migration
   primary:
+    # OPEN (DEF-029): every orchestrator replica opens up to
+    # DB_MAX_CONNECTIONS (default 32) and every API replica up to 16, so the
+    # default replica counts (orchestrator 4, API 3) already exceed Postgres'
+    # default max_connections of 100, and the HPA maximums need far more.
+    # Size max_connections (primary.extendedConfiguration) and the pools
+    # together, or put PgBouncer in front; see docs/operations.md
+    # "Database connections". Not changed here: untested on a cluster.
     persistence:
       size: 100Gi
     resources:

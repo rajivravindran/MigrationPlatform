@@ -1,0 +1,253 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "package A (provider) succeeded",
+      "passed": true,
+      "detail": {
+        "status": "succeeded",
+        "error": null
+      }
+    },
+    {
+      "check": "package B ran on the evidence of package A (same campaign)",
+      "passed": true,
+      "detail": {
+        "status": "succeeded",
+        "prerequisites": [
+          {
+            "id": 4,
+            "batch_stage_id": 20,
+            "plan_run_id": null,
+            "dependency_key": "customers-a29921ca",
+            "dependency_version": "1",
+            "source": "history",
+            "completion_id": 7,
+            "provider_key": "package:p8-a-a29921ca/customers",
+            "provider_batch_id": 18,
+            "provider_plan_run_id": null,
+            "provider_plan_id": null,
+            "provider_job_id": 123,
+            "evidence_revision": 1,
+            "current_evidence_revision": 1,
+            "completion_policy": "execution",
+            "state": "satisfied",
+            "affected_reason": null,
+            "claimed_at": "2026-11-02T12:03:44.805466Z",
+            "acknowledged_by": null,
+            "acknowledgement": null
+          }
+        ],
+        "provider_job": 123
+      }
+    },
+    {
+      "check": "Upload-dialog submission keeps the v2 manifest and its prerequisite",
+      "passed": true,
+      "detail": {
+        "manifest_version": 2,
+        "stage_requires": [
+          [
+            {
+              "key": "customers-a29921ca",
+              "version": "1"
+            }
+          ]
+        ],
+        "prerequisites": [
+          {
+            "id": 5,
+            "batch_stage_id": 21,
+            "plan_run_id": null,
+            "dependency_key": "customers-a29921ca",
+            "dependency_version": "1",
+            "source": "history",
+            "completion_id": 7,
+            "provider_key": "package:p8-a-a29921ca/customers",
+            "provider_batch_id": 18,
+            "provider_plan_run_id": null,
+            "provider_plan_id": null,
+            "provider_job_id": 123,
+            "evidence_revision": 1,
+            "current_evidence_revision": 1,
+            "completion_policy": "execution",
+            "state": "satisfied",
+            "affected_reason": null,
+            "claimed_at": "2026-11-02T12:03:46.831663Z",
+            "acknowledged_by": null,
+            "acknowledgement": null
+          }
+        ]
+      }
+    },
+    {
+      "check": "missing provider: stage not dispatched, reason 'missing'",
+      "passed": true,
+      "detail": {
+        "status": "running",
+        "prerequisites": []
+      }
+    },
+    {
+      "check": "ambiguous providers: stage refused with every candidate named",
+      "passed": true,
+      "detail": {
+        "status": "running",
+        "prerequisites": []
+      }
+    },
+    {
+      "check": "reconciliation of the provider found discrepancies",
+      "passed": true,
+      "detail": {
+        "status": "completed",
+        "verdict": "discrepancies",
+        "counts_json": {
+          "byBasis": {
+            "readback": 4
+          },
+          "duplicateIds": 0,
+          "expected": 4,
+          "matched": 0,
+          "mismatched": 0,
+          "missing": 4,
+          "sourceComplete": true,
+          "unverifiable": 0
+        },
+        "error": null
+      }
+    },
+    {
+      "check": "invalidated evidence blocks a new dependent",
+      "passed": true,
+      "detail": {
+        "status": "running",
+        "prerequisites": []
+      }
+    },
+    {
+      "check": "a dependent that already claimed withdrawn evidence is marked affected",
+      "passed": true,
+      "detail": {
+        "provider_reconciliation": "discrepancies",
+        "claims": [
+          "affected"
+        ],
+        "claim": {
+          "id": 4,
+          "batch_stage_id": 20,
+          "plan_run_id": null,
+          "dependency_key": "customers-a29921ca",
+          "dependency_version": "1",
+          "source": "history",
+          "completion_id": 7,
+          "provider_key": "package:p8-a-a29921ca/customers",
+          "provider_batch_id": 18,
+          "provider_plan_run_id": null,
+          "provider_plan_id": null,
+          "provider_job_id": 123,
+          "evidence_revision": 1,
+          "current_evidence_revision": 2,
+          "completion_policy": "execution",
+          "state": "affected",
+          "affected_reason": "customers-a29921ca@1 from package p8-a-a29921ca/customers (job 123) was invalidated after this started: reconciliation run 13 (revision 1) found discrepancies",
+          "claimed_at": "2026-11-02T12:03:44.805466Z",
+          "acknowledged_by": null,
+          "acknowledgement": null
+        }
+      }
+    },
+    {
+      "check": "dependency graph lists the campaign's keys",
+      "passed": true,
+      "detail": {
+        "nodes": 3,
+        "sample": [
+          {
+            "affected": 2,
+            "completions": 2,
+            "id": "customers-a29921ca@1",
+            "in_flight": false,
+            "key": "customers-a29921ca",
+            "outcome": "selected",
+            "provided_by": [
+              "package p8-a-a29921ca/customers",
+              "package p8-d-a29921ca/customers"
+            ],
+            "providers": [
+              "package:p8-a-a29921ca/customers",
+              "package:p8-d-a29921ca/customers"
+            ],
+            "reason": "customers-a29921ca@1 satisfied by package p8-d-a29921ca/customers (job 126)",
+            "reconciled": false,
+            "required_by": [
+              "package p8-b-a29921ca/subscriptions",
+              "package p8-b2-a29921ca/subscriptions",
+              "package p8-e-a29921ca/subscriptions"
+            ],
+            "selected_completion_id": 8,
+            "selected_job_id": 126,
+            "status": "satisfied",
+            "version": "1"
+          },
+          {
+            "affected": 0,
+            "completions": 1,
+            "id": "inv-a29921ca@1",
+            "in_flight": false,
+            "key": "inv-a29921ca",
+            "outcome": "invalidated",
+            "provided_by": [
+              "package p8-f-a29921ca/customers"
+            ],
+            "providers": [
+              "package:p8-f-a29921ca/customers"
+            ],
+            "reason": "inv-a29921ca@1 has no qualified completion: package p8-f-a29921ca/customers (job 127): its reconciliation (run 12) found discrepancies. Re-run the provider successfully (and reconcile it when the plan requires that) to unblock dependents.",
+            "reconciled": false,
+            "required_by": [
+              "package p8-g-a29921ca/subscriptions"
+            ],
+            "selected_completion_id": null,
+            "selected_job_id": null,
+            "status": "blocked",
+            "version": "1"
+          },
+          {
+            "affected": 0,
+            "completions": 0,
+            "id": "nobody-a29921ca@1",
+            "in_flight": false,
+            "key": "nobody-a29921ca",
+            "outcome": "missing",
+            "provided_by": [],
+            "providers": [],
+            "reason": "nothing has completed nobody-a29921ca@1 in this campaign and environment yet",
+            "reconciled": false,
+            "required_by": [
+              "package p8-m-a29921ca/subscriptions"
+            ],
+            "selected_completion_id": null,
+            "selected_job_id": null,
+            "status": "waiting",
+            "version": "1"
+          }
+        ]
+      }
+    }
+  ],
+  "campaign": 8,
+  "batches": {
+    "A": 18,
+    "B": 19,
+    "B_ui": 20,
+    "missing": 21,
+    "D": 22,
+    "ambiguous": 23,
+    "F": 24,
+    "invalidated": 25
+  },
+  "check": "packages",
+  "duration_s": 21.2,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

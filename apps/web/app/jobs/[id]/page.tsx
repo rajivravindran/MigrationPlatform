@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { clsx } from "clsx";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Chip, Tabs, relativeTime } from "@/components/ops";
@@ -363,6 +363,18 @@ function JobDetail({ id }: { id: string }) {
   const refresh = () => {
     for (const k of ["job", "job-progress", "job-rows-page", "job-latest-failures", "job-activity"]) client.invalidateQueries({ queryKey: [k, id] });
   };
+  // DEF-022: the status chip and the progress band poll separately; when the
+  // job reaches a final status, refetch the counts at once so the page never
+  // shows "Succeeded" next to "345 of 400 · 86%" until the next poll.
+  const status = jobQ.data?.status;
+  const lastStatus = useRef(status);
+  useEffect(() => {
+    const was = lastStatus.current;
+    lastStatus.current = status;
+    if (was && status && was !== status) {
+      for (const k of ["job-progress", "job-rows-page", "job-latest-failures", "job-activity"]) client.invalidateQueries({ queryKey: [k, id] });
+    }
+  }, [status, client, id]);
   const control = (path: string, done: string) => ({
     mutationFn: () => apiFetch(`/jobs/${id}/${path}`, { method: "POST" }),
     onSuccess: () => {

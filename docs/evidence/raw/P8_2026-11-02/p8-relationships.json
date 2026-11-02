@@ -1,0 +1,283 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "children before parents: every child row blocked",
+      "passed": true,
+      "detail": {
+        "statuses": [
+          "blocked"
+        ],
+        "example_error": "payload key \"customer_id\": parent customer-e6aa63af \"CN0\" has not been migrated in this campaign (absent)"
+      }
+    },
+    {
+      "check": "nothing sent for blocked children",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "blocked job is not reported as succeeded",
+      "passed": true,
+      "detail": {
+        "status": "failed",
+        "totals": {
+          "blocked": 12,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 12,
+              "rowsDispatched": 12,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 8,
+            "maxParallelRows": 32,
+            "mode": "chunked",
+            "rows": "independent",
+            "workerNames": [
+              "1ae1eaedb451"
+            ],
+            "workers": 1
+          },
+          "expected": 12,
+          "failed": 0,
+          "processed": 0,
+          "total": 12,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "Exceptions groups blocked rows under a parent cause",
+      "passed": true,
+      "detail": [
+        {
+          "key": "a16278db0440f949",
+          "label": null,
+          "title": "secret <value> is not available to this job's organization (missing, revoked, or not a destination secret) (type: destinationsecretunavailable, retryable: false",
+          "count": 54,
+          "kind": "failed",
+          "retryable": true
+        },
+        {
+          "key": "fa8e4809465f2cda",
+          "label": null,
+          "title": "<id> token request failed: # invalid_client (client authentication failed) (type: destinationoauthtokenfailed, retryable: false)",
+          "count": 24,
+          "kind": "failed",
+          "retryable": true
+        },
+        {
+          "key": "0b20af2f14bc302e",
+          "label": null,
+          "title": "422 \u00b7 rejected by fault rule rej-#",
+          "count": 18,
+          "kind": "failed",
+          "retryable": true
+        },
+        {
+          "key": "02eaa7eee03fef3d",
+          "label": null,
+          "title": "Outcome unknown \u00b7 503 \u00b7 server error by fault rule err-#",
+          "count": 14,
+          "kind": "unresolved",
+          "retryable": false
+        },
+        {
+          "key": "ce3ebaf8a88ea328",
+          "label": null,
+          "title": "Waiting for a parent record \u00b7 payload key <value>: parent customer-<id> <value> has not been migrated in this campaign (absent)",
+          "count": 12,
+          "kind": "blocked",
+          "retryable": true
+        },
+        {
+          "key": "33bebcfa397e8a59",
+          "label": null,
+          "title": "Missing in the destination \u00b7 404 \u00b7 )",
+          "count": 12,
+          "kind": "missing",
+          "retryable": false
+        },
+        {
+          "key": "d4f002e6831b59d6",
+          "label": null,
+          "title": "400 \u00b7 rejected by fault rule reject-a-cus-#",
+          "count": 8,
+          "kind": "failed",
+          "retryable": true
+        },
+        {
+          "key": "9d35261e02a5534f",
+          "label": null,
+          "title": "422 \u00b7 rejected by fault rule all",
+          "count": 6,
+          "kind": "failed",
+          "retryable": true
+        }
+      ]
+    },
+    {
+      "check": "parent job succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 5,
+            "rowsDispatched": 5,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 8,
+          "maxParallelRows": 32,
+          "mode": "chunked",
+          "rows": "independent",
+          "workerNames": [
+            "1ae1eaedb451"
+          ],
+          "workers": 1
+        },
+        "expected": 5,
+        "failed": 0,
+        "processed": 5,
+        "total": 5,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "blocked children released after the parent landed (all succeeded)",
+      "passed": true,
+      "detail": {
+        "statuses": [
+          "succeeded"
+        ],
+        "bulk": {
+          "action": "retry",
+          "applied": 12,
+          "conflicts": [],
+          "queued": 0,
+          "request_id": "7153f658-70f4-4f3c-9d44-b693f0f76ddb",
+          "requested": 12,
+          "skipped": [],
+          "skipped_total": 0,
+          "started_jobs": [
+            {
+              "job_id": 117,
+              "mode": "all_failed",
+              "rows": 12
+            }
+          ]
+        }
+      }
+    },
+    {
+      "check": "each child sent once with its parent's destination id",
+      "passed": true,
+      "detail": {
+        "receipts": 12,
+        "wrong": []
+      }
+    },
+    {
+      "check": "re-pointing parent job succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 1,
+            "rowsDispatched": 1,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 8,
+          "maxParallelRows": 32,
+          "mode": "chunked",
+          "rows": "independent",
+          "workerNames": [
+            "1ae1eaedb451"
+          ],
+          "workers": 1
+        },
+        "expected": 1,
+        "failed": 0,
+        "processed": 1,
+        "total": 1,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "reconciliation flags the children of the moved parent (mismatched, basis relationship)",
+      "passed": true,
+      "detail": {
+        "run": {
+          "status": "completed",
+          "verdict": "discrepancies",
+          "counts_json": {
+            "byBasis": {
+              "receipt": 9,
+              "relationship": 3
+            },
+            "duplicateIds": 0,
+            "expected": 12,
+            "matched": 9,
+            "mismatched": 3,
+            "missing": 0,
+            "sourceComplete": true,
+            "unverifiable": 0
+          },
+          "error": null
+        },
+        "moved": 3,
+        "expected": 3,
+        "example": [
+          {
+            "basis": "relationship",
+            "checked_at": "2026-11-02T12:03:22.853710Z",
+            "destination_id": "subs_000006",
+            "detail_json": {
+              "links": [
+                {
+                  "confirmed": "cust_000018",
+                  "entity": "customer-e6aa63af",
+                  "key": "CN0",
+                  "linked": "cust_000003",
+                  "ok": false
+                }
+              ],
+              "priorReason": "destination returned id subs_000006 (receipt only; not read back)",
+              "priorVerdict": "matched"
+            },
+            "http_status": null,
+            "reason": "parent customer-e6aa63af \"CN0\" links cust_000003 but the confirmed parent is now cust_000018 (job 119 row 0)",
+            "row_index": 0,
+            "row_status": "succeeded",
+            "verdict": "mismatched"
+          }
+        ]
+      }
+    }
+  ],
+  "child_job": 117,
+  "parent_jobs": [
+    118,
+    119
+  ],
+  "templates": [
+    83,
+    84
+  ],
+  "check": "relationships",
+  "duration_s": 12.1,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

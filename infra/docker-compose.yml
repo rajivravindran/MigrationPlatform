@@ -26,6 +26,12 @@ services:
   # ---------- Data plane ----------
   postgres:
     image: postgres:16
+    # One Postgres serves the platform and Temporal. Each orchestrator
+    # replica opens up to DB_MAX_CONNECTIONS (32) connections, the API 16,
+    # Temporal about 45: the default limit of 100 was exhausted at two
+    # orchestrator replicas (DEF-029). 300 leaves room for --scale
+    # orchestrator=4 and the tests.
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -277,7 +283,11 @@ services:
       MINIO_BUCKET: migration
       # Dev only: compose-network destinations resolve to private IPs.
       ALLOW_PRIVATE_DESTINATIONS: "true"
-    ports: ["9465:9464"]
+    # A host port range, not one port, so `docker compose up -d --scale
+    # orchestrator=N` can start more replicas (DEF-025): each replica's
+    # metrics get the next free port from 9470 (`docker compose ps` shows
+    # which). Prometheus scrapes orchestrator:9464 on the compose network.
+    ports: ["9470-9479:9464"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       temporal: { condition: service_healthy }
