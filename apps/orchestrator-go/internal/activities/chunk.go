@@ -260,8 +260,9 @@ func (a *Activities) runChunk(ctx context.Context, in ProcessRowChunkInput, run 
 		policy.sleep = a.chunkSleep
 	}
 	steps := in.Template.ExecutionSteps()
-	// Rows already started finish even when the activity is cancelled.
-	work := context.WithoutCancel(ctx)
+	// Rows already started finish even when the activity is cancelled. The
+	// heartbeat goroutine below is the chunk's only heartbeat (DEF-023).
+	work := withChunkHeartbeat(context.WithoutCancel(ctx))
 
 	// Parent references of every row still to run are read in one batch
 	// (ADR 0009); rows only re-read a miss of the template's own entity.

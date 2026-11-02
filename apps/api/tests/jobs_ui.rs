@@ -485,6 +485,95 @@ async fn match_ranks_templates_for_csv_json_xml_and_packages() {
     assert_eq!(s, StatusCode::BAD_REQUEST, "another organization's upload is not found");
 }
 
+/// DEF-024: the Upload dialog always sends the operator's per-file choices.
+/// For a version 2 package they must not turn it into a v1 package: that
+/// dropped pinned template versions, checksums and requires/provides, so a
+/// package needing an earlier package ran without its prerequisite gate.
+#[tokio::test]
+#[ignore] // requires docker
+async fn v2_package_from_the_upload_dialog_keeps_its_manifest() {
+    use sha2::{Digest, Sha256};
+    let h = setup().await;
+    let col = |names: &[&str]| json!(names.iter().map(|n| json!({"name": n, "type": "string"})).collect::<Vec<_>>());
+    let subs = template(&h, &h.a, "rt_subs", "Subscriptions", json!({"source": {"type": "csv", "schema": col(&["external_id", "plan"])}})).await;
+    let other = template(&h, &h.a, "rt_other", "Other", json!({"source": {"type": "csv", "schema": col(&["external_id", "plan"])}})).await;
+    let csv = b"external_id,plan\nS-1,gold\n".to_vec();
+    let manifest = json!({"version": 2, "packageKey": "wave-2", "files": [{
+        "id": "subscriptions", "path": "subscriptions.csv", "sha256": hex::encode(Sha256::digest(&csv)),
+        "template": {"key": "rt_subs", "version": 1},
+        "requires": [{"key": "customers", "version": "1"}]}]});
+    let pkg = tar_gz(&[("manifest.json", manifest.to_string().as_bytes()), ("subscriptions.csv", &csv)]);
+    let pkg_id = source(&h, &h.a, "wave-2.tar.gz", pkg).await;
+
+    // The manifest's own files and templates: the original archive runs.
+    let (s, b) = h.call(&h.a, "POST", "/batches", Some(json!({"source_ref": {"source_id": pkg_id}, "stages": [
+        {"path": "subscriptions.csv", "template_id": subs}]}))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["source_ref"]["filename"], "wave-2.tar.gz", "not rewritten to a v1 .zip: {b}");
+    let start = h.workflow_starts().await.into_iter().filter(|w| w["workflowType"] == "BatchWorkflow").last().unwrap();
+    assert_eq!(start["input"]["filename"], "wave-2.tar.gz");
+
+    // A different template would need a rewrite that loses the pins: refused.
+    let (s, e) = h.call(&h.a, "POST", "/batches", Some(json!({"source_ref": {"source_id": pkg_id}, "stages": [
+        {"path": "subscriptions.csv", "template_id": other}]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    assert!(e.to_string().contains("version 2 manifest"), "{e}");
+}
+
+/// DEF-020: after "Make v1 active" the Upload dialog's match must offer v1,
+/// the version `GET /rule-templates?published=true` lists, not the newer v2.
+#[tokio::test]
+#[ignore] // requires docker
+async fn match_offers_the_active_version_not_the_latest() {
+    let h = setup().await;
+    let col = |names: &[&str]| json!(names.iter().map(|n| json!({"name": n, "type": "string"})).collect::<Vec<_>>());
+    let schema = json!({"source": {"type": "csv", "schema": col(&["email", "first_name", "last_name"])}});
+    let v1 = template(&h, &h.a, "rt_crm", "CRM customers", schema.clone()).await;
+    let v2: i64 = sqlx::query_scalar(
+        "INSERT INTO rule_templates (org_id, template_key, version, name, schema_json, published)
+         VALUES ($1, 'rt_crm', 2, 'CRM customers', $2, true) RETURNING id",
+    )
+    .bind(h.a.id)
+    .bind(&schema)
+    .fetch_one(&h.db)
+    .await
+    .unwrap();
+    // Newest published version is active by default; the match offers it.
+    sqlx::query(
+        "INSERT INTO template_active_versions (org_id, template_key, rule_template_id) VALUES ($1, 'rt_crm', $2)
+         ON CONFLICT (org_id, template_key) DO UPDATE SET rule_template_id = EXCLUDED.rule_template_id",
+    )
+    .bind(h.a.id)
+    .bind(v2)
+    .execute(&h.db)
+    .await
+    .unwrap();
+    let csv = b"email,first_name,last_name\na@x.test,A,B\n".to_vec();
+    let id = source(&h, &h.a, "crm.csv", csv.clone()).await;
+    let (s, m) = h.call(&h.a, "POST", "/templates/match", Some(json!({"source_ref": {"source_id": id}}))).await;
+    assert_eq!(s, StatusCode::OK, "{m}");
+    assert_eq!(m["best_template_id"], v2, "{m}");
+
+    // Roll back: v1 becomes active; the match and the published list agree on v1.
+    let (s, b) = h
+        .call(&h.a, "POST", &format!("/rule-templates/{v1}/activate"), Some(json!({"reason": "roll back to v1"})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, m) = h.call(&h.a, "POST", "/templates/match", Some(json!({"source_ref": {"source_id": id}}))).await;
+    assert_eq!(m["best_template_id"], v1, "{m}");
+    let offered: Vec<i64> = m["candidates"].as_array().unwrap().iter().filter_map(|c| c["template_id"].as_i64()).collect();
+    assert!(!offered.contains(&v2), "the inactive v2 is not offered: {m}");
+    let (_, list) = h.call(&h.a, "GET", "/rule-templates?published=true", None).await;
+    let listed = list["items"].as_array().unwrap().iter().find(|t| t["template_key"] == "rt_crm").unwrap();
+    assert_eq!(listed["id"], v1);
+
+    // A package file is suggested the active version too.
+    let manifest = br#"{"version": 1, "batchId": "w", "stages": [{"id": "crm", "file": "crm.csv"}]}"#;
+    let pkg_id = source(&h, &h.a, "w.tar.gz", tar_gz(&[("manifest.json", manifest), ("crm.csv", &csv)])).await;
+    let (_, m) = h.call(&h.a, "POST", "/templates/match", Some(json!({"source_ref": {"source_id": pkg_id}}))).await;
+    assert_eq!(m["package"]["files"][0]["suggested_template_id"], v1, "{m}");
+}
+
 #[tokio::test]
 #[ignore] // requires docker
 async fn test_runs_take_the_first_records() {

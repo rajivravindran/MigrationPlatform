@@ -444,3 +444,29 @@ func TestEstimateChunkTotal(t *testing.T) {
 	estimateChunkTotal(&e, nil)
 	require.EqualValues(t, 3, e.Chunks.Total, "unknown size: chunks so far")
 }
+
+// DEF-023: every row call of a chunk runs on a context marked as the chunk's,
+// so code under it (the destination quota wait) never records heartbeats with
+// a row's short-lived context.
+func TestChunkRowsLeaveHeartbeatsToTheChunk(t *testing.T) {
+	fx := newFakeChunkFx()
+	var mu sync.Mutex
+	marked := 0
+	fx.callFn = func(ctx context.Context, in CallEndpointInput, _ string) (CallEndpointOutput, error) {
+		if chunkOwnsHeartbeat(ctx) {
+			mu.Lock()
+			marked++
+			mu.Unlock()
+		}
+		return CallEndpointOutput{Status: 201, Succeeded: true, Outcome: CallSucceeded,
+			Body: []byte(fmt.Sprintf(`{"id":"r%d-%s"}`, in.RowIndex, in.StepName))}, nil
+	}
+	rows := chunkRows(6)
+	in := ProcessRowChunkInput{JobID: 9, Template: chainTemplate(&template.Execution{Rows: "independent", MaxParallelRows: 3}),
+		Rows: rows, Parallel: 3}
+	_, stopped, err := chunkActs(fx).runChunk(context.Background(), in, testRun)
+	require.NoError(t, err)
+	require.False(t, stopped)
+	require.Len(t, fx.calls, len(rows)*2)
+	require.Equal(t, len(rows)*2, marked, "every row call carries the chunk heartbeat marker")
+}
