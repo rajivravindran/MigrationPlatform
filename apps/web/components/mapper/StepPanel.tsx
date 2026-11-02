@@ -5,8 +5,23 @@ import { clsx } from "clsx";
 import { Button, Select } from "@/components/ui";
 
 import { BUILTINS, DATE_FORMATS, builtinFor, pairsToTable, tableToPairs, type Builtin, type BuiltinParam } from "./builtins";
+import { useDataKeys } from "./keys";
 import { formatDefault, useModule, useModuleSource, type LibFunction } from "./library";
-import { display, stepKind, stepName, stepPassCount, stepValues, traceFor, type FieldRow, type PipelineStep, type PreviewRow } from "./model";
+import {
+  CRYPTO_OPS,
+  cryptoPlaceholder,
+  display,
+  stepKind,
+  stepName,
+  stepPassCount,
+  stepValues,
+  traceFor,
+  type CryptoOp,
+  type CryptoSpec,
+  type FieldRow,
+  type PipelineStep,
+  type PreviewRow
+} from "./model";
 import { SectionTitle, Setting, StepTag, compactInput } from "./ui";
 
 type Props = {
@@ -55,7 +70,9 @@ export function StepPanel({ row, index, step, stepCount, call, previewRows, canE
         </span>
       </div>
 
-      {kind === "builtin" ? (
+      {kind === "crypto" ? (
+        <CryptoSettings spec={step.$crypto!} canEdit={canEdit} onChange={(spec) => onChange({ $crypto: spec })} />
+      ) : kind === "builtin" ? (
         <BuiltinSettings builtin={builtin} fn={step.fn ?? ""} args={args} canEdit={canEdit} setArg={setArg} />
       ) : kind === "library" ? (
         <LibrarySettings step={step} args={args} canEdit={canEdit} setArg={setArg} onChange={onChange} />
@@ -63,6 +80,7 @@ export function StepPanel({ row, index, step, stepCount, call, previewRows, canE
         <PythonSettings step={step} canEdit={canEdit} onChange={onChange} />
       )}
 
+      {kind === "crypto" ? null : (
       <div>
         <SectionTitle
           right={
@@ -103,6 +121,7 @@ export function StepPanel({ row, index, step, stepCount, call, previewRows, canE
           </tbody>
         </table>
       </div>
+      )}
 
       {canEdit ? (
         <div className="mt-auto flex gap-2 pt-2">
@@ -265,6 +284,76 @@ export function functionSource(source: string, name: string): string {
     }
   }
   return lines.slice(start, end).join("\n").trimEnd();
+}
+
+/**
+ * A Protect step (BL-005): encrypt / tokenize a value before it is sent, or
+ * decrypt / detokenize one from an earlier response. It runs only inside
+ * the orchestrator when the job sends the call.
+ */
+function CryptoSettings({ spec, canEdit, onChange }: { spec: CryptoSpec; canEdit: boolean; onChange: (spec: CryptoSpec) => void }) {
+  const keys = useDataKeys();
+  const items = keys.data?.items ?? [];
+  const known = items.some((k) => k.name === spec.keyRef);
+  const reveals = spec.op === "decrypt" || spec.op === "detokenize";
+  const setOp = (op: CryptoOp) => {
+    const next: CryptoSpec = { op, keyRef: spec.keyRef };
+    if (op === "encrypt" || op === "decrypt") next.alg = "aes-gcm";
+    if (op === "tokenize") next.format = "token";
+    if ((op === "decrypt" || op === "detokenize") && spec.persistDecrypted) next.persistDecrypted = true;
+    onChange(next);
+  };
+  return (
+    <>
+      <p className="text-[12.5px] text-slate-600">
+        Runs only inside the orchestrator when the job sends this call: the data key never reaches the browser, the Python sandbox or the job’s
+        history. Previews and job records show <code>{cryptoPlaceholder(spec)}</code>.
+      </p>
+      <div className="flex flex-col gap-1.5">
+        <SectionTitle>Settings</SectionTitle>
+        <Setting label="Operation" hint={CRYPTO_OPS.find((o) => o.op === spec.op)?.hint}>
+          <Select className="!min-h-8 !py-1 !text-xs" value={spec.op} disabled={!canEdit} onChange={(e) => setOp(e.target.value as CryptoOp)}>
+            {CRYPTO_OPS.map((o) => <option key={o.op} value={o.op}>{o.name}</option>)}
+          </Select>
+        </Setting>
+        <Setting label="Data key" hint={items.length === 0 && !keys.isLoading ? "No data keys yet: create one in Settings → Data keys." : undefined}>
+          <Select className="!min-h-8 !py-1 !text-xs" value={spec.keyRef} disabled={!canEdit} onChange={(e) => onChange({ ...spec, keyRef: e.target.value })}>
+            {!spec.keyRef ? <option value="">Choose a key…</option> : null}
+            {spec.keyRef && !known ? (
+              // Viewers cannot list keys: only say "missing" when the list loaded.
+              <option value={spec.keyRef}>{spec.keyRef}{keys.isLoading || keys.isError ? "" : " (missing or revoked)"}</option>
+            ) : null}
+            {items.map((k) => (
+              <option key={k.name} value={k.name}>{k.label ? `${k.name} — ${k.label}` : k.name} (v{k.current_version})</option>
+            ))}
+          </Select>
+        </Setting>
+        {reveals ? (
+          <Setting label="Keep in records" hint="Off (recommended): the decrypted value is removed from the recorded response and from errors.">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={Boolean(spec.persistDecrypted)}
+              disabled={!canEdit}
+              onChange={(e) => {
+                const next = { ...spec };
+                if (e.target.checked) next.persistDecrypted = true;
+                else delete next.persistDecrypted;
+                onChange(next);
+              }}
+            />
+          </Setting>
+        ) : null}
+        <p className="text-[11.5px] text-slate-500">
+          {spec.op === "encrypt"
+            ? "Sends mpenc1:<version>:<ciphertext> (AES-256-GCM). Rotating the key keeps older values decryptable."
+            : spec.op === "tokenize"
+              ? "Sends tok1_… — the same value always gets the same token for this key; Detokenize returns the value."
+              : "The value must come from this platform (Encrypt or Tokenize with the same key). Put this step last."}
+        </p>
+      </div>
+    </>
+  );
 }
 
 function PythonSettings({ step, canEdit, onChange }: { step: PipelineStep; canEdit: boolean; onChange: (s: PipelineStep) => void }) {

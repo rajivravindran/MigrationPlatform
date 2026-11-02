@@ -10,7 +10,17 @@ import { StageGraph, type GraphNode, type XY } from "@/components/dependency/Sta
 import { Button, Card, FormField, Input, Select, Textarea } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { SAFE_STAGE_ID, wouldCycle } from "@/lib/package-graph";
-import { ruleText, type CompletionRule, type Plan, type PlanDetail, type PlanStep } from "@/lib/plans";
+import {
+  POLICY_TEXT,
+  formatRequires,
+  parseRequires,
+  ruleText,
+  type CompletionPolicy,
+  type CompletionRule,
+  type Plan,
+  type PlanDetail,
+  type PlanStep
+} from "@/lib/plans";
 import { SubmissionScope, useCampaign } from "@/lib/campaign";
 
 type Template = { id: number; template_key: string; name: string; version: number; schema_json?: { source?: { type?: string } } };
@@ -26,6 +36,8 @@ type DraftStep = {
   position?: XY | null;
   /** Version of what this step provides to the steps that wait for it. */
   dependencyVersion: string;
+  /** External prerequisites as typed: "customers@1, products@2". */
+  requires: string;
 };
 
 let nextUid = 0;
@@ -37,7 +49,8 @@ const blankStep = (): DraftStep => ({
   filePattern: "",
   rule: "strict",
   maxPct: "5",
-  dependencyVersion: "1"
+  dependencyVersion: "1",
+  requires: ""
 });
 
 function fromPlan(steps: PlanStep[]): DraftStep[] {
@@ -50,7 +63,8 @@ function fromPlan(steps: PlanStep[]): DraftStep[] {
     rule: s.completion_rule,
     maxPct: String(s.max_failed_pct ?? 5),
     position: s.position ?? null,
-    dependencyVersion: s.dependency_version ?? "1"
+    dependencyVersion: s.dependency_version ?? "1",
+    requires: formatRequires(s.requires)
   }));
   const uidOf = new Map(drafts.map((d) => [d.key, d.uid]));
   steps.forEach((s, i) => (drafts[i].dependsOn = s.depends_on.map((k) => uidOf.get(k)!).filter(Boolean)));
@@ -62,7 +76,11 @@ function problemsOf(name: string, steps: DraftStep[]): Map<string, string> {
   if (!name.trim()) out.set("", "Name the plan.");
   if (!steps.length) out.set("", "Add at least one step.");
   const seen = new Set<string>();
+  const stepKeys = new Set(steps.map((s) => s.key));
   for (const s of steps) {
+    const reqs = parseRequires(s.requires);
+    const badReq = reqs.find((r) => !SAFE_STAGE_ID.test(r.key) || !SAFE_STAGE_ID.test(r.version));
+    const ownReq = reqs.find((r) => stepKeys.has(r.key));
     const pct = Number(s.maxPct);
     const issue = !s.key
       ? "Name the step."
@@ -76,7 +94,11 @@ function problemsOf(name: string, steps: DraftStep[]): Map<string, string> {
               ? "A file pattern matches a file name, not a folder (e.g. accounts_*.csv)."
               : !SAFE_STAGE_ID.test(s.dependencyVersion) || s.dependencyVersion.length > 64
                 ? "Dependency version: letters, digits, '.', '_' or '-', e.g. 1 or 2026.1."
-                : null;
+                : badReq
+                  ? `Requires: write each as key@version, e.g. customers@1 ("${badReq.key}@${badReq.version}" is not valid).`
+                  : ownReq
+                    ? `Requires: "${ownReq.key}" is a step of this plan; use Waits for instead.`
+                    : null;
     if (issue) out.set(s.uid, issue);
     seen.add(s.key);
   }
@@ -89,6 +111,7 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
   const [description, setDescription] = useState(existing?.plan.description ?? "");
   const [steps, setSteps] = useState<DraftStep[]>(() => (existing?.steps.length ? fromPlan(existing.steps) : [blankStep()]));
   const [submitted, setSubmitted] = useState(false);
+  const [policy, setPolicy] = useState<CompletionPolicy>(existing?.plan.completion_policy ?? "execution");
   const { submitTo } = useCampaign();
 
   const templates = useQuery({
@@ -141,8 +164,10 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
         completion_rule: s.rule,
         max_failed_pct: s.rule === "max_failed_pct" ? Number(s.maxPct) : null,
         position: s.position ?? null,
-        dependency_version: s.dependencyVersion
+        dependency_version: s.dependencyVersion,
+        requires: parseRequires(s.requires)
       })),
+      completion_policy: policy,
       // A plan's campaign is fixed when it is created.
       ...(existing ? {} : { campaign_id: submitTo?.id })
     };
@@ -176,6 +201,16 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
         </FormField>
         <FormField label="Description" hint="Optional. What this plan migrates and why.">
           <Textarea rows={1} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </FormField>
+        <FormField
+          label="A prerequisite counts as complete with"
+          hint="Applies to every step's prerequisites and to packages that name this plan. Fixed once published; revise the plan to change it."
+        >
+          <Select value={policy} onChange={(e) => setPolicy(e.target.value as CompletionPolicy)}>
+            {(Object.keys(POLICY_TEXT) as CompletionPolicy[]).map((p) => (
+              <option key={p} value={p}>{POLICY_TEXT[p]}</option>
+            ))}
+          </Select>
         </FormField>
       </Card>
 
@@ -249,6 +284,14 @@ export function PlanEditor({ existing }: { existing?: PlanDetail }) {
                 ) : (
                   <p className="self-end pb-2 text-sm text-slate-500">If any record fails, the steps that wait for this one stay blocked until it is re-run successfully.</p>
                 )}
+              </div>
+              <div className="mt-4">
+                <FormField
+                  label="Requires from other packages or plans"
+                  hint="Dependency keys at versions that earlier packages or other plans of this campaign provide, e.g. customers@1. A file for this step starts only once each has a qualified completion."
+                >
+                  <Input value={s.requires} onChange={(e) => update(s.uid, { requires: e.target.value })} placeholder="customers@1, products@2" />
+                </FormField>
               </div>
               {others.length ? (
                 <fieldset className="mt-4">

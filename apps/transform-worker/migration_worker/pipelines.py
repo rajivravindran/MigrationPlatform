@@ -24,6 +24,15 @@ from . import builtins, library, sandbox
 
 PIPELINE_KEY = "$steps"
 VALUE_KEY = "$value"
+CRYPTO_KEY = "$crypto"
+
+# $crypto steps and values (BL-005) need an organization data key. They run
+# only in the orchestrator's CallEndpoint activity; the orchestrator never
+# sends them here, and this tier refuses them if they ever arrive.
+CRYPTO_REFUSED = (
+    "$crypto runs only in the orchestrator's CallEndpoint activity; "
+    "the Python sandbox never evaluates it"
+)
 
 
 class StepError(RuntimeError):
@@ -92,6 +101,8 @@ def apply_step(
     *,
     cancel: threading.Event | None = None,
 ) -> Any:
+    if CRYPTO_KEY in step:
+        raise ValueError(CRYPTO_REFUSED)
     args = step.get("args") or {}
     lib = step.get("lib")
     if isinstance(lib, Mapping):

@@ -226,6 +226,46 @@ Watch `row_chunks_total{outcome}`, `row_chunk_rows_total{how}` and
 - `job_rows` hot columns are indexed; cold audit data is pruned after 180d.
 - Set `storage.retention.daysInput=30` and `daysResults=90` in values.yaml.
 
+### Intake admission queue (BL-007)
+
+Without a cap every job starts as soon as its workflow does. To keep a
+burst of watched files from all starting at once, and to start the
+important ones first, cap the running jobs; the rest wait in a queue
+ordered by priority band. The exact rule is in
+[scheduling](scheduling.md#admission).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ADMISSION_MAX_RUNNING` | `0` | Jobs that may run at once across the installation (every replica, every organization). `0` = no cap, nothing queues. Paused jobs keep their slot. |
+| `ADMISSION_FAIR_SHARE_EVERY` | `4` | Consecutive starts that may pass over waiting lower-band jobs before the longest-waiting lower-band job starts. `0` = strict priority (P2 waits until P0 and P1 are empty). |
+| `ADMISSION_POLL_INTERVAL` | `15s` | How often a queued job asks for a slot (1s–10m). A freed slot goes to the next job in the rule's order whichever queued job polls, and that job notices at its own next poll, so a job starts at most about one interval after its slot frees. |
+
+Every replica must use the same values: each gate call records them in
+`admission_state`, and the API shows the last ones reported.
+
+Sizing: set `ADMISSION_MAX_RUNNING` to how many jobs the destinations and
+the chunk workers can serve at useful speed together (with row chunks, a
+job of an independent-row template uses up to `ROW_CHUNKS_MAX_ACTIVE`
+chunk slots). Too low leaves workers idle; the cap is on jobs, not rows.
+
+Watch `intake_queued_jobs{band}` (waiting jobs per band at the last
+decision) and `intake_admissions_total{band,how}` (`how` = `head` or
+`fair_share`). Queued jobs show in **Jobs → Running now → Waiting to
+start** with their place, band and reason.
+
+Rollout: deploy every orchestrator replica (and the API, whose migration
+0034 adds the columns) before setting `ADMISSION_MAX_RUNNING`. The gate and
+the watch ordering are versioned workflow changes (`admission-queue`,
+`watch-intake-priority`): runs started before the upgrade replay as they
+were and never queue, and jobs already running count against the cap.
+
+Waiting counts toward a job's workflow execution timeout where it has one:
+24 h for a watched file, a plan run or each package stage, and 48 h for a
+package's own workflow. A job that cannot start within it times out and the
+reconciler fails it, so keep the cap high enough that the queue drains
+within hours. Jobs started through the API (upload, Run again) have no
+execution timeout.
+
 ## Deploying the 19 October 2026 P0 changes
 
 Order matters:

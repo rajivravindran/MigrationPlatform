@@ -127,6 +127,104 @@ Duplicate keys follow `identity.onDuplicate` (`fail` by default,
 `first_wins`, `latest_wins`); the design and its guarantees are in
 [ADR 0009](adr/0009-business-key-relationships.md).
 
+**With `$crypto` (BL-005).** A parent value can be protected through a
+field pipeline whose input is the `$lookup` and whose last step is the
+`$crypto` step — for example decrypting a ciphertext held in the parent's
+confirmed response:
+
+```jsonc
+"country": {
+  "$lookup": { "entity": "customer", "key": { "$from": "customer_number" }, "field": "receipt", "path": "$.data.countryEnc" },
+  "$steps": [ { "$crypto": { "op": "decrypt", "keyRef": "partner-wrap" } } ]
+}
+```
+
+Refused on save, with a message saying so: a standalone `$crypto` whose
+input is a `$lookup` (use the pipeline form above; path, query and header
+values cannot hold a pipeline, so a parent id there is sent as it is), and
+a `$lookup` key built from `$crypto` (a key is the parent's business key
+from the source row). Templates with `$crypto` run without row chunks, so
+their lookups are batched per ingest batch. A parent's confirmed receipt is
+stored after `$crypto` scrubbing, so `field: "receipt"` never returns a
+decrypted value.
+
+## `$crypto` values (BL-005)
+
+A value can be protected with an organization **data key** (Settings → Data
+keys, [API](api.md#data-keys-bl-005)). The key is named, never embedded:
+
+```jsonc
+{ "$crypto": { "op": "encrypt",    "keyRef": "pii-field-key", "alg": "aes-gcm", "$from": "aadhaar" } }
+{ "$crypto": { "op": "tokenize",   "keyRef": "mrn-vault", "format": "token", "$from": "mrn" } }
+{ "$crypto": { "op": "decrypt",    "keyRef": "partner-wrap", "$fromResponse": "stepA", "path": "$.encryptedId" } }
+{ "$crypto": { "op": "detokenize", "keyRef": "mrn-vault", "$fromResponse": "stepA", "path": "$.mrnToken", "persistDecrypted": false } }
+```
+
+| Key | Meaning |
+| --- | ------- |
+| `op` | `encrypt`, `decrypt`, `tokenize` or `detokenize`. |
+| `keyRef` | Data key name (`^[A-Za-z0-9_.-]{1,128}$`). |
+| `alg` | Optional; `aes-gcm` is the only value. |
+| `format` | Optional; `token` is the only value. |
+| `persistDecrypted` | `decrypt` / `detokenize` only. Default `false`: the decrypted value is removed from the recorded response, receipt and errors. `true` keeps the destination's response as it came (it may echo the value). |
+| `$from` | Input: a source field. |
+| `$fromResponse` + `path` | Input: a JSONPath into an earlier step's response. |
+
+**Where.** A standalone `$crypto` value works in the payload and in
+`pathParams`, `queryParams` and `headers`. In a field pipeline it is a step
+without an input, and it must be the **last** step:
+
+```json
+"mrn": {"$from": "mrn", "$steps": [
+  {"fn": "builtin.trim"},
+  {"$crypto": {"op": "tokenize", "keyRef": "mrn-vault"}}
+]}
+```
+
+It is refused in `delivery.lookup` and `reconciliation.verify`, which are
+sent without the crypto tier.
+
+**Rendering rules.**
+
+- The value is computed only inside the orchestrator's `CallEndpoint`
+  activity when the call is sent; the workflow carries a marker and the
+  key name, never the key or a decrypted value. Path values are
+  path-escaped and query values query-escaped after the result is known.
+- A `$from` input that is missing gives `null` in the payload; in a path
+  parameter the row fails, in a query parameter or header the value is
+  omitted (as for `$from`).
+- Encrypt sends `mpenc1:<version>:<base64url>`; tokenize sends
+  `tok1_<26 base32 chars>`, the same token for the same value and key.
+  Non-text values are protected as their JSON text; decrypt and detokenize
+  return text.
+- Preview, dry-run and job records show `<encrypted with KEY>`,
+  `<tokenized with KEY>`, `<decrypted with KEY>` or `<detokenized with KEY>`
+  instead of the value. Crypto never runs in a preview.
+- A source value containing the reserved text `__mpcrypto_` fails the row.
+- The idempotency key sent (and the ledger's payload digest) includes a
+  keyed fingerprint of each protected value: retrying the same value
+  replays, a corrected value is a new intent.
+
+The acceptance chain: step 1 sends an encrypted column, step 2 decrypts an
+id from step 1's response into its path.
+
+```json
+"steps": [
+  {"name": "register",
+   "mapping": {"payload": {"aadhaar": {"$crypto": {"op": "encrypt", "keyRef": "pii-field-key", "$from": "aadhaar"}}}},
+   "destination": {"type": "http", "method": "POST", "url": "https://registry.example.com/v1/patients"}},
+  {"name": "link",
+   "mapping": {"payload": {"ok": {"$literal": "1"}}},
+   "destination": {"type": "http", "method": "PUT", "url": "https://partner.example.com/v1/accounts/{accountId}",
+     "pathParams": {"accountId": {"$crypto": {"op": "decrypt", "keyRef": "partner-wrap",
+                                              "$fromResponse": "register", "path": "$.encryptedId"}}}}}
+]
+```
+
+Fixture: `packages/rule-schema/fixtures/golden_crypto.json`. Renderer:
+`apps/orchestrator-go/internal/template/crypto.go`; activity:
+`apps/orchestrator-go/internal/activities/crypto.go`.
+
 ## Backwards compatibility
 
 - Pre-existing templates with no `pathParams` / `queryParams` / `headers` keep

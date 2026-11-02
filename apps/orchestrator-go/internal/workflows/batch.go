@@ -62,6 +62,22 @@ const (
 	batchFinalizeOnExitVersion = 1
 )
 
+// batchGateChange gates, via workflow.GetVersion, claiming a stage's
+// declared prerequisites (manifest v2 `requires`) before its job starts
+// (ClaimStagePrerequisites, ADR 0008). Histories recorded before it never
+// called the activity and replay without it.
+const (
+	batchGateChange  = "batch-cross-package-gate"
+	batchGateVersion = 1
+)
+
+// BatchGateMaxPolls bounds how long a stage waits for prerequisites that are
+// not satisfied yet: polls × PlanGatePollInterval (240 × 15 s = 1 h by
+// default). After that the stage fails with the last reason and the
+// package's failure policy applies; a batch workflow keeps its stage state
+// in memory, so it does not wait for days the way a plan run does.
+var BatchGateMaxPolls = 240
+
 // BatchWorkflow unpacks an archive with manifest.json, then runs child
 // MigrationWorkflows per stage. Without dependsOn: ordered sequential (P2).
 // With any dependsOn: topological DAG; ready stages run in parallel (P4a).
@@ -148,13 +164,41 @@ func runBatch(ctx workflow.Context, in BatchWorkflowInput, result *BatchWorkflow
 	}
 
 	result.StagesTotal = len(resolved.Stages)
+	gate := workflow.GetVersion(ctx, batchGateChange, workflow.DefaultVersion, batchGateVersion) >= batchGateVersion
 	nodes := stageNodes(resolved.Stages)
 	if batch.UsesDependsOnNodes(nodes) {
 		log.Info("BatchWorkflow DAG mode (dependsOn)")
-		return runStagesDAG(ctx, in, resolved.Stages, result)
+		return runStagesDAG(ctx, in, resolved.Stages, result, gate)
 	}
 	log.Info("BatchWorkflow sequential mode")
-	return runStagesSequential(ctx, in, resolved.Stages, result)
+	return runStagesSequential(ctx, in, resolved.Stages, result, gate)
+}
+
+// gateStage claims the stage's declared prerequisites, waiting while they
+// are not satisfied yet. It returns ready=false with the reason once the
+// wait is exhausted; the caller fails the stage with it.
+func gateStage(ctx workflow.Context, in BatchWorkflowInput, st activities.ResolvedStage) (ready bool, reason string, err error) {
+	if len(st.Requires) == 0 {
+		return true, "", nil
+	}
+	for polls := 0; ; polls++ {
+		var out activities.ClaimStagePrerequisitesOutput
+		if err := workflow.ExecuteActivity(ctx, "ClaimStagePrerequisites", activities.ClaimStagePrerequisitesInput{
+			OrgID: in.OrgID, BatchID: in.BatchID, StageRowID: st.StageRowID,
+		}).Get(ctx, &out); err != nil {
+			return false, "", fmt.Errorf("claim prerequisites of stage %s: %w", st.StageKey, err)
+		}
+		if out.Ready {
+			return true, "", nil
+		}
+		if polls >= BatchGateMaxPolls {
+			waited := time.Duration(BatchGateMaxPolls) * PlanGatePollInterval
+			return false, fmt.Sprintf("%s (prerequisites not satisfied after waiting %s; resubmit the package once they are complete)", out.Reason, waited), nil
+		}
+		if err := workflow.Sleep(ctx, PlanGatePollInterval); err != nil {
+			return false, "", err
+		}
+	}
 }
 
 // legacyFinalizeBatch is the pre-"batch-finalize-on-exit" finalization,
@@ -236,7 +280,7 @@ func stageNodes(stages []activities.ResolvedStage) []batch.StageNode {
 	return nodes
 }
 
-func runStagesSequential(ctx workflow.Context, in BatchWorkflowInput, stages []activities.ResolvedStage, result *BatchWorkflowResult) error {
+func runStagesSequential(ctx workflow.Context, in BatchWorkflowInput, stages []activities.ResolvedStage, result *BatchWorkflowResult, gate bool) error {
 	stopEarly := false
 	for _, st := range stages {
 		if stopEarly {
@@ -245,7 +289,7 @@ func runStagesSequential(ctx workflow.Context, in BatchWorkflowInput, stages []a
 			}
 			continue
 		}
-		ok, stop, err := runOneStage(ctx, in, st, result)
+		ok, stop, err := runOneStage(ctx, in, st, result, gate)
 		if err != nil {
 			return err
 		}
@@ -256,7 +300,7 @@ func runStagesSequential(ctx workflow.Context, in BatchWorkflowInput, stages []a
 	return nil
 }
 
-func runStagesDAG(ctx workflow.Context, in BatchWorkflowInput, stages []activities.ResolvedStage, result *BatchWorkflowResult) error {
+func runStagesDAG(ctx workflow.Context, in BatchWorkflowInput, stages []activities.ResolvedStage, result *BatchWorkflowResult, gate bool) error {
 	log := workflow.GetLogger(ctx)
 	nodes := stageNodes(stages)
 	byKey := map[string]activities.ResolvedStage{}
@@ -325,6 +369,25 @@ func runStagesDAG(ctx workflow.Context, in BatchWorkflowInput, stages []activiti
 				continue
 			}
 			st := byKey[id]
+			if gate {
+				ready, reason, err := gateStage(ctx, in, st)
+				if err != nil {
+					return err
+				}
+				if !ready {
+					if err := finalizeBatchStage(ctx, activities.FinalizeBatchStageInput{
+						StageRowID: st.StageRowID, Status: "failed", Error: reason,
+					}); err != nil {
+						return err
+					}
+					result.StagesFailed++
+					status[st.StageKey] = batch.StageFailed
+					if st.OnFailure != "continue" {
+						stopEarly = true
+					}
+					continue
+				}
+			}
 			item := waveItem{st: st}
 			var started activities.StartBatchStageJobOutput
 			err := workflow.ExecuteActivity(ctx, "StartBatchStageJob", activities.StartBatchStageJobInput{
@@ -456,8 +519,24 @@ func skipStage(ctx workflow.Context, st activities.ResolvedStage, reason string,
 }
 
 // runOneStage starts and waits for a single stage child. Returns (succeeded, shouldStop).
-func runOneStage(ctx workflow.Context, in BatchWorkflowInput, st activities.ResolvedStage, result *BatchWorkflowResult) (ok bool, shouldStop bool, persistErr error) {
+func runOneStage(ctx workflow.Context, in BatchWorkflowInput, st activities.ResolvedStage, result *BatchWorkflowResult, gate bool) (ok bool, shouldStop bool, persistErr error) {
 	log := workflow.GetLogger(ctx)
+
+	if gate {
+		ready, reason, err := gateStage(ctx, in, st)
+		if err != nil {
+			return false, false, err
+		}
+		if !ready {
+			if persistErr := finalizeBatchStage(ctx, activities.FinalizeBatchStageInput{
+				StageRowID: st.StageRowID, Status: "failed", Error: reason,
+			}); persistErr != nil {
+				return false, false, persistErr
+			}
+			result.StagesFailed++
+			return false, st.OnFailure != "continue", nil
+		}
+	}
 
 	var started activities.StartBatchStageJobOutput
 	err := workflow.ExecuteActivity(ctx, "StartBatchStageJob", activities.StartBatchStageJobInput{

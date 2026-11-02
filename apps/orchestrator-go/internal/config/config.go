@@ -52,6 +52,16 @@ type Config struct {
 	RowChunksMaxActive int
 	RowChunksPerWorker int
 	RowChunkRowSlots   int
+
+	// Intake priority queue (BL-007). AdmissionMaxRunning caps the jobs
+	// running at once across the deployment (0 = no cap, no queue);
+	// AdmissionFairShareEvery is how many consecutive higher-band starts
+	// may bypass waiting lower-band work before one lower-band start (0 =
+	// strict priority); AdmissionPollInterval is how often a queued job
+	// asks again.
+	AdmissionMaxRunning     int
+	AdmissionFairShareEvery int
+	AdmissionPollInterval   time.Duration
 }
 
 func Load() (Config, error) {
@@ -128,6 +138,16 @@ func Load() (Config, error) {
 	}
 	if cfg.RowChunkRowSlots, err = strconv.Atoi(getenv("ROW_CHUNK_ROW_SLOTS", "256")); err != nil || cfg.RowChunkRowSlots < 0 {
 		return cfg, errors.New("ROW_CHUNK_ROW_SLOTS must be a non-negative integer (0 = no worker-wide limit)")
+	}
+	if cfg.AdmissionMaxRunning, err = strconv.Atoi(getenv("ADMISSION_MAX_RUNNING", "0")); err != nil || cfg.AdmissionMaxRunning < 0 {
+		return cfg, errors.New("ADMISSION_MAX_RUNNING must be a non-negative integer (0 = no cap: jobs start at once)")
+	}
+	if cfg.AdmissionFairShareEvery, err = strconv.Atoi(getenv("ADMISSION_FAIR_SHARE_EVERY", "4")); err != nil || cfg.AdmissionFairShareEvery < 0 {
+		return cfg, errors.New("ADMISSION_FAIR_SHARE_EVERY must be a non-negative integer (0 = strict priority)")
+	}
+	if cfg.AdmissionPollInterval, err = time.ParseDuration(getenv("ADMISSION_POLL_INTERVAL", "15s")); err != nil ||
+		cfg.AdmissionPollInterval < time.Second || cfg.AdmissionPollInterval > 10*time.Minute {
+		return cfg, errors.New("ADMISSION_POLL_INTERVAL must be a duration from 1s to 10m")
 	}
 	return cfg, nil
 }

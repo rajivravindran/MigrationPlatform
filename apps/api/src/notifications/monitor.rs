@@ -83,6 +83,7 @@ pub async fn monitor_tick(
          JOIN job_progress p ON p.job_id = j.id
          LEFT JOIN notification_settings ns ON ns.org_id = j.org_id
          WHERE j.status = 'running'
+           AND j.queue_state IS DISTINCT FROM 'queued'
            AND p.last_progress_at < $1 - make_interval(mins => COALESCE(ns.stall_minutes, $2))
            AND NOT EXISTS (
                SELECT 1 FROM notification_events e

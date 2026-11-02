@@ -530,7 +530,9 @@ pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<Sample
     //  live committed, live settled)
     type ActiveJob = (i64, String, i64, Option<i64>, Option<i64>, Option<i64>, i64, i64);
     let jobs: Vec<ActiveJob> = sqlx::query_as(
-        "SELECT j.id, j.status::text, j.outcome_revision, p.outcome_revision, p.committed_rows, p.settled_rows,
+        "SELECT j.id,
+                CASE WHEN j.queue_state = 'queued' THEN 'queued' ELSE j.status::text END,
+                j.outcome_revision, p.outcome_revision, p.committed_rows, p.settled_rows,
                 notify_json_count(j.totals_json->'processed'),
                 notify_json_count(j.totals_json->'processed') + notify_json_count(j.totals_json->'failed')
                   + notify_json_count(j.totals_json->'unresolved')
@@ -543,8 +545,9 @@ pub async fn sample_tick(db: &PgPool, now: DateTime<Utc>) -> sqlx::Result<Sample
     for (job_id, status, revision, seen_revision, committed_prev, settled_prev, live_committed, live_settled) in
         jobs
     {
-        if status == "paused" {
-            // A paused job is not stalled: restart the stall clock.
+        if status == "paused" || status == "queued" {
+            // A paused job, or one waiting in the admission queue (BL-007),
+            // is not stalled: restart the stall clock.
             sqlx::query(
                 "INSERT INTO job_progress (job_id, outcome_revision, last_progress_at, last_sampled_at)
                  VALUES ($1, $2, $3, $3)

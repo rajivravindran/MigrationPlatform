@@ -30,6 +30,7 @@ user.
 | DEF-014 | Saving in the designer drops destination auth, idempotency header and quota | S1 | fixed | 2026-10-30 |
 | DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | fixed | 2026-11-02 |
 | DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | fixed | 2026-11-02 |
+| DEF-017 | Field pipelines were skipped when rows ran in chunks | S1 | fixed | 2026-11-02 |
 
 ---
 
@@ -1266,3 +1267,35 @@ the append-only `audit_log`; `npm run lint && npm run build`.
 Postgres): a following schedule binds the active version, a pinned one keeps
 its own, after a rollback the next file uses v1 while a redelivered file
 keeps v2; `npm run lint && npm run build`.
+
+---
+
+### DEF-017 — Field pipelines were skipped when rows ran in chunks
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S1 |
+| **Status** | `fixed` (2026-11-02) |
+| **Found** | 2026-11-02, code review while merging the BL-005 branch (not seen in the browser) |
+
+**What happened**
+
+Row chunks (DEF-009/DEF-012) are on by default. A template whose fields use
+transformation steps (`$steps`, DEF-006) still qualified for chunks, because
+only `$py` payloads were excluded. `ProcessRowChunk` renders payloads in Go
+only, so each pipeline was sent as its plain source value: no trim, no
+format, no Python step. Nothing failed, so the job would have looked
+successful while sending untransformed data.
+
+**Fix**
+
+`rowChunkPlan` keeps any template whose step payloads use `$steps` on the
+per-row path, which evaluates pipelines on the Python tier. The decision is
+behind a workflow version marker (`chunk-field-steps`), so histories
+recorded before the change replay unchanged. Verified by
+`TestRowChunksOnlyWhenEnabledAndEligible` and the workflow replay tests.
+
+**Still open**
+
+Pipeline templates do not get chunk throughput yet. Evaluating pipelines for
+a whole chunk on the Python tier is the follow-up.

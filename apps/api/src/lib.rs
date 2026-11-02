@@ -5,12 +5,14 @@ pub mod admission;
 pub mod archive;
 pub mod config;
 pub mod db;
+pub mod dependency_graph;
 pub mod error;
 pub mod installation;
 pub mod job_source;
 pub mod license_server;
 pub mod middleware;
 pub mod notifications;
+pub mod priority;
 pub mod progress;
 pub mod python_library;
 pub mod releases;
@@ -19,6 +21,7 @@ pub mod row_corrections;
 pub mod rule_template_types;
 pub mod sampling;
 pub mod security;
+pub mod service_accounts;
 pub mod sources;
 pub mod state;
 pub mod telemetry;
@@ -48,11 +51,14 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::exception_groups::router())
         .merge(routes::row_corrections::router())
         .merge(routes::secrets::router())
+        .merge(routes::crypto_keys::router())
+        .merge(routes::service_accounts::router())
         .merge(routes::python_modules::router())
         .merge(routes::destinations::router())
         .merge(routes::batches::router())
         .merge(routes::schedules::router())
         .merge(routes::plans::router())
+        .merge(routes::dependencies::router())
         .merge(routes::campaigns::router())
         .merge(routes::business_keys::router())
         .merge(routes::releases::router())

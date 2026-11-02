@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::FromRow;
 
+use crate::dependency_graph::DepRef;
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::auth::{require_role, AuthUser};
 use crate::security::audit::record_audit;
@@ -53,6 +54,12 @@ pub struct StepInput {
     /// omitted. Bump it when dependents must not accept earlier completions.
     #[serde(default)]
     pub dependency_version: Option<String>,
+    /// External prerequisites (P4): dependency keys at versions that another
+    /// package or plan of the campaign provides. A run of the step starts
+    /// only once each has a qualified completion (ADR 0008).
+    #[serde(default)]
+    #[sqlx(json)]
+    pub requires: Vec<DepRef>,
 }
 
 fn default_rule() -> String {
@@ -70,6 +77,11 @@ pub struct PlanInput {
     /// default when omitted. Every run of the plan is recorded in it.
     #[serde(default)]
     pub campaign_id: Option<i64>,
+    /// What a prerequisite needs before a dependent may start on it:
+    /// `execution` (a successful execution, the default) or `reconciled`
+    /// (also a clean published reconciliation). Fixed once published.
+    #[serde(default)]
+    pub completion_policy: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -87,13 +99,27 @@ pub struct PlanRow {
     pub campaign_id: i64,
     pub campaign_name: Option<String>,
     pub environment: Option<String>,
+    pub completion_policy: String,
 }
 
 const PLAN_COLS: &str =
     "id, org_id, plan_key, version, name, description, status, created_at, published_at, updated_at,
-     campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = plans.campaign_id) AS campaign_name, environment";
+     campaign_id, (SELECT c.name FROM campaigns c WHERE c.id = plans.campaign_id) AS campaign_name, environment,
+     completion_policy";
 
-pub(crate) const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position, dependency_version";
+pub(crate) const STEP_COLS: &str = "step_key, label, depends_on, default_template_key, file_pattern, completion_rule, max_failed_pct::float8 AS max_failed_pct, position, dependency_version, requires";
+
+/// Checks a completion policy name.
+pub fn validate_policy(policy: Option<&str>) -> Result<Option<&'static str>, String> {
+    match policy.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("execution") => Ok(Some("execution")),
+        Some("reconciled") => Ok(Some("reconciled")),
+        Some(other) => Err(format!(
+            "unknown completion policy {other:?}: use execution or reconciled"
+        )),
+    }
+}
 
 /// Live state of one step across every run of the plan (all versions) in
 /// the plan's campaign and environment.
@@ -197,6 +223,27 @@ pub fn validate_steps(steps: &[StepInput]) -> Result<(), String> {
                 ));
             }
         }
+        let mut seen_refs = HashSet::new();
+        for r in &s.requires {
+            if !safe_key(&r.key) {
+                return Err(format!(
+                    "step {:?}: required dependency key {:?}: use letters, digits, '.', '_' or '-'",
+                    s.step_key, r.key
+                ));
+            }
+            if !safe_key(&r.version) || r.version.len() > 64 {
+                return Err(format!(
+                    "step {:?}: required version {:?} of {:?}: use letters, digits, '.', '_' or '-' (at most 64)",
+                    s.step_key, r.version, r.key
+                ));
+            }
+            if !seen_refs.insert((r.key.as_str(), r.version.as_str())) {
+                return Err(format!(
+                    "step {:?} requires {}@{} twice",
+                    s.step_key, r.key, r.version
+                ));
+            }
+        }
         match s.completion_rule.as_str() {
             "strict" => {}
             "max_failed_pct" => match s.max_failed_pct {
@@ -236,6 +283,14 @@ pub fn validate_steps(steps: &[StepInput]) -> Result<(), String> {
         }
     }
     for s in steps {
+        for r in &s.requires {
+            if keys.contains(r.key.as_str()) {
+                return Err(format!(
+                    "step {:?} requires {:?}, which is a step of this plan: use \"waits for\" for steps of the same plan",
+                    s.step_key, r.key
+                ));
+            }
+        }
         for d in &s.depends_on {
             if d == &s.step_key {
                 return Err(format!("step {:?} depends on itself", s.step_key));
@@ -356,8 +411,8 @@ pub(crate) async fn write_steps(
             .flatten();
         sqlx::query(
             "INSERT INTO plan_steps (plan_id, step_key, label, ordinal, depends_on, default_template_key,
-                file_pattern, completion_rule, max_failed_pct, position, dependency_version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::float8::numeric, $10, COALESCE($11, '1'))",
+                file_pattern, completion_rule, max_failed_pct, position, dependency_version, requires)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::float8::numeric, $10, COALESCE($11, '1'), $12)",
         )
         .bind(plan_id)
         .bind(&s.step_key)
@@ -375,6 +430,7 @@ pub(crate) async fn write_steps(
                 .map(str::trim)
                 .filter(|v| !v.is_empty()),
         )
+        .bind(sqlx::types::Json(&s.requires))
         .execute(&mut **tx)
         .await?;
     }
@@ -452,14 +508,17 @@ async fn create_plan(
         validate_steps(&req.steps).map_err(ApiError::BadRequest)?;
         check_template_keys(&state.db, claims.org, &req.steps).await?;
     }
+    let policy = validate_policy(req.completion_policy.as_deref())
+        .map_err(ApiError::BadRequest)?
+        .unwrap_or("execution");
     let campaign =
         crate::routes::campaigns::admit_campaign(&state.db, claims.org, req.campaign_id).await?;
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let plan_key = format!("plan_{}", uuid::Uuid::new_v4().simple());
     let mut tx = state.db.begin().await?;
     let plan: PlanRow = sqlx::query_as(&format!(
-        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by, campaign_id)
-         VALUES ($1, $2, 1, $3, $4, $5, $6) RETURNING {PLAN_COLS}"
+        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by, campaign_id, completion_policy)
+         VALUES ($1, $2, 1, $3, $4, $5, $6, $7) RETURNING {PLAN_COLS}"
     ))
     .bind(claims.org)
     .bind(&plan_key)
@@ -467,6 +526,7 @@ async fn create_plan(
     .bind(req.description.as_deref())
     .bind(created_by)
     .bind(campaign.id)
+    .bind(policy)
     .fetch_one(&mut *tx)
     .await?;
     write_steps(&mut tx, plan.id, &req.steps).await?;
@@ -510,13 +570,18 @@ async fn update_plan(
         validate_steps(&req.steps).map_err(ApiError::BadRequest)?;
         check_template_keys(&state.db, claims.org, &req.steps).await?;
     }
+    let policy = validate_policy(req.completion_policy.as_deref()).map_err(ApiError::BadRequest)?;
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE plans SET name = $2, description = $3, updated_at = now() WHERE id = $1")
-        .bind(id)
-        .bind(req.name.trim())
-        .bind(req.description.as_deref())
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE plans SET name = $2, description = $3, completion_policy = COALESCE($4, completion_policy), updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(req.name.trim())
+    .bind(req.description.as_deref())
+    .bind(policy)
+    .execute(&mut *tx)
+    .await?;
     write_steps(&mut tx, id, &req.steps).await?;
     tx.commit().await?;
     plan_detail(&state, claims.org, id).await
@@ -535,6 +600,26 @@ async fn publish_plan(
     let steps = load_steps(&state.db, id).await?;
     validate_steps(&steps).map_err(ApiError::BadRequest)?;
     check_template_keys(&state.db, claims.org, &steps).await?;
+    // A loop through other plans or in-flight packages of the campaign can
+    // never start (P4, ADR 0008).
+    let units: Vec<crate::routes::dependencies::PlanStepUnit> = steps
+        .iter()
+        .map(|s| crate::routes::dependencies::PlanStepUnit {
+            step_key: s.step_key.clone(),
+            dependency_version: s.dependency_version.clone().unwrap_or_else(|| "1".into()),
+            depends_on: s.depends_on.clone(),
+            requires: s.requires.clone(),
+        })
+        .collect();
+    crate::routes::dependencies::check_plan_publish(
+        &state.db,
+        claims.org,
+        plan.campaign_id,
+        &plan.plan_key,
+        &plan.completion_policy,
+        &units,
+    )
+    .await?;
     sqlx::query("UPDATE plans SET status = 'published', published_at = now(), updated_at = now() WHERE id = $1 AND status = 'draft'")
         .bind(id)
         .execute(&state.db)
@@ -575,8 +660,9 @@ async fn revise_plan(
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let mut tx = state.db.begin().await?;
     let next: PlanRow = sqlx::query_as(&format!(
-        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by, campaign_id)
-         SELECT org_id, plan_key, (SELECT max(version) + 1 FROM plans WHERE org_id = $1 AND plan_key = $2), name, description, $4, campaign_id
+        "INSERT INTO plans (org_id, plan_key, version, name, description, created_by, campaign_id, completion_policy)
+         SELECT org_id, plan_key, (SELECT max(version) + 1 FROM plans WHERE org_id = $1 AND plan_key = $2), name, description, $4, campaign_id,
+           completion_policy
          FROM plans WHERE id = $3
          RETURNING {PLAN_COLS}"
     ))
@@ -653,12 +739,42 @@ async fn plan_detail(state: &AppState, org: i64, id: i64) -> ApiResult<Json<Valu
     .bind(&plan.plan_key)
     .fetch_all(&state.db)
     .await?;
+    // External prerequisites of this version's steps, resolved now under the
+    // plan's completion policy in its campaign and environment (P4).
+    let scope = crate::routes::dependencies::Scope {
+        org,
+        campaign_id: plan.campaign_id,
+        campaign_name: plan.campaign_name.clone().unwrap_or_default(),
+        environment: plan.environment.clone(),
+    };
+    let mut requirements = Vec::new();
+    for s in &steps {
+        for r in &s.requires {
+            let res = crate::routes::dependencies::resolve(
+                &state.db,
+                &scope,
+                r,
+                &plan.completion_policy,
+                None,
+            )
+            .await?;
+            requirements.push(json!({
+                "step_key": s.step_key, "key": r.key, "version": r.version,
+                "outcome": res.outcome, "reason": res.reason,
+                "completion_id": res.completion_id, "job_id": res.job_id,
+            }));
+        }
+    }
+    let claims =
+        crate::routes::dependencies::claims_of_plan(&state.db, org, &plan.plan_key).await?;
     Ok(Json(json!({
         "plan": plan,
         "steps": steps,
         "step_status": status,
         "runs": runs,
         "intakes": intakes,
+        "requirements": requirements,
+        "claims": claims,
         "versions": versions.into_iter().map(|(id, version, status)| json!({"id": id, "version": version, "status": status})).collect::<Vec<_>>(),
     })))
 }
@@ -965,6 +1081,7 @@ mod tests {
             max_failed_pct: None,
             position: None,
             dependency_version: None,
+            requires: vec![],
         }
     }
 
@@ -1033,6 +1150,27 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn validates_external_requirements_and_policy() {
+        let mut s = step("orders", &[]);
+        s.requires = vec![DepRef::new("customers", "1")];
+        assert_eq!(validate_steps(&[s.clone()]), Ok(()));
+        s.requires.push(DepRef::new("customers", "1"));
+        assert!(validate_steps(&[s.clone()]).unwrap_err().contains("twice"));
+        s.requires = vec![DepRef::new("customers", "v 1")];
+        assert!(validate_steps(&[s.clone()])
+            .unwrap_err()
+            .contains("required version"));
+        // An external requirement naming a step of the same plan is a
+        // "waits for" in disguise and would match the plan's own completions.
+        s.requires = vec![DepRef::new("accounts", "1")];
+        let err = validate_steps(&[step("accounts", &[]), s]).unwrap_err();
+        assert!(err.contains("which is a step of this plan"), "{err}");
+        assert_eq!(validate_policy(Some("reconciled")), Ok(Some("reconciled")));
+        assert_eq!(validate_policy(None), Ok(None));
+        assert!(validate_policy(Some("eventually")).is_err());
     }
 
     #[test]

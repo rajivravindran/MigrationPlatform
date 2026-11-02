@@ -172,6 +172,7 @@ func newChunkEnv(t *testing.T, s *chunkSource) (*testsuite.TestWorkflowEnvironme
 	env.RegisterWorkflow(MigrationWorkflow)
 	stub := &s.stubActivities
 	env.RegisterActivityWithOptions(s.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(s.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(s.ProcessRowChunk, activities.RegisterOptions("ProcessRowChunk"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -401,13 +402,17 @@ func TestChunkedPauseStopsChunksAndResumesTheirRemainder(t *testing.T) {
 	require.Equal(t, want.Unresolved, res.Unresolved)
 }
 
-// Without the deployment setting, or for $py payloads, rows stay in the
-// workflow (and every recorded history replays unchanged).
+// Without the deployment setting, or for $py payloads or field pipelines,
+// rows stay in the workflow (and every recorded history replays unchanged).
 func TestRowChunksOnlyWhenEnabledAndEligible(t *testing.T) {
 	py := pagedTemplate()
 	py.Mapping = map[string]any{"payload": map[string]any{"x": map[string]any{"$py": "row['a']"}}}
 	require.False(t, chunkEligible(py))
 	require.True(t, chunkEligible(pagedTemplate()))
+	steps := pagedTemplate()
+	steps.Mapping = map[string]any{"payload": map[string]any{"x": map[string]any{"$from": "a", "$steps": []any{map[string]any{"builtin": "trim"}}}}}
+	require.True(t, usesFieldSteps(steps))
+	require.False(t, usesFieldSteps(pagedTemplate()))
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	var got []bool
@@ -417,11 +422,13 @@ func TestRowChunksOnlyWhenEnabledAndEligible(t *testing.T) {
 		}
 		got = append(got, rowChunkPlan(ctx, activities.LoadTemplateOutput{Template: py, Chunking: &activities.RowChunking{Enabled: true}}, true) != nil)
 		got = append(got, rowChunkPlan(ctx, activities.LoadTemplateOutput{Template: pagedTemplate(), Chunking: &activities.RowChunking{Enabled: true}}, false) != nil)
+		// Field pipelines are evaluated on the Python tier, never in a chunk.
+		got = append(got, rowChunkPlan(ctx, activities.LoadTemplateOutput{Template: steps, Chunking: &activities.RowChunking{Enabled: true}}, true) != nil)
 		return nil
 	}, workflow.RegisterOptions{Name: "plan"})
 	env.ExecuteWorkflow("plan")
 	require.NoError(t, env.GetWorkflowError())
-	require.Equal(t, []bool{false, false, true, false, false}, got)
+	require.Equal(t, []bool{false, false, true, false, false, false}, got)
 }
 
 // The checkpoint field is optional: checkpoints written before chunks

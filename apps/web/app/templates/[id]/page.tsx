@@ -15,6 +15,7 @@ import { MapFieldDialog } from "@/components/mapper/MapFieldDialog";
 import {
   STEP_NAME_RE,
   addCall,
+  appendStep,
   applySampleColumns,
   callName,
   calls,
@@ -207,9 +208,11 @@ function Designer({ template }: { template: Template }) {
   };
   const addStep = (step: PipelineStep) => {
     if (!selRow || !selRow.canHaveSteps) return void toast.error("Choose + Step on a field first.");
-    const next = updateRowSteps(tpl, activeIndex, selRow, [...selRow.steps, step]);
+    // A Protect (data key) step always stays last.
+    const steps = appendStep(selRow.steps, step);
+    const next = updateRowSteps(tpl, activeIndex, selRow, steps);
     setTpl(next);
-    setSelection({ rowId: selRow.id, step: selRow.steps.length });
+    setSelection({ rowId: selRow.id, step: steps.indexOf(step) });
     setPanel("step");
   };
   const changeStep = (step: PipelineStep) => {

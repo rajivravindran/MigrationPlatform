@@ -15,11 +15,13 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 2. [Start the stack and log in](#2-start-the-stack-and-log-in)
 3. [How a click becomes a migration](#3-how-a-click-becomes-a-migration)
 4. [Screens and roles](#4-screens-and-roles)
+    - 4a. [Service accounts and agents](#4a-service-accounts-and-agents)
 5. [First job (CSV → HTTP)](#5-first-job-csv--http)
 6. [JSON and XML sources](#6-json-and-xml-sources)
 7. [Templates — the mapping contract](#7-templates--the-mapping-contract)
 8. [Preprocess builtins and `$py`](#8-preprocess-builtins-and-py)
     - 8a. [Field pipelines and the Python library](#8a-field-pipelines-and-the-python-library)
+    - 8b. [Protecting field values with data keys](#8b-protecting-field-values-with-data-keys)
 9. [Destinations, auth, retries, idempotency](#9-destinations-auth-retries-idempotency)
 10. [Multi-step chains](#10-multi-step-chains)
     - 10a. [Relationships between records (parents and children)](#10a-relationships-between-records-parents-and-children)
@@ -202,7 +204,8 @@ shows Jobs, so a template you just published is one click from a run.
 
 | Workspace | Sidebar |
 |-----------|---------|
-| Operator, Coordinator | Overview · Plans · Jobs · Exceptions · Packages · Schedules |
+| Operator | Overview · Plans · Jobs · Exceptions · Packages · Schedules |
+| Coordinator | Overview · Dependencies · Plans · Packages · Jobs · Exceptions |
 | Designer | Overview · Templates · Python library · Jobs · Sources · Releases |
 | Executive (read-only) | Overview · Campaigns |
 | Administrator | Overview · Connections · Credentials · Templates · Jobs · Releases · Activity · Settings |
@@ -214,6 +217,7 @@ shows Jobs, so a template you just published is one click from a run.
 | **Jobs** | Running jobs first, then history; **Upload a file** starts one |
 | **Packages** | Multi-file archive runs (manifest + stages, `/batches`) |
 | **Plans** | Dependency trees designed up front; files run against their steps |
+| **Dependencies** | Coordinator: the campaign's dependency graph across packages and plans, what blocks what, and the history behind each dependency |
 | **Connections / Sources** | Salesforce / S3 prefix / SFTP / custom HTTP source connections |
 | **Schedules** | Cron + connection → recurring or watched-folder runs |
 | **Campaigns** | Executive: progress of each campaign; open one to see its overview |
@@ -259,6 +263,49 @@ overview, for the campaign chosen in the top bar, shows:
 
 Buttons for actions your role cannot take are hidden (the API refuses them
 anyway). The seed user is `admin`.
+
+---
+
+## 4a. Service accounts and agents
+
+An AI agent, a CI pipeline or the MCP server should not sign in as a
+person. Give it a **service account** instead: **Settings → Service
+accounts** (administrators only).
+
+1. **New service account**: a name (it appears in Activity as the actor of
+   everything the account does), a role (same roles as people; agents that
+   design and test templates need `editor`, agents that only run approved
+   templates `operator`), and a description of who owns it.
+2. **Issue key**: a key name (where it will live), an expiry, and the
+   **scopes** — which parts of the API the key may call, on top of the
+   role. Prefer specific scopes to `*`.
+3. Copy the key from the green box and store it in the agent's secret
+   store. It starts with `mpk_` and is **shown only once**; afterwards the
+   page shows only its prefix (`mpk_AbC123xYz9…`).
+
+The account list shows each account's role, how many keys are active and
+when it was last used. Select an account to change its role, see its keys
+(scopes, expiry, last used) and:
+
+- **Revoke** a key: anything using it fails on its next request.
+- **Disable** the account: all its keys stop at once. **Enable** restores
+  them.
+
+Rules the platform enforces for keys:
+
+- A key cannot manage service accounts or keys, whatever its role.
+- A key can start a **live** job only on a template version a **person**
+  published or activated. Agents run **test** executions; you review the
+  version (its JSON, the agent's dry-run and test results) and publish it
+  yourself when it is ready for live work.
+- Everything a key does is in **Activity**, under the service account's
+  name, like a person's actions; issuing and revoking keys are recorded too
+  (by prefix — the key itself is never shown or stored).
+
+The agent side — the MCP server, its tools, and the playbook agents
+follow (dry-run before a job, test before live, how to read progress and
+exceptions, what they must never do) — is in [agents.md](agents.md);
+running the MCP server is in [install.md](install.md#mcp-server-for-agents-bl-009).
 
 ---
 
@@ -641,6 +688,65 @@ leading `+` or `0`, or ten or more digits (phone numbers, zero-padded codes,
 account numbers) are `string`, never `integer`. The Field panel shows the
 guess and lets you change it.
 
+## 8b. Protecting field values with data keys
+
+Some values must not travel or be stored in the clear: an Aadhaar or
+national id going to a downstream API, or an encrypted account id that one
+system returns and the next needs in plaintext. A **Protect** step does
+this with a **data key** of your organization. The platform generates and
+stores the key; nobody, not even an administrator, can read it.
+
+**Create a key (admins).** **Settings → Data keys**
+(`/settings/data-keys`) → **Create key**: a name such as `pii-field-key`
+and an optional label. The list shows each key's current version, when it
+last changed and by whom, which templates use it and whether it is
+active. Editors can see the list but not change it.
+
+- **Rotate** makes a new version current. New values use it; values
+  protected with earlier versions still decrypt, because every ciphertext
+  and token remembers its version.
+- **Revoke** stops every use of the key: calls that need it fail with
+  "data key … is revoked" and nothing is sent. A revoked name cannot be
+  reused. Revoking cannot be undone from the page.
+
+**Add a Protect step.** In the designer click **+ Step** on a body field
+and pick one of **Protect · data keys**:
+
+| Step | Use it to | Sends |
+|---|---|---|
+| **Encrypt** | send a source value encrypted | `mpenc1:2:…` |
+| **Tokenize** | send a stable stand-in for a value (the same value always gets the same token for a key) | `tok1_…` |
+| **Decrypt** | turn a ciphertext from an earlier call's response back into the value | the value |
+| **Detokenize** | turn a token back into the value | the value |
+
+Choose the key in the **Step** panel. The Protect step is always the
+last step of the field (other steps you add go before it). For **Decrypt**
+or **Detokenize** the value usually comes from an earlier call: in the
+**Field** panel choose *The response of an earlier call* and the JSONPath.
+For a path parameter, query parameter or header, open the value and use
+**Protect with a data key** in the Field panel.
+
+**What you see.** The preview never runs a Protect step: the field shows
+`<encrypted with pii-field-key>` (or *tokenized*, *decrypted*,
+*detokenized*), and steps before it still show their values. Job records
+(the request, the payload and the response) show the same placeholders.
+A decrypted value is also removed from the recorded response and from
+error messages; tick **Keep in records** on a Decrypt or Detokenize step
+only if you need the destination's response exactly as it came.
+
+**Good to know.**
+
+- The key is used only inside the orchestrator at the moment the call is
+  sent. It never reaches the browser, the Python sandbox or the job
+  history.
+- The source record kept for retries (`job_rows.row_json`) still holds the
+  source value as read, just like your uploaded file.
+- A value that is not a ciphertext or token of the chosen key, or a key
+  that is missing or revoked, fails the row before anything is sent.
+- In JSON the steps are `{"$crypto": {"op": "encrypt", "keyRef": "pii-field-key", "$from": "aadhaar"}}`;
+  see [url-templating.md](url-templating.md#crypto-values-bl-005) and
+  [security.md](security.md#field-level-data-keys-crypto-bl-005).
+
 ---
 
 ## 9. Destinations, auth, retries, idempotency
@@ -979,6 +1085,20 @@ several steps share a `quota.key`), or the orchestrator default marked
 carry counts, a search box (template, file or `#id`) and a template filter
 (`/jobs?template=`).
 
+When the installation limits how many jobs run at once (an operator sets
+`ADMISSION_MAX_RUNNING`), jobs that cannot start yet are listed under
+**Waiting to start** in the same panel, in the order they will start: their
+place ("No. 2"), band (**P0**, **P1**, **P2**), where the band came from,
+why, and how long they have waited. Higher bands start first, oldest first
+within a band, and every few starts the longest-waiting lower-band job gets
+its turn, so nothing waits forever. Running jobs are never stopped to make
+room. In **All jobs** a waiting job shows as **Queued**, and every job has
+its band in the **Priority** column. On the job page the status reads
+"Queued · No. N", the progress band says where it is in the queue, and
+**Run details → Priority** says why it has its band and, once started, how
+long it waited. See [§13](#priority-of-watched-files) for how a band is
+chosen.
+
 Job page (`/jobs/{id}`), one screen with no scrolling:
 
 | Control | API | Effect |
@@ -1291,6 +1411,31 @@ Watched-prefix / SFTP schedules do **not** start a single
 already-seen keys, start **one job per new file**, or **one batch per
 archive**.
 
+### Priority of watched files
+
+Each new file or package gets a band: **P0** (first), **P1** (normal) or
+**P2** (last). The first of these that applies decides:
+
+1. the schedule's **priority** (`"priority": "P0"` on `POST /schedules`
+   or `PUT /schedules/{id}`; `null` clears it);
+2. the connector's `priority` (everything it picks up);
+3. the connector's `priority_rules`, for example
+   `[{"pattern": "*.vip.csv", "priority": "P0"}, {"pattern": "bulk-*", "priority": "P2"}]`
+   (first match wins, matched on the file name, then the full path);
+4. the file's object metadata `priority` (upload with
+   `x-amz-meta-priority: P0`) or an object tag `priority` (MinIO/S3 only);
+5. otherwise **P1**.
+
+The band is fixed when the job is recorded. Changing a setting affects
+files picked up afterwards. A package's stage jobs take the package's band.
+Files you upload yourself take the **priority** you send with `POST /jobs`
+(default P1); **Run again** keeps the original job's band unless you send
+another. The band only decides which waiting job starts next when the
+installation is at its running-job limit; it does not speed up a running
+job or change its SLA target (a template's SLA clock starts when the job is
+created, so queue time counts). Full rule:
+[scheduling](scheduling.md#intake-priority-and-the-admission-queue-bl-007).
+
 ### Batch archives
 
 Folder: [`examples/handbook/batch/`](../examples/handbook/batch/)
@@ -1326,6 +1471,67 @@ organization's `orgs/<org id>/` namespace are refused.
 
 Bad archives go to `{prefix}/failed/yyyy/mm/dd/` and show as
 **quarantined** on **Packages**.
+
+### Prerequisites from earlier packages (manifest v2)
+
+A version 2 manifest can say what each file **provides** and **requires**
+as dependency keys at versions:
+
+```json
+{"id": "orders", "path": "orders.csv", "sha256": "…",
+ "template": {"key": "orders", "version": 2},
+ "requires": [{"key": "customers", "version": "1"}],
+ "provides": [{"key": "orders", "version": "1"}]}
+```
+
+When another file of the same package provides `customers@1`, the files run
+in that order. When none does, the requirement is satisfied by an **earlier
+package or plan run in the same campaign and environment** that completed
+`customers@1`:
+
+- Only a **qualified** completion counts: the execution succeeded with every
+  record succeeded, and no reconciliation of it found discrepancies. If the
+  manifest names a plan whose completion policy is *reconciled*, the
+  completion also needs a clean reconciliation. Failed, cancelled, partial
+  and unresolved executions never count. UAT completions never count in
+  Production (separate installations).
+- Re-running the same package file supersedes its earlier completion. If two
+  *different* packages completed `customers@1`, the file is **blocked** as
+  ambiguous until a coordinator reopens the one that must not count.
+- A file waiting for a prerequisite shows the reason on the package page
+  (Stages and **Prerequisites** tabs). It waits up to an hour, then fails
+  with the reason; resubmit the package once the prerequisite is complete.
+- The package page's **Prerequisites** tab shows, per file, which completion
+  (job and evidence revision) it started on.
+- The package is refused at upload when it requires a key the campaign
+  provides only at another version (`version mismatch`), or when its
+  requirements would form a loop with packages or plans still in progress
+  (`cross-package dependency cycle`).
+
+### Dependencies page (coordinator)
+
+**Dependencies** in the Coordinator workspace shows the selected campaign as
+a graph — one box per dependency (`customers@1`), arrows from what a file or
+plan step requires to what it provides — and the same list as a table for
+keyboard use. Every box says its state in words with an icon: *Satisfied*,
+*In progress*, *Waiting*, *Blocked*, *Not started*, plus *N affected* when
+work started on evidence that was later withdrawn. Search by key, package or
+plan; filter by state; tick **Only the path of …** to see what a dependency
+waits for and what waits for it.
+
+Selecting a dependency opens its panel:
+
+- **Summary** — required version, why it is (not) satisfied, the qualifying
+  completion with links to its job, package or plan run, its reconciliation,
+  other versions and errors.
+- **Attempts** — every execution that provided it, failed ones too, newest
+  first; each link opens that exact job, package or plan.
+- **Dependents** — what required it and the evidence each started on.
+  **Record investigation** closes an *affected* dependent with a note.
+- **Evidence** — each completion and whether it qualifies. **Reopen…**
+  (with a reason) stops a completion from counting: waiting work is blocked
+  and work that already started on it is marked affected. Nothing already
+  written to a destination is changed.
 
 ---
 
@@ -1425,6 +1631,7 @@ activity failures.
 |-----|----------|
 | [install.md](install.md) | Trial / commercial deploy |
 | [api.md](api.md) | REST surface |
+| [agents.md](agents.md) | AI agents: MCP server tools and the agent playbook |
 | [connectors.md](connectors.md) | Connector internals |
 | [scheduling.md](scheduling.md) | Cron, overlap, cursors |
 | [url-templating.md](url-templating.md) | Path/query/header grammar |

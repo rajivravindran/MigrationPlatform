@@ -239,9 +239,29 @@ Status: **implemented-unverified**. Unit, route-level (real Postgres) and orches
 | Admission binding persisted once (`batches.binding_json`, stage sha256/template digest/requires/provides), stable under redelivery; v2 template and plan pins | implemented-unverified | `TestPGMaterializeBindsPinnedPackage`, `TestPGPlanIntakeHonoursTemplatePin` |
 | Web: campaign selector + environment tag in the top bar, lists scoped by campaign, campaign shown on job/package/plan pages and at submission, step dependency version in the plan editor | implemented-unverified (type-checked, linted; not exercised in a browser) | — |
 
-Not in P1: cross-package prerequisites and completion-evidence identity (P4; a standalone package that requires something it does not provide is refused); completion based on reconciliation evidence (P6); portable release digests (P3; the template digest is provisional); campaigns on schedules (watched executions record the default campaign); reusing one plan across campaigns.
+Not in P1: cross-package prerequisites and completion-evidence identity (P4 — since delivered, see the P4 progress note; a standalone package may now require what an earlier package provides); completion based on reconciliation evidence (P6; P4 adds the `reconciled` completion policy); portable release digests (P3; the template digest is provisional); campaigns on schedules (watched executions record the default campaign); reusing one plan across campaigns.
 
 
+
+### P4 progress — 2 November 2026
+
+Status: **implemented-unverified** — no live-stack run (Temporal + workers + MinIO) and no browser run of the new UI; unit, route-level (real Postgres) and orchestrator DB-boundary tests pass locally. Contract: [ADR 0008](adr/0008-cross-package-dependencies.md). Migration `0031_cross_package_dependencies.sql`.
+
+| Item | State | Evidence |
+|---|---|---|
+| Historical completion index from canonical outcomes (succeeded stages, completed plan runs), withdrawn on outcome change, reconciliation discrepancies or coordinator reopen; evidence revision; backfill | implemented-unverified | `TestPGInvalidationBlocksPendingAndMarksStarted`, `TestPGReconciledPolicyNeedsCleanReconciliation` |
+| Cross-package prerequisites: a requirement satisfied in-package or by a qualified completion in the same campaign + environment; selected evidence identity (completion, provider job, evidence revision) persisted per dependent (`dependency_claims`) | implemented-unverified | `TestPGPriorPackageSatisfiesRequirement`, `TestPGGraphEditsCreateVersionsAndRunsKeepTheirs` |
+| Completion policy per plan (`execution` / `reconciled`); partial, cancelled, unresolved, failed never qualify across packages | implemented-unverified | same, plus `TestPGPriorPackageSatisfiesRequirement` (partial) |
+| Multiple providers: latest qualified completion of one provider; different providers refused as ambiguous with every candidate named | implemented-unverified | `TestPGMultipleProvidersAreDeterministicOrRefused` |
+| Readiness evaluated and claim recorded in one transaction with locked evidence; concurrent submissions; claim vs invalidation in both orders | implemented-unverified | `TestPGConcurrentClaimsAndInvalidation` |
+| Invalidation blocks not-started dependents, marks started ones affected, releases claimed-but-not-started stages; acknowledge after investigation | implemented-unverified | `TestPGConcurrentClaimsAndInvalidation`, `reopening_a_completion_blocks_and_marks_started_dependents_affected` |
+| Cross-package cycles refused at package admission and plan publish; version mismatch refused at admission, waits at dispatch | implemented-unverified | `TestPGCrossPackageCycleIsRefusedAtAdmission`, `TestPGVersionMismatchIsRefused`, `plan_publish_refuses_cross_plan_cycles_and_versions_are_frozen`, `crosspackage_test.go`, `dependency_graph.rs` tests |
+| Graph edits create a new plan version; published graphs and policies frozen in the database; runs claim their own version's prerequisites | implemented-unverified | `TestPGGraphEditsCreateVersionsAndRunsKeepTheirs`, `plan_publish_refuses_cross_plan_cycles_and_versions_are_frozen` |
+| Workflows: batch stage gate (replay-gated `batch-cross-package-gate`), plan run keeps waiting when its claim refuses | implemented-unverified | `workflows/crosspackage_test.go`; existing replay tests pass |
+| API: `/dependencies` graph, `/dependencies/node` drilldown with exact historical execution links, reopen, acknowledge; package `prerequisites`, plan `requirements`/`claims` | implemented-unverified | `graph_and_drilldown_link_the_exact_historical_executions` |
+| Coordinator UI: Dependencies page (graph with status text + icons, table alternative, search, status filters, focused path, side panel with summary/attempts/dependents/evidence), package Prerequisites tab, plan Prerequisites tab, plan editor policy and requirements | implemented-unverified (type-checked, linted, built; not exercised in a browser) | — |
+
+Not done: a live-stack run of the gates; a browser check of the new pages at 1440×900 / 1280×800 in both themes; automatic re-dispatch of a package stage that gave up waiting (the stage fails after `BatchGateMaxPolls` × 15 s, one hour by default — resubmit); collapsed groups for very large campaigns (search, filters and the focused path are the large-campaign tools); executive roll-up of affected dependents (P7); exception-queue actions that reopen a completion automatically.
 
 ### P5 progress — 22 October 2026 (orchestrator, first slice)
 

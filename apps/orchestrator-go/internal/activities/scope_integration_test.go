@@ -41,13 +41,17 @@ func newPlan(t *testing.T, pool *pgxpool.Pool, org int64, key string, version in
 	ctx := context.Background()
 	var id int64
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO plans (org_id, plan_key, version, name, status, published_at, campaign_id)
-		VALUES ($1, $2, $3, 'Plan', 'published', now(), $4) RETURNING id`, org, key, version, campaign).Scan(&id); err != nil {
+		INSERT INTO plans (org_id, plan_key, version, name, status, campaign_id)
+		VALUES ($1, $2, $3, 'Plan', 'draft', $4) RETURNING id`, org, key, version, campaign).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO plan_steps (plan_id, step_key, ordinal, depends_on, dependency_version) VALUES
 		  ($1, 'accounts', 0, '{}', $2), ($1, 'contacts', 1, '{accounts}', '1')`, id, accountsVersion); err != nil {
+		t.Fatal(err)
+	}
+	// Steps are written while the plan is a draft; publishing freezes them.
+	if _, err := pool.Exec(ctx, `UPDATE plans SET status = 'published', published_at = now() WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	return id

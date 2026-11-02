@@ -15,9 +15,25 @@ import { apiDownload, apiFetch } from "@/lib/api";
 import { useCan } from "@/lib/can";
 import { RunAgainDialog } from "@/components/run-again";
 import { formatBytes, sourceSummary, type JobSource } from "@/lib/job-source";
-import { SLA_LABEL, etaText, fmt, modeLabel, percent, rateText, shortDuration, slaTone, type JobLiveProgress, type JobProgress } from "@/lib/progress";
+import {
+  PRIORITY_SOURCE_LABEL,
+  SLA_LABEL,
+  etaText,
+  fairShareText,
+  fmt,
+  modeLabel,
+  percent,
+  queueText,
+  rateText,
+  shortDuration,
+  slaTone,
+  type IntakeFields,
+  type JobLiveProgress,
+  type JobProgress,
+  type QueueInfo
+} from "@/lib/progress";
 
-import { Drawer, FilterChip, JobStatusChip, ProgressBar, SearchBox, errorMessage } from "../_components/bits";
+import { Drawer, FilterChip, JobStatusChip, PriorityBadge, ProgressBar, SearchBox, displayStatus, errorMessage } from "../_components/bits";
 import { Inspector, explainFailure, recordLabel, rowStatusLabel, rowTone, type JobRow } from "./inspector";
 
 type Job = {
@@ -39,7 +55,8 @@ type Job = {
   environment?: string | null;
   execution_mode?: "standard" | "test";
   progress?: JobProgress;
-};
+  queue?: QueueInfo;
+} & IntakeFields;
 
 type RowsPage = {
   items: JobRow[];
@@ -281,6 +298,16 @@ function RunDetails({ job, p }: { job: Job; p?: JobLiveProgress }) {
     ["Campaign", job.campaign_name ?? "—"],
     ["Mode", `${job.execution_mode === "test" ? "Test" : "Standard"} · ${p?.mode?.rows === "independent" ? `parallel rows ×${p.mode.max_parallel_rows}` : "one row at a time"}`],
     [
+      "Priority",
+      <span key="p" title={job.priority_reason ?? undefined} data-testid="job-priority">
+        <PriorityBadge band={job.priority} /> {PRIORITY_SOURCE_LABEL[job.priority_source ?? "default"] ?? job.priority_source}
+        {job.priority_reason ? ` · ${job.priority_reason}` : ""}
+        {job.queue_state === "admitted" && job.queued_at && job.admitted_at
+          ? ` · waited ${shortDuration((new Date(job.admitted_at).getTime() - new Date(job.queued_at).getTime()) / 1000)} to start`
+          : ""}
+      </span>
+    ],
+    [
       "Template",
       <Link key="t" href={`/templates/${job.rule_template_id}`} className="text-brand-700 hover:underline">
         {job.template_name ?? `#${job.rule_template_id}`} v{job.rule_template_version}
@@ -409,7 +436,11 @@ function JobDetail({ id }: { id: string }) {
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <span data-testid="job-status" data-status={job.status}>
-          <JobStatusChip status={job.status} suffix={job.status === "running" ? modeLabel(p?.mode) : undefined} />
+          {displayStatus(job) === "queued" ? (
+            <JobStatusChip status="queued" suffix={job.queue_position ? `No. ${job.queue_position}` : undefined} />
+          ) : (
+            <JobStatusChip status={job.status} suffix={job.status === "running" ? modeLabel(p?.mode) : undefined} />
+          )}
         </span>
         {canControl && job.status === "running" ? <Button size="sm" variant="secondary" onClick={() => pause.mutate()} disabled={pause.isPending}>Pause</Button> : null}
         {canControl && job.status === "paused" ? <Button size="sm" variant="secondary" onClick={() => resume.mutate()} disabled={resume.isPending}>Resume</Button> : null}
@@ -475,6 +506,11 @@ function JobDetail({ id }: { id: string }) {
           </div>
         </div>
         <ProgressBar className="mt-2" size="lg" pct={pct ?? (terminal ? 100 : null)} failedPct={p?.expected ? (failedTotal / p.expected) * 100 : 0} />
+        {displayStatus(job) === "queued" ? (
+          <div className="mt-1 truncate text-[12px] text-slate-700" data-testid="job-queued" title={fairShareText(job.queue)}>
+            Waiting to start: {queueText(job.queue_position ?? p?.queue_position, job.queue)} · waiting {shortDuration(p?.queue_wait_seconds)}. {fairShareText(job.queue)}
+          </div>
+        ) : null}
         {job.progress?.stalled ? (
           <div className="mt-1 text-[12px] text-amber-700" data-testid="job-stalled">
             No record has reached an outcome since {formatDateTime(job.progress.stalled.since)} (threshold {job.progress.stalled.threshold_minutes} min).

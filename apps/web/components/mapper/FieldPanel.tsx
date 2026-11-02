@@ -5,13 +5,20 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Select } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 
+import { useDataKeys } from "./keys";
 import {
+  CRYPTO_OPS,
   calls,
   display,
   identityOf,
+  isCryptoNode,
   keyFieldsOf,
   lookupProblems,
+  withCrypto,
+  type CryptoOp,
+  type CryptoSpec,
   missingSourceFields,
+  nodeFor,
   setFieldType,
   setRowNode,
   sourceFields,
@@ -148,6 +155,60 @@ function LookupSettings({
   );
 }
 
+/**
+ * Protect a path, query or header value with a data key (BL-005). Body
+ * values use a Protect step in their pipeline instead.
+ */
+function ParamProtection({ node, canEdit, onChange }: { node: unknown; canEdit: boolean; onChange: (node: unknown) => void }) {
+  const keys = useDataKeys();
+  const spec: CryptoSpec | undefined = isCryptoNode(node) ? node.$crypto : undefined;
+  const items = keys.data?.items ?? [];
+  const set = (next: CryptoSpec | undefined) => onChange(withCrypto(node, next));
+  return (
+    <>
+      <SectionTitle>Protect with a data key</SectionTitle>
+      <Setting label="Operation" hint="Runs only inside the orchestrator when the call is sent.">
+        <Select
+          className="!min-h-8 !py-1 !text-xs"
+          value={spec?.op ?? ""}
+          disabled={!canEdit}
+          onChange={(e) => set(e.target.value ? { op: e.target.value as CryptoOp, keyRef: spec?.keyRef ?? items[0]?.name ?? "" } : undefined)}
+        >
+          <option value="">Send as it is</option>
+          {CRYPTO_OPS.map((o) => <option key={o.op} value={o.op}>{o.name}</option>)}
+        </Select>
+      </Setting>
+      {spec ? (
+        <Setting label="Data key" hint={items.length === 0 && !keys.isLoading ? "Create one in Settings → Data keys." : undefined}>
+          <Select className="!min-h-8 !py-1 !text-xs" value={spec.keyRef} disabled={!canEdit} onChange={(e) => set({ ...spec, keyRef: e.target.value })}>
+            {!spec.keyRef ? <option value="">Choose a key…</option> : null}
+            {spec.keyRef && !items.some((k) => k.name === spec.keyRef) ? (
+              <option value={spec.keyRef}>{spec.keyRef}{keys.isLoading || keys.isError ? "" : " (missing or revoked)"}</option>
+            ) : null}
+            {items.map((k) => <option key={k.name} value={k.name}>{k.name} (v{k.current_version})</option>)}
+          </Select>
+        </Setting>
+      ) : null}
+      {spec && (spec.op === "decrypt" || spec.op === "detokenize") ? (
+        <Setting label="Keep in records" hint="Off (recommended): the decrypted value is removed from the recorded response and errors.">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={Boolean(spec.persistDecrypted)}
+            disabled={!canEdit}
+            onChange={(e) => {
+              const next = { ...spec };
+              if (e.target.checked) next.persistDecrypted = true;
+              else delete next.persistDecrypted;
+              set(next);
+            }}
+          />
+        </Setting>
+      ) : null}
+    </>
+  );
+}
+
 /** Where a destination value comes from, and the source field's type (DEF-007). */
 export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onRemove }: Props) {
   const fields = sourceFields(tpl);
@@ -157,7 +218,11 @@ export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onR
   const mode = modeOf(input);
   const missing = missingSourceFields(tpl, row);
 
-  const setInput = (next: FieldInput) => onChange(setRowNode(tpl, callIndex, row.kind, row.path, withInput(row.node, next)));
+  const setInput = (next: FieldInput) => {
+    const keepsCrypto = next.kind === "response" || (next.kind === "field" && next.fields.length === 1);
+    const node = row.kind !== "body" && isCryptoNode(row.node) && !keepsCrypto ? nodeFor(next) : withInput(row.node, next);
+    onChange(setRowNode(tpl, callIndex, row.kind, row.path, node));
+  };
   const setMode = (m: Mode) => {
     const first = input.kind === "field" ? input.fields[0] ?? names[0] ?? "" : names[0] ?? "";
     switch (m) {
@@ -277,6 +342,10 @@ export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onR
         <Setting label="Expression" hint="row is in scope, e.g. row['country'][:2]">
           <input className={compactInput} value={input.expr} disabled={!canEdit} onChange={(e) => setInput({ kind: "python", expr: e.target.value })} />
         </Setting>
+      ) : null}
+
+      {row.kind !== "body" && (mode === "field" || mode === "response") ? (
+        <ParamProtection node={row.node} canEdit={canEdit} onChange={(node) => onChange(setRowNode(tpl, callIndex, row.kind, row.path, node))} />
       ) : null}
 
       {canEdit ? (

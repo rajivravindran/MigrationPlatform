@@ -44,17 +44,46 @@ func PlanRunWorkflow(ctx workflow.Context, in PlanRunWorkflowInput) (*PlanRunWor
 		return nil, err
 	}
 
-	for polls := 0; ; polls++ {
-		var gate activities.CheckPlanRunGateOutput
-		if err := workflow.ExecuteActivity(ctx, "CheckPlanRunGate", activities.CheckPlanRunGateInput{PlanRunID: in.PlanRunID}).Get(ctx, &gate); err != nil {
-			return nil, fmt.Errorf("check plan run gate: %w", err)
+	var started activities.StartPlanRunJobOutput
+	polls := 0
+	for {
+		for ; ; polls++ {
+			var gate activities.CheckPlanRunGateOutput
+			if err := workflow.ExecuteActivity(ctx, "CheckPlanRunGate", activities.CheckPlanRunGateInput{PlanRunID: in.PlanRunID}).Get(ctx, &gate); err != nil {
+				return nil, fmt.Errorf("check plan run gate: %w", err)
+			}
+			if gate.Stop {
+				return &PlanRunWorkflowResult{Status: "stopped", Reason: gate.Reason}, nil
+			}
+			if gate.Ready {
+				break
+			}
+			if polls >= planGatePollsPerRun {
+				return nil, workflow.NewContinueAsNewError(ctx, PlanRunWorkflow, in)
+			}
+			if err := workflow.Sleep(ctx, PlanGatePollInterval); err != nil {
+				if temporal.IsCanceledError(err) {
+					return cancelWaitingPlanRun(ctx, in.PlanRunID)
+				}
+				return nil, err
+			}
 		}
-		if gate.Stop {
-			return &PlanRunWorkflowResult{Status: "stopped", Reason: gate.Reason}, nil
+
+		// Decode into a fresh value: omitted fields (notReady) must not keep
+		// an earlier attempt's answer.
+		started = activities.StartPlanRunJobOutput{}
+		if err := workflow.ExecuteActivity(ctx, "StartPlanRunJob", activities.StartPlanRunJobInput{PlanRunID: in.PlanRunID}).Get(ctx, &started); err != nil {
+			return nil, finalizePlanRunAfter(ctx, in.PlanRunID, 0, err)
 		}
-		if gate.Ready {
+		if started.Stop {
+			return &PlanRunWorkflowResult{Status: "stopped", Reason: "plan run left waiting before it started"}, nil
+		}
+		if !started.NotReady {
 			break
 		}
+		// The evidence the gate check saw changed before it could be
+		// claimed (ADR 0008): keep waiting; the reason is on the run.
+		polls++
 		if polls >= planGatePollsPerRun {
 			return nil, workflow.NewContinueAsNewError(ctx, PlanRunWorkflow, in)
 		}
@@ -64,14 +93,6 @@ func PlanRunWorkflow(ctx workflow.Context, in PlanRunWorkflowInput) (*PlanRunWor
 			}
 			return nil, err
 		}
-	}
-
-	var started activities.StartPlanRunJobOutput
-	if err := workflow.ExecuteActivity(ctx, "StartPlanRunJob", activities.StartPlanRunJobInput{PlanRunID: in.PlanRunID}).Get(ctx, &started); err != nil {
-		return nil, finalizePlanRunAfter(ctx, in.PlanRunID, 0, err)
-	}
-	if started.Stop {
-		return &PlanRunWorkflowResult{Status: "stopped", Reason: "plan run left waiting before it started"}, nil
 	}
 
 	childCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{

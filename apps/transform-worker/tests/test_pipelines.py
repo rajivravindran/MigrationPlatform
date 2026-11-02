@@ -201,3 +201,42 @@ async def test_inspect_activity(executor):
     acts = TransformActivities(executor)
     out = await ActivityEnvironment().run(acts.inspect_python_module, {"source": PHONE_MODULE})
     assert out["ok"] and out["functions"][0]["name"] == "normalize_phone"
+
+
+# BL-005: $crypto needs a data key and runs only in the orchestrator's
+# CallEndpoint activity. The orchestrator never sends it to this tier; if it
+# ever arrives, it is refused instead of being rendered (which would resolve
+# the spec's $from to the plaintext).
+CRYPTO_STEP = {"$crypto": {"op": "tokenize", "keyRef": "mrn-vault"}}
+CRYPTO_NODE = {"$crypto": {"op": "encrypt", "keyRef": "pii", "$from": "aadhaar"}}
+CRYPTO_ROW = {"aadhaar": "1234-5678-9012", "mrn": " m-1 "}
+
+
+def test_crypto_pipeline_step_is_refused():
+    node = {"$from": "mrn", "$steps": [{"fn": "builtin.trim"}, CRYPTO_STEP]}
+    with pytest.raises(pipelines.StepError, match="only in the orchestrator"):
+        pipelines.run_pipeline(node, CRYPTO_ROW, {})
+    trace = pipelines.trace_pipeline(node, CRYPTO_ROW, {})
+    assert trace["steps"][0] == {"value": "m-1"}
+    assert "only in the orchestrator" in trace["error"]
+
+
+@pytest.mark.parametrize(
+    "render",
+    [
+        lambda p: transforms.render_py_expressions(p, CRYPTO_ROW),
+        lambda p: transforms.build_payload(CRYPTO_ROW, {"mapping": {"payload": p}}),
+    ],
+)
+def test_crypto_value_is_refused_not_rendered(render):
+    with pytest.raises(ValueError, match="only in the orchestrator"):
+        render({"aadhaar": CRYPTO_NODE})
+
+
+def test_crypto_in_preview_is_reported_without_the_plaintext():
+    out = transforms.preview_py_expressions(
+        {"mrn": {"$value": " m-1 ", "$steps": [CRYPTO_STEP]}}, CRYPTO_ROW
+    )
+    assert out["payload"]["mrn"] is None
+    assert "only in the orchestrator" in out["errors"][0]["error"]
+    assert "1234" not in json.dumps(out)

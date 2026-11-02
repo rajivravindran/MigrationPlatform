@@ -54,6 +54,9 @@ type Deps struct {
 	// AllowPrivateDestinations mirrors ALLOW_PRIVATE_DESTINATIONS: it also
 	// permits http:// OAuth2 token URLs (development only).
 	AllowPrivateDestinations bool
+	// Admission is the intake queue setting (BL-007); nil admits every job
+	// at once.
+	Admission *AdmissionConfig
 }
 
 type Activities struct {
@@ -63,10 +66,16 @@ type Activities struct {
 	ledger    operationLedger
 	secrets   secretResolver
 	// keys is the business-key map (ADR 0009).
-	keys    relationshipStore
-	jobOrgs *jobOrgCache
+	keys relationshipStore
+	// cryptoKeys reads organization data keys and the token vault ($crypto).
+	cryptoKeys cryptoKeyStore
+	jobOrgs    *jobOrgCache
 	// chunkFx overrides the side effects of ProcessRowChunk (tests).
-	chunkFx    chunkEffects
+	chunkFx chunkEffects
+	// claimHook runs inside a prerequisite claim after the candidate
+	// completions are locked and before the claims are written (tests of
+	// the claim/invalidation interleaving).
+	claimHook  func()
 	chunkSleep func(context.Context, time.Duration) error
 	rowSlots   chan struct{}
 	// tokens is the OAuth2 client-credentials token cache shared by every
@@ -77,13 +86,14 @@ type Activities struct {
 
 func NewActivities(d Deps) *Activities {
 	a := &Activities{
-		d:         d,
-		sftpSlots: make(chan struct{}, 8),
-		sources:   newSourceAuthorizer(d.DB, d.SecretsMasterKey),
-		ledger:    pgOperationLedger{db: d.DB},
-		secrets:   pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
-		keys:      pgRelationships{db: d.DB},
-		jobOrgs:   newJobOrgCache(pgJobOrg(d.DB)),
+		d:          d,
+		sftpSlots:  make(chan struct{}, 8),
+		sources:    newSourceAuthorizer(d.DB, d.SecretsMasterKey),
+		ledger:     pgOperationLedger{db: d.DB},
+		secrets:    pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
+		keys:       pgRelationships{db: d.DB},
+		cryptoKeys: pgCryptoStore{db: d.DB, masterKey: d.SecretsMasterKey},
+		jobOrgs:    newJobOrgCache(pgJobOrg(d.DB)),
 	}
 	if d.ChunkRowSlots > 0 {
 		a.rowSlots = make(chan struct{}, d.ChunkRowSlots)

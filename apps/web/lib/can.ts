@@ -19,6 +19,7 @@ export type Action =
   | "manage_credentials"
   | "manage_campaigns"
   | "manage_plans"
+  | "act_on_dependencies"
   | "manage_releases"
   | "approve_release"
   | "view_activity"
@@ -26,6 +27,7 @@ export type Action =
   | "delete_connectors"
   | "manage_schedules"
   | "manage_settings"
+  | "manage_service_accounts"
   | "set_sla_targets"
   | "retry_notifications";
 
@@ -39,6 +41,7 @@ const ROLES: Record<Action, Me["role"][]> = {
   manage_credentials: ["admin"],
   manage_campaigns: ["admin", "editor", "operator"],
   manage_plans: ["admin", "editor", "operator"],
+  act_on_dependencies: ["admin", "editor", "operator"],
   manage_releases: ["admin", "editor"],
   approve_release: ["admin"],
   view_activity: ["admin"],
@@ -46,6 +49,7 @@ const ROLES: Record<Action, Me["role"][]> = {
   delete_connectors: ["admin"],
   manage_schedules: ["admin", "editor", "operator"],
   manage_settings: ["admin"],
+  manage_service_accounts: ["admin"],
   set_sla_targets: ["admin", "editor"],
   retry_notifications: ["admin", "operator"]
 };

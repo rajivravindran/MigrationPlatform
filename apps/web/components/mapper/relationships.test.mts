@@ -87,6 +87,17 @@ test("lookup and identity problems are explained before saving", () => {
   assert.ok(identityProblems(setIdentity(golden, { ...id, step: "gone" })).some((p) => p.includes('"gone"')));
 });
 
+test("a protected body value switched to a parent lookup keeps its Protect step as the last pipeline step", () => {
+  const protectedNode = { $crypto: { op: "tokenize", keyRef: "vault", $from: "customer_number" } };
+  const lookup: LookupInput = { kind: "lookup", entity: "customer", key: [{ field: "customer_number" }], field: "id", optional: false };
+  assert.deepEqual(withInput(protectedNode, lookup), {
+    $lookup: { entity: "customer", key: { $from: "customer_number" } },
+    $steps: [{ $crypto: { op: "tokenize", keyRef: "vault" } }]
+  });
+  const row = inputOf({ $lookup: { entity: "customer", key: "C-1" }, $steps: [{ $crypto: { op: "decrypt", keyRef: "k" } }] });
+  assert.equal(row.kind, "lookup");
+});
+
 test("identity saves only what differs from the defaults and can be removed", () => {
   const id = identityOf(golden)!;
   const next = setIdentity(golden, { ...id, step: "", onDuplicate: "first_wins" });

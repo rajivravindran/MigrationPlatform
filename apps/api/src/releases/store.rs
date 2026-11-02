@@ -388,8 +388,8 @@ pub async fn export_bundle(
     let mut plans = Vec::new();
     let mut template_keys: Vec<String> = req.templates.clone();
     for key in &plan_keys {
-        let row: Option<(i64, i32, String, Option<String>)> = sqlx::query_as(
-            "SELECT id, version, name, description FROM plans
+        let row: Option<(i64, i32, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT id, version, name, description, completion_policy FROM plans
              WHERE org_id = $1 AND plan_key = $2 AND status = 'published'
              ORDER BY version DESC LIMIT 1",
         )
@@ -397,7 +397,7 @@ pub async fn export_bundle(
         .bind(key)
         .fetch_optional(db)
         .await?;
-        let Some((id, version, name, description)) = row else {
+        let Some((id, version, name, description, completion_policy)) = row else {
             return Err(ApiError::BadRequest(format!(
                 "plan {key:?} has no published version"
             )));
@@ -415,6 +415,7 @@ pub async fn export_bundle(
             name,
             description,
             steps,
+            completion_policy,
         });
     }
     if req.all {
@@ -1211,9 +1212,13 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
         let key = plan["key"].as_str().unwrap_or_default();
         let name = plan["name"].as_str().unwrap_or(key);
         let description = plan["description"].as_str();
+        let policy = match plan["completionPolicy"].as_str() {
+            Some("reconciled") => "reconciled",
+            _ => "execution",
+        };
         let steps = steps_from_bundle(plan);
-        let current: Option<(i64, i32, String, Option<String>)> = sqlx::query_as(
-            "SELECT id, version, name, description FROM plans
+        let current: Option<(i64, i32, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT id, version, name, description, completion_policy FROM plans
              WHERE org_id = $1 AND plan_key = $2 AND status = 'published' ORDER BY version DESC LIMIT 1",
         )
         .bind(org)
@@ -1221,8 +1226,10 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
         .fetch_optional(&mut *tx)
         .await?;
         let same = match &current {
-            Some((id, _, cur_name, cur_desc))
-                if cur_name == name && cur_desc.as_deref() == description =>
+            Some((id, _, cur_name, cur_desc, cur_policy))
+                if cur_name == name
+                    && cur_desc.as_deref() == description
+                    && cur_policy == policy =>
             {
                 let cur_steps: Vec<StepInput> = sqlx::query_as(&format!(
                     "SELECT {STEP_COLS} FROM plan_steps WHERE plan_id = $1 ORDER BY ordinal, id"
@@ -1235,11 +1242,13 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
             _ => false,
         };
         let (id, version, created) = match current {
-            Some((id, version, _, _)) if same => (id, version, false),
+            Some((id, version, _, _, _)) if same => (id, version, false),
             _ => {
+                // Written as a draft and then published: a published plan's
+                // graph is frozen (migration 0031).
                 let (id, version): (i64, i32) = sqlx::query_as(
-                    "INSERT INTO plans (org_id, plan_key, version, name, description, status, created_by, published_at, release_id)
-                     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, 'published', $5, now(), $6
+                    "INSERT INTO plans (org_id, plan_key, version, name, description, status, created_by, release_id, completion_policy)
+                     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, 'draft', $5, $6, $7
                      FROM plans WHERE org_id = $1 AND plan_key = $2
                      RETURNING id, version",
                 )
@@ -1249,9 +1258,16 @@ pub async fn activate(db: &PgPool, org: i64, actor: &Actor, release_id: i64) -> 
                 .bind(description)
                 .bind(actor.id)
                 .bind(release_id)
+                .bind(policy)
                 .fetch_one(&mut *tx)
                 .await?;
                 write_steps(&mut tx, id, &steps).await?;
+                sqlx::query(
+                    "UPDATE plans SET status = 'published', published_at = now() WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
                 (id, version, true)
             }
         };

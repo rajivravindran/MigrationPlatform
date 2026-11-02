@@ -45,6 +45,20 @@ test("a payload $lookup is checked, and a pipeline has one input", () => {
   expect(RuleTemplateSchema.safeParse(withPayload({ p: { $lookup: { entity: "customer", key: "x" }, $steps: [{ fn: "builtin.trim" }] } })).success).toBe(true);
 });
 
+test("$lookup and $crypto combine only as a pipeline ending in the $crypto step", () => {
+  const withPayload = (payload: unknown) => ({ ...golden, steps: [{ ...golden.steps[0], mapping: { payload } }] });
+  const pipeline = {
+    $lookup: { entity: "customer", key: { $from: "customer_number" }, field: "receipt", path: "$.data.countryEnc" },
+    $steps: [{ $crypto: { op: "decrypt", keyRef: "partner-wrap" } }]
+  };
+  expect(RuleTemplateSchema.safeParse(withPayload({ country: pipeline })).success).toBe(true);
+  const standalone = { $crypto: { op: "encrypt", keyRef: "pii", $lookup: { entity: "customer", key: "x" } } };
+  expect(RuleTemplateSchema.safeParse(withPayload({ x: standalone })).success).toBe(false);
+  const cryptoKey = { $lookup: { entity: "customer", key: { $crypto: { op: "encrypt", keyRef: "pii", $from: "a" } } } };
+  expect(RuleTemplateSchema.safeParse(withPayload({ x: cryptoKey })).success).toBe(false);
+  expect(Object.keys(jsonSchema.$defs.fieldPipeline.properties)).toContain("$lookup");
+});
+
 test("zod and the JSON Schema agree on the duplicate policies and lookup fields", () => {
   expect(jsonSchema.$defs.identity.properties.onDuplicate.enum).toEqual(["fail", "first_wins", "latest_wins"]);
   expect(jsonSchema.$defs.lookupBody.properties.field.enum).toEqual(["id", "receipt"]);

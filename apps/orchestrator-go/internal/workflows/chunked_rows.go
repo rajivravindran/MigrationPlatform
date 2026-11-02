@@ -24,6 +24,16 @@ const (
 	rowChunksVersion = 1
 )
 
+// chunkFieldStepsVersion keeps templates with per-field pipelines ($steps)
+// out of row chunks. ProcessRowChunk renders payloads in Go only, so a
+// pipeline would be sent as its plain, untransformed input; such templates
+// run per row in the workflow, which evaluates $steps on the Python tier.
+// Histories recorded before the gate replay without the marker.
+const (
+	chunkFieldStepsChange  = "chunk-field-steps"
+	chunkFieldStepsVersion = 1
+)
+
 // executionProgressVersion gates the execution-progress write a run that
 // keeps rows in the workflow makes before its first batch (DEF-008).
 const (
@@ -62,11 +72,16 @@ type chunkPlan struct {
 //     worker, but one job uses one worker at a time.
 //   - Independent templates run up to maxActive chunks at once, each with up
 //     to execution.maxParallelRows rows in flight, spread over every worker.
-//   - Templates whose step payloads use $py stay in the workflow: their
-//     expressions are evaluated per row on the Python task queue.
+//   - Templates whose step payloads use $py or per-field pipelines ($steps)
+//     stay in the workflow: they are evaluated per row on the Python task
+//     queue.
 func rowChunkPlan(ctx workflow.Context, tpl activities.LoadTemplateOutput, checkpointed bool) *chunkPlan {
 	c := tpl.Chunking
 	if c == nil || !c.Enabled || !checkpointed || !chunkEligible(tpl.Template) {
+		return nil
+	}
+	if usesFieldSteps(tpl.Template) &&
+		workflow.GetVersion(ctx, chunkFieldStepsChange, workflow.DefaultVersion, chunkFieldStepsVersion) >= chunkFieldStepsVersion {
 		return nil
 	}
 	if workflow.GetVersion(ctx, rowChunksChange, workflow.DefaultVersion, rowChunksVersion) < rowChunksVersion {
@@ -86,11 +101,24 @@ func rowChunkPlan(ctx workflow.Context, tpl activities.LoadTemplateOutput, check
 	return plan
 }
 
+// usesFieldSteps reports whether any step's payload uses a per-field
+// pipeline ($steps).
+func usesFieldSteps(tpl template.RuleTemplate) bool {
+	for _, s := range tpl.ExecutionSteps() {
+		if template.HasFieldSteps(s.PayloadTemplate()) {
+			return true
+		}
+	}
+	return false
+}
+
 // chunkEligible reports whether every step of the template can be rendered
-// in Go (no $py payload expression).
+// in Go (no $py payload expression). Templates with $crypto values stay on
+// the per-row path, where every call is a CallEndpoint activity (BL-005);
+// none existed before $crypto, so no recorded run changes its plan.
 func chunkEligible(tpl template.RuleTemplate) bool {
 	for _, s := range tpl.ExecutionSteps() {
-		if containsPy(s.PayloadTemplate()) {
+		if containsPy(s.PayloadTemplate()) || template.StepHasCrypto(s) {
 			return false
 		}
 	}

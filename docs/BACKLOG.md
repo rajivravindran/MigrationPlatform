@@ -212,7 +212,7 @@ On a failed (and optionally succeeded) row:
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-11-02, P0 scope) |
 | **Priority** | P1 (regulated / PII pipelines) |
 | **Added** | 2026-08-07 |
 | **Related** | Existing AES-GCM `secrets` + `AES_MASTER_KEY` ([security.md](security.md)); preprocess / `$fromResponse`; destination `secretRef` |
@@ -272,6 +272,48 @@ Key management:
 4. Docs state threat model vs platform `AES_MASTER_KEY` (auth secrets) vs
    field DEKs (data plane).
 
+**Implementation (2026-11-02, implemented-unverified).** P0 is built and
+covered by automated tests; it has not been exercised end to end on a
+running stack.
+
+- *Keys:* migration `0033_crypto_keys.sql` (`crypto_keys`,
+  `crypto_key_versions`, `crypto_tokens`). `/crypto-keys` create / rotate
+  / revoke / list with the destination-credential role rules; DEKs are
+  generated server-side, wrapped with the master key, never returned and
+  never audited (audit carries name, label, version). **Settings → Data
+  keys** page.
+- *Steps:* `$crypto` `{op: encrypt|decrypt|tokenize|detokenize, keyRef,
+  alg?, format?, persistDecrypted?, $from | $fromResponse+path}` as a
+  standalone value (payload, path, query, headers) or the last step of a
+  field pipeline; JSON Schema, Zod, save-time validation; designer
+  **Protect** steps and a Field-panel section for path/query/header values.
+- *Trusted tier only:* the workflow renders slots and markers; the
+  `CallEndpoint` activity loads the key by name and version from Postgres,
+  computes results into a send-only copy and zeroes keys. The Python
+  sandbox never sees `$crypto` (and refuses it). Templates with `$crypto`
+  are not chunk-eligible.
+- *Formats:* `mpenc1:<version>:<base64url>` (AES-256-GCM, AAD binds key and
+  version) and `tok1_<26 base32>` with an HMAC-keyed vault; tokens are
+  stable per (key, value) across rotation; old versions keep decrypting.
+- *Redaction:* job records show `<encrypted with KEY>` placeholders;
+  decrypted values are scrubbed from responses, receipts and errors unless
+  `persistDecrypted: true`; preview and dry-run show placeholders and never
+  run crypto.
+- *Evidence:* Rust route tests (`apps/api/tests/crypto_keys.rs`), Go unit
+  tests (`internal/fieldcrypto`, `internal/template/crypto_test.go`,
+  `internal/activities/crypto_test.go`), the workflow test
+  `TestCryptoKeysNeverEnterActivityInputsOrHistory`, the Postgres vault test
+  `TestPGCryptoVaultTokenizeDetokenizeAndRotation`, rule-schema vitest,
+  designer model tests, transform-worker pytest.
+
+*Not built (P1 / out of scope):* external KMS / HSM providers (AWS KMS, GCP
+KMS, Azure Key Vault, Vault transit) and dual control; protecting source
+fields at rest in `job_rows.row_json` (it still holds the source record for
+retries); re-wrapping data keys on a master-key change (no admin command
+re-wraps secrets or keys yet); un-revoke; format-preserving encryption;
+running crypto in previews. See
+[security.md](security.md#field-level-data-keys-crypto-bl-005).
+
 ---
 
 ### BL-006 — Notify a person when a job (or batch) fails
@@ -323,10 +365,10 @@ failed-row-ratio threshold. See `docs/api.md` → Notifications and
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-11-02) |
 | **Priority** | P1 (multi-tenant / cutover) |
 | **Added** | 2026-08-07 |
-| **Related** | Watched prefix `sort`: `lexical` \| `mtime` only ([connectors](connectors.md)) |
+| **Related** | Watched prefix `sort`: `lexical` \| `mtime` ([connectors](connectors.md#intake-priority-bl-007)); admission rule in [scheduling](scheduling.md#intake-priority-and-the-admission-queue-bl-007); knobs in [operations](operations.md#intake-admission-queue-bl-007); BL-008 SLA targets |
 
 **Problem**
 
@@ -346,6 +388,62 @@ always drained before best-effort drops when workers are saturated.
 
 - Cross-org global priority preemption of in-flight jobs (cancel running
   low priority to free capacity) — separate, dangerous epic
+
+**Implementation (2 Nov 2026, implemented-unverified).** Migration
+`0034_intake_priority`: a band (0 = P0, 1 = P1 default, 2 = P2) with
+`priority_source` and `priority_reason` on jobs and packages, an optional
+band on schedules, `queue_state`/`queued_at`/`admitted_at` on jobs,
+`admission_state` (fair-share counter and reported settings), and a
+trigger that refuses any change to a recorded band.
+
+- *Bands.* Watched files and packages take, in order, the schedule's band,
+  the connector's `priority`, the connector's `priority_rules` (filename or
+  key glob, first match), the object's metadata or tag `priority` (object
+  store only), else P1 (`internal/priority`). Stage jobs take their
+  package's band; plan-run jobs their schedule's. `POST /jobs` and
+  `POST /batches` take an optional `priority`; Run again takes one, else
+  the original's band, as its own choice.
+- *Admission.* With `ADMISSION_MAX_RUNNING` > 0, a new `MigrationWorkflow`
+  asks `AdmitJob` before loading its template and polls while the cap is
+  reached. Next start: the oldest job of the highest waiting band; after
+  `ADMISSION_FAIR_SHARE_EVERY` (default 4) consecutive starts that pass over
+  waiting lower-band work, the longest-waiting lower-band job starts. The
+  k-th oldest bypassed job starts within k×(N+1) starts. Running and paused
+  jobs keep their slots (no preemption). Within one fire, a watch also
+  starts new files and packages highest band first. Both workflow changes
+  are behind `GetVersion`; long waits continue as new.
+- *Visibility.* `/jobs/running` lists waiting jobs under `queue` in start
+  order with `queue_position`, band, source, reason and wait; job, list,
+  progress and package responses carry the band. Jobs page: **Waiting to
+  start** in Running now, a Priority column, Queued status. Job page: queue
+  place and rule, and the band with why. Metrics
+  `intake_queued_jobs{band}`, `intake_admissions_total{band,how}`.
+- *BL-008.* No second taxonomy: bands order intake only; SLA targets stay
+  per template, and their clock includes queue time. Queued jobs are not
+  reported as stalled.
+
+Executed (2 Nov 2026, local): Go unit tests for band derivation, the
+picker, `Drain` and the starvation bound (randomised, 200 trials); Go
+workflow tests for the gate, continue-as-new on a long wait, ordering of six
+concurrent jobs under a cap of 1 (fair share and strict), watch ordering and
+pre-change histories; existing replay tests; Go Postgres integration
+(`AdmitJob` ordering and cap on the real tables, recording, redelivery,
+package inheritance, immutability); Rust unit and route tests
+(`tests/intake_priority.rs`); web lint, type check and build.
+
+Not done / not evidenced:
+
+- No live-stack run: never exercised with real Temporal, several worker
+  replicas or MinIO object metadata (the metadata read is untested against
+  a real store).
+- The queue is installation-wide; there is no per-organization fairness,
+  and positions count other organizations' queued jobs.
+- Queue wait counts toward the 24 h / 48 h execution timeouts of watched,
+  plan-run and stage workflows; a job that cannot start in time fails.
+- A freed slot is taken at the next poll (`ADMISSION_POLL_INTERVAL`, 15 s),
+  not immediately; no signal wakes the next job.
+- No UI to set a schedule's or connector's band (API only); no per-band SLA.
+- Retries of existing jobs' rows and preview/preflight runs are not gated.
 
 ---
 
@@ -398,10 +496,10 @@ creation time.
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-11-02) |
 | **Priority** | P1 (ecosystem) |
 | **Added** | 2026-08-07 |
-| **Related** | REST + `/openapi.json`; `POST /mapping-suggestions`; dry-run; no MCP server in-repo today |
+| **Related** | REST + `/openapi.json`; `POST /mapping-suggestions`; dry-run; `apps/mcp-server`; [agents.md](agents.md); migration 0035 |
 
 **Problem**
 
@@ -419,6 +517,60 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 - Documented “agent playbook” (idempotent publish, dry-run before job)
 - Keep LLM output schema-validated (never execute unvalidated model JSON)
 
+**Implementation (2026-11-02, implemented-unverified).**
+
+Done:
+
+- **Machine identity** (migration 0035): service accounts with a role,
+  backed by a non-login `users` row (`account_kind = 'service'`), and
+  scoped, long-lived API keys (`mpk_…`): SHA-256 hashed at rest, prefix
+  shown, full key shown once, optional expiry, revocable, `last_used_at`,
+  every change in Activity (the actor of a key's actions is the service
+  account). Keys are bearer credentials on the existing REST API through the
+  same `AuthUser` extractor as JWTs; the account's current role applies and
+  each key's scopes are checked per route (unlisted routes need `*`).
+- **Guards**: keys can never manage accounts or keys; a key may start a live
+  (`standard`) job or re-run only on a template version a person published
+  or activated (else `403`), test executions are always allowed.
+- **Admin API** `/service-accounts…`, **Settings → Service accounts** page
+  (FitPage / Panel / Pager, light and dark), and
+  `migration-admin create-service-account` (prints the key once).
+- **MCP server** `apps/mcp-server` (TypeScript, official SDK; stdio and
+  stateless streamable HTTP): 22 tools — whoami; list / get / validate /
+  create (idempotent) / publish (idempotent) templates; list Python
+  modules; dry-run; upload, preflight, get preflight; start job (test or
+  live, live needs `confirm_live` and can be disabled by the operator);
+  pause / resume / cancel; job progress; list jobs, packages, schedules;
+  trigger schedule; mapping suggestions; list exceptions. Strict Zod input
+  schemas checked before any API call; template JSON validated against
+  `packages/rule-schema` (JSON Schema + Zod) before create, publish and
+  dry-run; compact, paged results. HTTP callers must authenticate (own key
+  passed through, or a shared host token). Dockerfile, opt-in compose
+  profile `mcp`, `make test-mcp`, CI job `mcp`.
+- **Agent playbook** [agents.md](agents.md); api.md, security.md,
+  install.md, USER_HANDBOOK.md §4a, development.md.
+- Tests: Rust route tests on Postgres (`tests/service_accounts.rs`: role and
+  scope limits, revoked / expired / disabled / forged keys, cross-org,
+  editors refused, keys refused on key management, the live-job rule); MCP
+  unit tests (every tool schema, validation) and integration against a
+  stubbed API over in-memory, streamable HTTP and stdio.
+
+Not done / open:
+
+- Not verified against a running stack: the MCP integration test uses a
+  stubbed API, not the real API with Temporal and the transform worker; no
+  Playwright test for the Settings page.
+- No "login/token" tool: agents use an API key, never a person's password.
+- No MCP resources or prompts (the playbook is in the server's
+  `instructions` and in agents.md), no MCP OAuth for the HTTP transport (a
+  bearer key or host token instead), no rate limit per key.
+- Key scopes cover routes by path prefix; a finer, per-action scope model
+  and IP allow-lists per key are not implemented.
+- The live-job rule covers `POST /jobs` and re-runs; packages, plan runs and
+  schedules created by a key are not gated (agents should not be given
+  `batches:write` or `schedules:write`).
+- Not an always-on chat agent inside the product.
+
 ---
 
 ## Index
@@ -429,8 +581,8 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 | BL-002 | Jobs UI: show source file / batch context | P0 | done |
 | BL-003 | Jobs UI: errors and response bodies for single-call templates | P0 | done |
 | BL-004 | Edit payload (or source row) then retry | P1 | implemented-unverified (test executions) |
-| BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | proposed |
+| BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | implemented-unverified (P0 scope, 2026-11-02) |
 | BL-006 | Notify a person when a job (or batch) fails | P0 | in progress (implemented-unverified) |
-| BL-007 | Intake priority queues for watched buckets / SFTP | P1 | proposed |
+| BL-007 | Intake priority queues for watched buckets / SFTP | P1 | implemented-unverified (2026-11-02) |
 | BL-008 | Processing ETA + per-file / per-class SLA | P1 | in progress (implemented-unverified) |
-| BL-009 | First-class agent / MCP surface | P1 | proposed |
+| BL-009 | First-class agent / MCP surface | P1 | implemented-unverified (2026-11-02) |

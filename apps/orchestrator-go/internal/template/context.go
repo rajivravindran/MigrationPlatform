@@ -24,6 +24,10 @@ type Context struct {
 	Lookups map[LookupRef]LookupValue
 	// Used lists the parent links the row resolved while rendering.
 	Used []Link
+
+	// crypto collects the $crypto slots rendered for the current request
+	// (see crypto.go); TakeCrypto hands them over and clears them.
+	crypto []CryptoSlot
 }
 
 func NewContext(row map[string]any) *Context {

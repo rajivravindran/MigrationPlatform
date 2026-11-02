@@ -664,6 +664,10 @@ func executeChunkStep(
 	}
 
 	rendered, err := template.RenderDestination(step.Destination, rctx)
+	if slots := rctx.TakeCrypto(); len(slots) > 0 {
+		// Never reached: templates with $crypto are not chunk-eligible.
+		return stop("failed", "$crypto values are not processed in row chunks", "", template.DisplayPayload(payload, slots), 0, nil)
+	}
 	if err != nil {
 		return stop(renderFailureStatus(err), err.Error(), "", payload, 0, nil)
 	}

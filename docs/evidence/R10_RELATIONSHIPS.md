@@ -35,7 +35,8 @@ go test -tags integration -count=1 -run TestPG ./internal/...
     # every package ok except internal/activities, which hit go test's default
     # 10-minute timeout after TestPGChunkThroughput (377 s, passed) on the loaded machine
 go test -tags integration -count=1 -timeout 60m -run TestPG -skip TestPGChunkThroughput ./internal/activities/
-    # 22 passed, 1 failed: TestPGLoadPythonModulesIsScopedToTheOrganization (pre-existing, see below)
+    # 22 passed, 1 failed: TestPGLoadPythonModulesIsScopedToTheOrganization (pre-existing
+    # on a77c46a; fixed upstream, passes after the merge below)
 cargo test --manifest-path apps/api/Cargo.toml                      # 208 lib + 3 schema tests ok
 TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55435/postgres \
   cargo test --manifest-path apps/api/Cargo.toml --no-fail-fast --tests -- --ignored
@@ -124,6 +125,19 @@ Execution Time: 126.8 ms   (about 85 ms of it builds the 5,000-element test arra
   roughly 10 ms of lookup time per 500-row chunk, about 18–26 s in total
   for the million rows.
 
+## After merging plans-dependency-graph (fa61b13: DEF-017, BL-007, BL-005, BL-009, P4)
+
+Re-run on the merged tree (Postgres 16 for Go, Postgres 11 for the API):
+`go test -tags integration -count=1 -timeout 60m -run TestPG ./internal/...`
+**41 passed, 0 failed** (every package ok; the Python-modules test that
+failed before passes now that seeded organizations get unique names).
+`TestPGLookupThroughput` on a quieter machine: 10,000 references in
+139–147 ms; 4,000 chunked rows at **103 rows/s with** identity and
+`$lookup` against **92 rows/s without**. `$lookup` combined with BL-005
+`$crypto` is covered by `TestLookupAsTheInputOfACryptoPipeline` (Go), the
+API's `lookup_and_crypto_combine_only_as_a_pipeline`, the Zod suite and the
+designer model tests; see ADR 0009, "Interaction with `$crypto`".
+
 ## Not done
 
 - Live-stack run (Compose or Helm, Temporal, several workers, a real
@@ -133,6 +147,3 @@ Execution Time: 126.8 ms   (about 85 ms of it builds the 5,000-element test arra
 - The end-of-run sweep is bounded (2 passes × 250 rows); larger blocked sets
   wait for retry-all.
 - Retention of the map per campaign (R16).
-- `TestPGLoadPythonModulesIsScopedToTheOrganization` fails on this branch
-  before and after R10 (it calls `testdb.Seed` twice, and the second
-  organization collides on its unique name); not changed here.

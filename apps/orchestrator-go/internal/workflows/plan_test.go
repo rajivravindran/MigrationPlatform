@@ -28,6 +28,9 @@ type planStub struct {
 	childErr     error
 	createdRuns  []activities.PlanRunRef
 	overridesGot map[string]activities.StepOverride
+	// notReadyStarts: StartPlanRunJob refuses this many times first.
+	notReadyStarts int
+	refusedStarts  int
 }
 
 func (s *planStub) CheckPlanRunGate(_ context.Context, _ activities.CheckPlanRunGateInput) (activities.CheckPlanRunGateOutput, error) {
@@ -44,6 +47,13 @@ func (s *planStub) CheckPlanRunGate(_ context.Context, _ activities.CheckPlanRun
 func (s *planStub) StartPlanRunJob(_ context.Context, in activities.StartPlanRunJobInput) (activities.StartPlanRunJobOutput, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.notReadyStarts > 0 {
+		// The prerequisites' evidence changed between the gate check and the
+		// claim (ADR 0008): nothing is started.
+		s.notReadyStarts--
+		s.refusedStarts++
+		return activities.StartPlanRunJobOutput{NotReady: true, Blocked: true, Reason: "blocked: customers@1 was reopened"}, nil
+	}
 	s.started++
 	return activities.StartPlanRunJobOutput{
 		JobID: 77, WorkflowID: "plan-run-job-1", OrgID: 1, RuleTemplateID: 5, RuleTemplateVersion: 2,

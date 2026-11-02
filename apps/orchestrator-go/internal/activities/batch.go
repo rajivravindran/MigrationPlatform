@@ -19,6 +19,7 @@ import (
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/lifecycle"
 	"github.com/migration-platform/orchestrator/internal/metrics"
+	"github.com/migration-platform/orchestrator/internal/priority"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 )
@@ -34,12 +35,19 @@ type StartBatchInput struct {
 	ETag          string    `json:"etag"`
 	Size          int64     `json:"size"`
 	ScheduledTime time.Time `json:"scheduledTime"`
+	// Priority is the package's band when the schedule, connector or
+	// filename rules decided it (BL-007); otherwise the archive's metadata
+	// or the default. Stage jobs inherit it. See StartWatchObjectJobInput.
+	Priority          *priority.Decision `json:"priority,omitempty"`
+	HasObjectMetadata bool               `json:"hasObjectMetadata,omitempty"`
 }
 
 type StartBatchOutput struct {
 	BatchID    int64  `json:"batchId"`
 	WorkflowID string `json:"workflowId"`
 	Created    bool   `json:"created"`
+	// Priority is the band the package was admitted with and why (BL-007).
+	Priority priority.Decision `json:"priority"`
 }
 
 // BatchWorkflowID is the legacy workflow id for an archive package, naming the
@@ -107,18 +115,30 @@ func (a *Activities) StartBatch(ctx context.Context, in StartBatchInput) (StartB
 		return StartBatchOutput{}, err
 	}
 
+	// The package's band is decided once, here (BL-007); stage jobs inherit it.
+	decision, err := decideIntakePriority(ctx, in.Priority, in.Bucket, in.Key, in.HasObjectMetadata)
+	if err != nil {
+		return StartBatchOutput{}, fmt.Errorf("decide priority: %w", err)
+	}
+
 	var batchID int64
 	existed := false
 	err = tx.QueryRow(ctx, `
-		INSERT INTO batches (org_id, schedule_id, connector_id, source_ref, status, temporal_workflow_id, started_at)
-		VALUES ($1, $2, $3, $4, 'pending'::batch_status, $5, now())
+		INSERT INTO batches (org_id, schedule_id, connector_id, source_ref, status, temporal_workflow_id, started_at,
+		                     priority, priority_source, priority_reason)
+		VALUES ($1, $2, $3, $4, 'pending'::batch_status, $5, now(), $6, $7, $8)
 		ON CONFLICT (temporal_workflow_id) DO NOTHING
 		RETURNING id`,
 		in.OrgID, nullIfZero(in.ScheduleID), nullIfZero(in.ConnectorID), srcJSON, workflowID,
+		int16(decision.Band), decision.Source, decision.Reason,
 	).Scan(&batchID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existed = true
-		err = tx.QueryRow(ctx, `SELECT id FROM batches WHERE temporal_workflow_id = $1`, workflowID).Scan(&batchID)
+		var band int16
+		var src, reason *string
+		err = tx.QueryRow(ctx, `SELECT id, priority, priority_source, priority_reason FROM batches WHERE temporal_workflow_id = $1`, workflowID).
+			Scan(&batchID, &band, &src, &reason)
+		decision = priority.Decision{Band: priority.Band(band), Source: deref(src), Reason: deref(reason)}
 	}
 	if err != nil {
 		return StartBatchOutput{}, fmt.Errorf("insert batch: %w", err)
@@ -136,7 +156,7 @@ func (a *Activities) StartBatch(ctx context.Context, in StartBatchInput) (StartB
 	if err = tx.Commit(ctx); err != nil {
 		return StartBatchOutput{}, err
 	}
-	return StartBatchOutput{BatchID: batchID, WorkflowID: workflowID, Created: !existed}, nil
+	return StartBatchOutput{BatchID: batchID, WorkflowID: workflowID, Created: !existed, Priority: decision}, nil
 }
 
 func nullIfZero(v int64) any {
@@ -365,9 +385,10 @@ func (o *openedArchive) stageFile(ctx context.Context, bucket, destPrefix string
 
 // UnpackAndStageArchive downloads, safely unpacks, validates manifest.json (v1
 // or v2), verifies every file, and re-uploads each stage file under
-// batches/{batchId}/stages/... A standalone package must be self-contained:
-// requirements no file provides are refused (cross-package gating is not
-// implemented).
+// batches/{batchId}/stages/... Requirements no file in the package provides
+// are kept on the file and satisfied at dispatch by a qualified completion
+// of an earlier package or plan run in the same campaign and environment
+// (ClaimStagePrerequisites, ADR 0008).
 func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStageArchiveInput) (UnpackAndStageArchiveOutput, error) {
 	arc, err := a.openArchive(ctx, in.OrgID, in.Bucket, in.Key, in.Filename, fmt.Sprintf("batch-%d", in.BatchID), batch.ParsePackage)
 	if err != nil {
@@ -375,9 +396,6 @@ func (a *Activities) UnpackAndStageArchive(ctx context.Context, in UnpackAndStag
 	}
 	defer os.RemoveAll(arc.tmpRoot)
 	raw, pkg := arc.raw, arc.pkg
-	if err := pkg.RequireSelfContained(); err != nil {
-		return UnpackAndStageArchiveOutput{}, temporal.NewNonRetryableApplicationError(err.Error(), ErrTypeInvalidManifest, err)
-	}
 
 	out := UnpackAndStageArchiveOutput{
 		ManifestJSON:    raw,
@@ -492,6 +510,11 @@ type ResolvedStage struct {
 	Size                int64    `json:"size"`
 	ETag                string   `json:"etag,omitempty"`
 	TemplateDigest      string   `json:"templateDigest,omitempty"`
+	// Requires/Provides are the file's declared dependency keys (manifest
+	// v2). A stage with Requires is gated by ClaimStagePrerequisites before
+	// its job starts; empty in histories recorded before P4.
+	Requires []batch.DependencyRef `json:"requires,omitempty"`
+	Provides []batch.DependencyRef `json:"provides,omitempty"`
 }
 
 type MaterializeBatchStagesOutput struct {
@@ -514,6 +537,12 @@ type MaterializeBatchStagesOutput struct {
 // campaign, environment, plan, and per file the verified content digest,
 // template id/version/digest and dependency keys — is persisted once as
 // batches.binding_json (P1). A redelivery keeps the first binding.
+//
+// Requirements no file of the package provides are admitted as external
+// (P4): they are resolved at dispatch against the completion index. What is
+// refused here is a loop through the in-flight work of the campaign that
+// nothing could ever start, or a requirement the campaign provides only at
+// another version (checkCrossPackageAdmission).
 func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeBatchStagesInput) (MaterializeBatchStagesOutput, error) {
 	out := MaterializeBatchStagesOutput{Stages: make([]ResolvedStage, 0, len(in.Stages))}
 	hasDependencies := false
@@ -653,6 +682,8 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 			OnFailure: onFail, DependsOn: append([]string(nil), st.DependsOn...),
 			Bucket: st.Bucket, Key: st.Key, Filename: st.Filename, Size: st.Size, ETag: st.ETag,
 			TemplateDigest: tplDigest,
+			Requires:       append([]batch.DependencyRef(nil), st.Requires...),
+			Provides:       append([]batch.DependencyRef(nil), st.Provides...),
 		})
 		sha := st.SHA256
 		if boundSHA != nil {
@@ -666,6 +697,14 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 			DependsOn: deps,
 			OnFailure: onFail,
 		})
+	}
+	policy, err := completionPolicyOfPlan(ctx, tx, planID)
+	if err != nil {
+		return out, err
+	}
+	if err := checkCrossPackageAdmission(ctx, tx, depScope{OrgID: in.OrgID, CampaignID: campaignID, Environment: environment},
+		in.BatchID, in.BatchKey, in.Stages, policy); err != nil {
+		return out, err
 	}
 	bindingJSON, err := json.Marshal(binding)
 	if err != nil {
@@ -817,11 +856,25 @@ func (a *Activities) StartBatchStageJob(ctx context.Context, in StartBatchStageJ
 	defer tx.Rollback(ctx)
 
 	var batchOrg int64
-	if err := tx.QueryRow(ctx, `SELECT org_id FROM batches WHERE id = $1`, in.BatchID).Scan(&batchOrg); err != nil {
+	var batchBand int16
+	if err := tx.QueryRow(ctx, `SELECT org_id, priority FROM batches WHERE id = $1`, in.BatchID).Scan(&batchOrg, &batchBand); err != nil {
 		return StartBatchStageJobOutput{}, fmt.Errorf("load batch %d: %w", in.BatchID, err)
 	}
+	// A stage runs at its package's band (BL-007).
+	decision := priority.Decision{Band: priority.Band(batchBand), Source: priority.SourcePackage,
+		Reason: fmt.Sprintf("inherited from package #%d (%s)", in.BatchID, priority.Band(batchBand))}
 	if batchOrg != in.OrgID || !strings.HasPrefix(in.Key, fmt.Sprintf("batches/%d/stages/", in.BatchID)) {
 		return StartBatchStageJobOutput{}, notAuthorized("stage object %s is not part of batch %d for org %d", in.Key, in.BatchID, in.OrgID)
+	}
+	if err := releaseWithdrawnClaims(ctx, tx, workflowID, in.StageRowID); err != nil {
+		if errors.Is(err, errPrerequisiteWithdrawn) {
+			// Commit the release so the stage shows why it did not start.
+			if cerr := tx.Commit(ctx); cerr != nil {
+				return StartBatchStageJobOutput{}, cerr
+			}
+			return StartBatchStageJobOutput{}, temporal.NewNonRetryableApplicationError(err.Error(), ErrTypePrerequisiteWithdrawn, nil)
+		}
+		return StartBatchStageJobOutput{}, err
 	}
 	sourceID, err := registerSource(ctx, tx, newSource{
 		OrgID: in.OrgID, Bucket: in.Bucket, Key: in.Key, Filename: in.Filename,
@@ -850,12 +903,14 @@ func (a *Activities) StartBatchStageJob(ctx context.Context, in StartBatchStageJ
 	err = tx.QueryRow(ctx, `
 		INSERT INTO jobs (
 			org_id, rule_template_id, rule_template_version, schedule_id,
-			source_ref, status, temporal_workflow_id, started_at, batch_id, batch_stage_id
-		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7, $8)
+			source_ref, status, temporal_workflow_id, started_at, batch_id, batch_stage_id,
+			priority, priority_source, priority_reason
+		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7, $8, $9, $10, $11)
 		ON CONFLICT (temporal_workflow_id) DO NOTHING
 		RETURNING id`,
 		in.OrgID, in.RuleTemplateID, in.RuleTemplateVersion, nullIfZero(in.ScheduleID),
 		srcJSON, workflowID, in.BatchID, in.StageRowID,
+		int16(decision.Band), decision.Source, decision.Reason,
 	).Scan(&jobID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existed = true

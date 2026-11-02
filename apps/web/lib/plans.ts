@@ -18,7 +18,11 @@ export type PlanStep = {
   position?: { x: number; y: number } | null;
   /** Version of the output this step provides to its dependents ("1" by default). */
   dependency_version?: string | null;
+  /** External prerequisites: keys other packages or plans provide (P4). */
+  requires?: { key: string; version: string }[];
 };
+
+export type CompletionPolicy = "execution" | "reconciled";
 
 export type Plan = {
   id: number;
@@ -33,6 +37,8 @@ export type Plan = {
   campaign_id: number;
   campaign_name?: string | null;
   environment?: string | null;
+  /** What a prerequisite needs before dependents start on it (P4). */
+  completion_policy?: CompletionPolicy;
 };
 
 export type PlanSummary = Plan & {
@@ -102,6 +108,31 @@ export type PlanDetail = {
   runs: PlanRun[];
   intakes: PlanIntake[];
   versions: { id: number; version: number; status: string }[];
+  /** External prerequisites of this version's steps, resolved now. */
+  requirements?: { step_key: string; key: string; version: string; outcome: string; reason: string; completion_id?: number | null; job_id?: number | null }[];
+  /** The evidence each run of the plan was dispatched on. */
+  claims?: import("./dependencies").Prerequisite[];
+};
+
+/** "customers@1, orders@2" ⇄ [{key, version}]; a key without @ is version 1. */
+export function formatRequires(refs?: { key: string; version: string }[]): string {
+  return (refs ?? []).map((r) => `${r.key}@${r.version}`).join(", ");
+}
+
+export function parseRequires(text: string): { key: string; version: string }[] {
+  return text
+    .split(/[,\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => {
+      const at = t.lastIndexOf("@");
+      return at > 0 ? { key: t.slice(0, at), version: t.slice(at + 1) || "1" } : { key: t, version: "1" };
+    });
+}
+
+export const POLICY_TEXT: Record<CompletionPolicy, string> = {
+  execution: "A successful execution",
+  reconciled: "A successful execution with a clean reconciliation"
 };
 
 /**

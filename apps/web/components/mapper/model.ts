@@ -15,13 +15,58 @@ export type Obj = Record<string, unknown>;
 
 export type LibraryRef = { module: string; version: string; function: string };
 
+export type CryptoOp = "encrypt" | "decrypt" | "tokenize" | "detokenize";
+
+/**
+ * A field-level crypto operation bound to an organization data key
+ * (BL-005). As a pipeline step it takes the value so far; standalone it
+ * names its input with `$from` or `$fromResponse` + `path`. It runs only
+ * in the orchestrator when the call is sent, never in a preview.
+ */
+export type CryptoSpec = {
+  op: CryptoOp;
+  keyRef: string;
+  alg?: "aes-gcm";
+  format?: "token";
+  /** decrypt / detokenize: keep the plaintext in the recorded response. */
+  persistDecrypted?: boolean;
+  $from?: string;
+  $fromResponse?: string;
+  path?: string;
+};
+
 /** One transformation of a field pipeline (`$steps` item). */
 export type PipelineStep = {
   fn?: string;
   lib?: LibraryRef;
   args?: Record<string, unknown>;
   code?: string;
+  $crypto?: CryptoSpec;
 };
+
+export const CRYPTO_OPS: { op: CryptoOp; name: string; hint: string }[] = [
+  { op: "encrypt", name: "Encrypt", hint: "send a ciphertext" },
+  { op: "tokenize", name: "Tokenize", hint: "send a stable token" },
+  { op: "decrypt", name: "Decrypt", hint: "ciphertext → value" },
+  { op: "detokenize", name: "Detokenize", hint: "token → value" }
+];
+
+const CRYPTO_VERB: Record<CryptoOp, string> = { encrypt: "encrypted", decrypt: "decrypted", tokenize: "tokenized", detokenize: "detokenized" };
+
+/** What previews and job records show instead of a protected value. */
+export function cryptoPlaceholder(spec: Pick<CryptoSpec, "op" | "keyRef">): string {
+  return `<${CRYPTO_VERB[spec.op] ?? spec.op} with ${spec.keyRef || "?"}>`;
+}
+
+export function isCryptoNode(node: unknown): node is { $crypto: CryptoSpec } {
+  return isObj(node) && isObj(node.$crypto);
+}
+
+/** The spec without its input keys (as a pipeline step carries it). */
+export function cryptoStepSpec(spec: CryptoSpec): CryptoSpec {
+  const { $from: _f, $fromResponse: _r, path: _p, ...rest } = spec;
+  return rest as CryptoSpec;
+}
 
 export type SourceField = { name: string; type: string };
 
@@ -325,6 +370,12 @@ function lookupBody(input: LookupInput): Obj {
 export function inputOf(node: unknown): FieldInput {
   if (!isObj(node)) return { kind: "literal", value: node };
   if ("$lookup" in node) return lookupOf(node.$lookup);
+  if (isCryptoNode(node)) {
+    const c = node.$crypto;
+    if (typeof c.$from === "string") return { kind: "field", fields: [c.$from] };
+    if (typeof c.$fromResponse === "string") return { kind: "response", step: c.$fromResponse, path: String(c.path ?? "$") };
+    return { kind: "none" };
+  }
   if (typeof node.$from === "string") return { kind: "field", fields: [node.$from] };
   if (Array.isArray(node.$from)) return { kind: "field", fields: node.$from.filter((f): f is string => typeof f === "string") };
   if (typeof node.$fromResponse === "string") return { kind: "response", step: node.$fromResponse, path: String(node.path ?? "$") };
@@ -335,7 +386,28 @@ export function inputOf(node: unknown): FieldInput {
 }
 
 export function stepsOf(node: unknown): PipelineStep[] {
+  // A standalone $crypto value shows as its input plus one Protect step.
+  if (isCryptoNode(node)) return [{ $crypto: cryptoStepSpec(node.$crypto) }];
   return isObj(node) && Array.isArray(node.$steps) ? (node.$steps as PipelineStep[]) : [];
+}
+
+/** The input keys a standalone $crypto value takes, or null if it cannot. */
+function cryptoInputKeys(input: FieldInput): Partial<CryptoSpec> | null {
+  if (input.kind === "field" && input.fields.length === 1) return { $from: input.fields[0] };
+  if (input.kind === "response") return { $fromResponse: input.step, path: input.path };
+  return null;
+}
+
+/**
+ * Protect a path, query or header value with a data key (standalone
+ * `$crypto`), change how, or (with `undefined`) remove the protection.
+ */
+export function withCrypto(node: unknown, crypto: CryptoSpec | undefined): unknown {
+  const input = inputOf(node);
+  if (!crypto) return isCryptoNode(node) ? nodeFor(input) : node;
+  const keys = cryptoInputKeys(input);
+  if (!keys) return node;
+  return { $crypto: { ...cryptoStepSpec(crypto), ...keys } };
 }
 
 export function nodeFor(input: FieldInput): unknown {
@@ -357,6 +429,10 @@ export function nodeFor(input: FieldInput): unknown {
 
 /** Replace a node's input, keeping its steps. */
 export function withInput(node: unknown, input: FieldInput): unknown {
+  if (isCryptoNode(node)) {
+    const keys = cryptoInputKeys(input);
+    if (keys) return { $crypto: { ...cryptoStepSpec(node.$crypto), ...keys } };
+  }
   const steps = stepsOf(node);
   const base = nodeFor(input) as Obj;
   if (steps.length === 0 || !(input.kind === "field" || input.kind === "response" || input.kind === "lookup" || input.kind === "none")) return base;
@@ -365,6 +441,8 @@ export function withInput(node: unknown, input: FieldInput): unknown {
 
 /** Set a node's steps; with none left the plain input remains. */
 export function withSteps(node: unknown, steps: PipelineStep[]): unknown {
+  // A standalone $crypto value becomes the equivalent pipeline when edited.
+  if (isCryptoNode(node)) node = nodeFor(inputOf(node));
   const base: Obj = isObj(node) ? { ...node } : { $literal: node };
   if (steps.length === 0) {
     delete base.$steps;
@@ -426,7 +504,8 @@ function paramRows(kind: TargetKind, params: unknown): FieldRow[] {
       path: [key],
       label,
       input: typeof first === "string" ? { kind: "literal", value: first } : inputOf(first),
-      steps: [],
+      // A protected value shows its Protect step (edited in the Field panel).
+      steps: isCryptoNode(first) ? stepsOf(first) : [],
       canHaveSteps: false,
       node: expr
     } satisfies FieldRow;
@@ -510,6 +589,34 @@ export function moveStep(steps: PipelineStep[], from: number, to: number): Pipel
   const [s] = out.splice(from, 1);
   out.splice(to, 0, s);
   return out;
+}
+
+/**
+ * Add a step to a pipeline: a Protect step always goes (or stays) last,
+ * and a second one replaces the first.
+ */
+export function appendStep(steps: PipelineStep[], step: PipelineStep): PipelineStep[] {
+  const plain = steps.filter((s) => !s.$crypto);
+  const crypto = steps.filter((s) => s.$crypto);
+  if (step.$crypto) return [...plain, step];
+  return [...plain, step, ...crypto];
+}
+
+/** Data keys referenced anywhere in a template. */
+export function cryptoKeyRefs(tpl: TemplateJson): string[] {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (!isObj(v)) return;
+    if ("$literal" in v) return;
+    if (isObj(v.$crypto) && typeof v.$crypto.keyRef === "string") out.add(v.$crypto.keyRef);
+    Object.values(v).forEach(walk);
+  };
+  calls(tpl).forEach((c) => {
+    walk(c.mapping);
+    walk(c.destination);
+  });
+  return [...out].sort();
 }
 
 /** Library modules referenced anywhere in a template. */
@@ -799,6 +906,8 @@ export function templateProblems(tpl: TemplateJson): string[] {
       row.steps.forEach((s, j) => {
         if (s.fn === "python" && !(s.code ?? "").trim()) out.push(`${row.label}: step ${j + 1} (Python) has no code.`);
         if (s.lib && !(s.lib.module && s.lib.version && s.lib.function)) out.push(`${row.label}: step ${j + 1} does not name a library function.`);
+        if (s.$crypto && !s.$crypto.keyRef) out.push(`${row.label}: step ${j + 1} (Protect) has no data key.`);
+        if (s.$crypto && j !== row.steps.length - 1) out.push(`${row.label}: the Protect step must be the last step.`);
       });
     }
   });
@@ -816,13 +925,18 @@ export function applySampleColumns(tpl: TemplateJson, columns: SourceField[], ty
 }
 
 /** What kind of step this is, for labels and colours. */
-export function stepKind(step: PipelineStep): "builtin" | "python" | "library" {
+export function stepKind(step: PipelineStep): "builtin" | "python" | "library" | "crypto" {
+  if (step.$crypto) return "crypto";
   if (step.lib) return "library";
   return step.fn === "python" ? "python" : "builtin";
 }
 
 /** A short name for a step: the library function, "Python", or the builtin's name. */
 export function stepName(step: PipelineStep, builtinName?: (fn: string) => string | undefined): string {
+  if (step.$crypto) {
+    const op = CRYPTO_OPS.find((o) => o.op === step.$crypto!.op)?.name ?? step.$crypto.op;
+    return `${op} · ${step.$crypto.keyRef || "no key"}`;
+  }
   if (step.lib) return step.lib.function;
   if (step.fn === "python") return "Python";
   const fn = step.fn ?? "";

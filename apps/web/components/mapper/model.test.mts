@@ -6,7 +6,14 @@ import { test } from "node:test";
 
 import {
   addCall,
+  appendStep,
   authBlock,
+  cryptoKeyRefs,
+  cryptoPlaceholder,
+  stepKind,
+  stepName,
+  stepsOf,
+  withCrypto,
   authProblems,
   bodyKeyProblem,
   callName,
@@ -252,4 +259,73 @@ test("an AI suggestion replaces mappings but keeps destination settings (DEF-014
   assert.deepEqual(d.quota, { key: "crs-prod", requestsPerSecond: 25 });
   assert.deepEqual(next.source.schema!.map((f) => f.name), ["phone", "email"]);
   assert.deepEqual(next.unknownTopLevel, [1, 2, 3]);
+});
+
+/* ------------------------------------------------- $crypto (BL-005) */
+
+test("the crypto golden fixture loads and saves unchanged", () => {
+  const tpl = fixture("golden_crypto.json");
+  const before = clone(tpl);
+  const rows = fieldRows(calls(tpl)[0]);
+  const aadhaar = rows.find((r) => r.label === "aadhaar")!;
+  assert.deepEqual(aadhaar.input, { kind: "field", fields: ["aadhaar"] });
+  assert.deepEqual(aadhaar.steps, [{ $crypto: { op: "encrypt", keyRef: "pii-field-key", alg: "aes-gcm" } }]);
+  assert.equal(aadhaar.canHaveSteps, true);
+  const mrn = rows.find((r) => r.label === "mrn")!;
+  assert.deepEqual(mrn.steps.map(stepKind), ["builtin", "crypto"]);
+  assert.equal(stepName(mrn.steps[1]), "Tokenize · mrn-vault");
+  const link = fieldRows(calls(tpl)[1]);
+  const account = link.find((r) => r.label === "{accountId}")!;
+  assert.deepEqual(account.input, { kind: "response", step: "register", path: "$.encryptedId" });
+  assert.equal(account.steps[0].$crypto?.op, "decrypt");
+  assert.deepEqual(templateProblems(tpl), []);
+  assert.deepEqual(cryptoKeyRefs(tpl), ["mrn-vault", "partner-wrap", "pii-field-key"]);
+  assert.deepEqual(tpl, before, "reading never changes the template");
+});
+
+test("editing a standalone crypto value keeps the protection", () => {
+  const node = { $crypto: { op: "encrypt", keyRef: "k", $from: "aadhaar" } };
+  assert.deepEqual(withInput(node, { kind: "field", fields: ["pan"] }), { $crypto: { op: "encrypt", keyRef: "k", $from: "pan" } });
+  assert.deepEqual(withInput(node, { kind: "response", step: "a", path: "$.c" }), {
+    $crypto: { op: "encrypt", keyRef: "k", $fromResponse: "a", path: "$.c" }
+  });
+  // Adding a step turns it into the equivalent pipeline, Protect last.
+  const steps = appendStep(stepsOf(node), { fn: "builtin.trim" });
+  assert.deepEqual(steps, [{ fn: "builtin.trim" }, { $crypto: { op: "encrypt", keyRef: "k" } }]);
+  let tpl = { source: { type: "csv", schema: [{ name: "aadhaar", type: "string" }] }, mapping: { payload: { a: node } }, destination: { type: "http", method: "POST", url: "https://x" } } as TemplateJson;
+  const row = fieldRows(calls(tpl)[0])[0];
+  tpl = updateRowSteps(tpl, 0, row, steps);
+  assert.deepEqual(tpl.mapping!.payload.a, { $from: "aadhaar", $steps: steps });
+  // Removing the last step leaves the plain input.
+  const plain = updateRowSteps(tpl, 0, fieldRows(calls(tpl)[0])[0], []);
+  assert.deepEqual(plain.mapping!.payload.a, { $from: "aadhaar" });
+});
+
+test("Protect steps go last and replace each other", () => {
+  const enc = { $crypto: { op: "encrypt" as const, keyRef: "k" } };
+  const tok = { $crypto: { op: "tokenize" as const, keyRef: "v" } };
+  assert.deepEqual(appendStep([{ fn: "builtin.trim" }, enc], { fn: "builtin.uppercase" }), [{ fn: "builtin.trim" }, { fn: "builtin.uppercase" }, enc]);
+  assert.deepEqual(appendStep([{ fn: "builtin.trim" }, enc], tok), [{ fn: "builtin.trim" }, tok]);
+});
+
+test("path, query and header values are protected in place", () => {
+  const plain = { $fromResponse: "register", path: "$.encryptedId" };
+  const spec = { op: "decrypt" as const, keyRef: "partner-wrap", persistDecrypted: true };
+  const node = withCrypto(plain, spec);
+  assert.deepEqual(node, { $crypto: { ...spec, $fromResponse: "register", path: "$.encryptedId" } });
+  assert.deepEqual(withCrypto(node, { op: "decrypt", keyRef: "other" }), { $crypto: { op: "decrypt", keyRef: "other", $fromResponse: "register", path: "$.encryptedId" } });
+  assert.deepEqual(withCrypto(node, undefined), plain);
+  assert.deepEqual(withCrypto({ $literal: "x" }, spec), { $literal: "x" }, "a fixed value cannot be protected");
+});
+
+test("problems name a Protect step without a key or not last", () => {
+  const tpl = {
+    source: { type: "csv", schema: [{ name: "a", type: "string" }] },
+    mapping: { payload: { a: { $from: "a", $steps: [{ $crypto: { op: "encrypt", keyRef: "" } }, { fn: "builtin.trim" }] } } },
+    destination: { type: "http", method: "POST", url: "https://x" }
+  } as TemplateJson;
+  const problems = templateProblems(tpl);
+  assert.ok(problems.some((p) => p.includes("has no data key")), problems.join("; "));
+  assert.ok(problems.some((p) => p.includes("must be the last step")), problems.join("; "));
+  assert.equal(cryptoPlaceholder({ op: "tokenize", keyRef: "mrn-vault" }), "<tokenized with mrn-vault>");
 });

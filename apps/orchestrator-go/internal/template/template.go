@@ -226,9 +226,9 @@ func (rt *RuleTemplate) IdentityStep() *Step {
 
 // RenderVerify resolves a verification request like a destination.
 func RenderVerify(v ReconcileVerify, ctx *Context) (Rendered, error) {
-	return RenderDestination(Destination{
+	return renderWithoutCrypto(Destination{
 		URL: v.URL, PathParams: v.PathParams, QueryParams: v.QueryParams, Headers: v.Headers,
-	}, ctx)
+	}, ctx, "reconciliation.verify")
 }
 
 // ResolveValue resolves a value expression to a string. ok is false when a

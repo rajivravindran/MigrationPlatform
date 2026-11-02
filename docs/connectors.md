@@ -99,6 +99,54 @@ Config:
 }
 ```
 
+### Intake priority (BL-007)
+
+Every file or package a watched prefix or SFTP path picks up gets a
+priority band: **P0** (starts first), **P1** (the default) or **P2**
+(starts last). The band is decided once, when the job or package is
+recorded, from the first of these that applies:
+
+1. the schedule's `priority` (see [scheduling](scheduling.md#intake-priority-and-the-admission-queue-bl-007));
+2. the connector's `priority` (one band for everything it picks up);
+3. the connector's `priority_rules`, first match wins;
+4. the object's user metadata `priority` (`x-amz-meta-priority: P0`) or,
+   failing that, an object tag `priority` (object store only; staged SFTP
+   files carry no metadata);
+5. otherwise **P1**.
+
+```json
+{
+  "bucket":"migration",
+  "prefix":"orgs/1/incoming/",
+  "glob":"*",
+  "sort":"mtime",
+  "priority_rules":[
+    { "pattern":"*.vip.csv", "priority":"P0" },
+    { "pattern":"orgs/1/incoming/bulk/*", "priority":"P2" }
+  ]
+}
+```
+
+- `priority` and each rule's `priority` accept `"P0"`/`"P1"`/`"P2"` or
+  `0`/`1`/`2`. The API rejects anything else (`400`), and rejects these
+  keys on connectors that are not watched.
+- A rule's `pattern` is a Go `path.Match` glob, tried against the file name
+  and then the full key (the remote path for SFTP), like `glob`. At most
+  100 rules.
+- An unreadable metadata lookup fails the start activity, which Temporal
+  retries; the file is never recorded at the default band by accident.
+  A setting changed outside the API that does not parse is logged and
+  ignored, and the default decides.
+- The job or package records `priority`, `priority_source` (`schedule`,
+  `connector`, `pattern`, `metadata`, `default`) and `priority_reason` (in
+  words). Stage jobs of a package take the package's band (`package`).
+  A recorded band never changes; a database trigger refuses updates.
+
+Within one schedule fire, new files and packages start highest band first,
+in `sort` order within a band. Across fires and sources, which waiting job
+runs next is decided by the admission queue
+([scheduling](scheduling.md#intake-priority-and-the-admission-queue-bl-007)).
+
 ### Batch archives (P2 + P4a)
 
 Archive at the watched prefix must contain root-level `manifest.json`:

@@ -111,6 +111,7 @@ func runRows(t *testing.T, tpl template.RuleTemplate, rows []connectors.Row, rec
 	env.SetTestTimeout(30 * time.Second)
 	stub := &stubActivities{tpl: tpl, rows: rows}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(rec.CallEndpoint, activities.RegisterOptions("CallEndpoint"))

@@ -98,15 +98,23 @@ type Prerequisite struct {
 	// do not satisfy Version. Reported so a waiting run says why an existing
 	// completion does not count.
 	CompletedOtherVersions []string
+	// Note explains a wait that is not simply "no run yet": evidence awaiting
+	// reconciliation, an external requirement nothing has provided, a
+	// completion at another version (cross-package gating, ADR 0008).
+	Note string
 }
 
 // label names the prerequisite in a reason, with its version when that
 // explains the wait.
 func (p Prerequisite) label() string {
-	if len(p.CompletedOtherVersions) == 0 {
-		return p.Step
+	l := p.Step
+	if len(p.CompletedOtherVersions) > 0 {
+		l = fmt.Sprintf("%s version %s (completed only at version %s)", p.Step, p.Version, strings.Join(p.CompletedOtherVersions, ", "))
 	}
-	return fmt.Sprintf("%s version %s (completed only at version %s)", p.Step, p.Version, strings.Join(p.CompletedOtherVersions, ", "))
+	if p.Note != "" {
+		l += " (" + p.Note + ")"
+	}
+	return l
 }
 
 // GateDecision is whether a waiting run may start.

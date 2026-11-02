@@ -4,19 +4,19 @@ import { clsx } from "clsx";
 
 import { stepKind, type PipelineStep } from "./model";
 
-export type StepTone = "builtin" | "python" | "library";
+export type StepTone = "builtin" | "python" | "library" | "crypto";
 
-/** FX for a built-in, PY for anything that runs Python. */
+/** FX for a built-in, PY for anything that runs Python, KEY for a Protect (data key) step. */
 export function StepTag({ step, kind }: { step?: PipelineStep; kind?: StepTone }) {
   const k = kind ?? (step ? stepKind(step) : "builtin");
   return (
     <span
       className={clsx(
         "rounded px-1.5 py-px font-mono text-[10px] font-bold tracking-wider",
-        k === "builtin" ? "bg-brand-100 text-brand-800" : "bg-violet-200 text-violet-900"
+        k === "builtin" ? "bg-brand-100 text-brand-800" : k === "crypto" ? "bg-amber-200 text-amber-900" : "bg-violet-200 text-violet-900"
       )}
     >
-      {k === "builtin" ? "FX" : "PY"}
+      {k === "builtin" ? "FX" : k === "crypto" ? "KEY" : "PY"}
     </span>
   );
 }
@@ -25,7 +25,7 @@ export function StepTag({ step, kind }: { step?: PipelineStep; kind?: StepTone }
 export function stepSurface(kind: StepTone, selected = false) {
   return clsx(
     "rounded-lg border text-left",
-    kind === "builtin" ? "border-brand-200 bg-brand-50" : "border-violet-300 bg-violet-50",
+    kind === "builtin" ? "border-brand-200 bg-brand-50" : kind === "crypto" ? "border-amber-300 bg-amber-50" : "border-violet-300 bg-violet-50",
     selected && "outline outline-2 outline-offset-1 outline-brand-500"
   );
 }

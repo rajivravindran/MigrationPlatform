@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/metrics"
+	"github.com/migration-platform/orchestrator/internal/priority"
 	"github.com/migration-platform/orchestrator/internal/security"
 )
 
@@ -433,6 +434,12 @@ type StartWatchObjectJobInput struct {
 	// The source registry records the content version so reads can be bound
 	// to it; identity hashing keeps using ETag.
 	ContentETag string `json:"contentEtag,omitempty"`
+	// Priority is the band the schedule, connector or filename rules
+	// decided for this object (BL-007), or nil when none applied: then the
+	// object's metadata and tags decide when HasObjectMetadata (object
+	// store sources), else the default band.
+	Priority          *priority.Decision `json:"priority,omitempty"`
+	HasObjectMetadata bool               `json:"hasObjectMetadata,omitempty"`
 }
 
 type StartWatchObjectJobOutput struct {
@@ -445,6 +452,8 @@ type StartWatchObjectJobOutput struct {
 	// (DEF-016). Zero from workers that predate it.
 	RuleTemplateID      int64 `json:"ruleTemplateId,omitempty"`
 	RuleTemplateVersion int32 `json:"ruleTemplateVersion,omitempty"`
+	// Priority is the band the job was admitted with and why (BL-007).
+	Priority priority.Decision `json:"priority"`
 }
 
 // WatchWorkflowID is the legacy workflow id for a watched object: it names
@@ -533,21 +542,31 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 	if err != nil {
 		return StartWatchObjectJobOutput{}, err
 	}
+	// The band is decided once, here, and recorded with the job (BL-007).
+	decision, err := decideIntakePriority(ctx, in.Priority, in.Bucket, in.Key, in.HasObjectMetadata)
+	if err != nil {
+		return StartWatchObjectJobOutput{}, fmt.Errorf("decide priority: %w", err)
+	}
 
 	var jobID int64
 	existed := false
 	err = tx.QueryRow(ctx, `
-			INSERT INTO jobs (org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status, temporal_workflow_id, started_at)
-			VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now())
+			INSERT INTO jobs (org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status, temporal_workflow_id, started_at,
+			                  priority, priority_source, priority_reason)
+			VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7, $8, $9)
 			ON CONFLICT (temporal_workflow_id) DO NOTHING
 			RETURNING id`,
-		in.OrgID, tplID, tplVer, in.ScheduleID, srcJSON, workflowID,
+		in.OrgID, tplID, tplVer, in.ScheduleID, srcJSON, workflowID, int16(decision.Band), decision.Source, decision.Reason,
 	).Scan(&jobID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existed = true
-		// A redelivery keeps the binding the job was created with.
-		err = tx.QueryRow(ctx, `SELECT id, rule_template_id, rule_template_version FROM jobs WHERE temporal_workflow_id = $1`,
-			workflowID).Scan(&jobID, &tplID, &tplVer)
+		// A redelivery keeps the binding and the priority the job was
+		// created with.
+		var band int16
+		var src, reason *string
+		err = tx.QueryRow(ctx, `SELECT id, rule_template_id, rule_template_version, priority, priority_source, priority_reason FROM jobs WHERE temporal_workflow_id = $1`,
+			workflowID).Scan(&jobID, &tplID, &tplVer, &band, &src, &reason)
+		decision = priority.Decision{Band: priority.Band(band), Source: deref(src), Reason: deref(reason)}
 	}
 	if err != nil {
 		return StartWatchObjectJobOutput{}, fmt.Errorf("insert job: %w", err)
@@ -572,7 +591,14 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 		return StartWatchObjectJobOutput{}, err
 	}
 	return StartWatchObjectJobOutput{JobID: jobID, WorkflowID: workflowID, Created: !existed, SourceID: sourceID,
-		RuleTemplateID: tplID, RuleTemplateVersion: tplVer}, nil
+		RuleTemplateID: tplID, RuleTemplateVersion: tplVer, Priority: decision}, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // MarkJobRunningInput marks a pending watch job as running after child start.

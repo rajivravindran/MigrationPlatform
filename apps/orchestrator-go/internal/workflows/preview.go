@@ -10,6 +10,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/migration-platform/orchestrator/internal/fieldcrypto"
 	"github.com/migration-platform/orchestrator/internal/template"
 )
 
@@ -64,6 +65,10 @@ type StepPreview struct {
 	// NotReached is set when an earlier step failed and stops the chain, so
 	// a job would never send this request.
 	NotReached string `json:"not_reached,omitempty"`
+
+	// pendingCrypto are pipeline $crypto steps whose placeholder is written
+	// once the Python tier has evaluated the payload.
+	pendingCrypto []template.CryptoSlot
 }
 
 // Placeholder marks a value that could not be computed because the step it
@@ -250,6 +255,7 @@ func evaluateRows(ctx workflow.Context, tpl template.RuleTemplate, rows []evalRo
 		for k, ref := range refs {
 			sp := &out[ref.row].Steps[ref.step]
 			sp.Payload = res[k].Payload
+			template.ApplyPreviewCrypto(sp.Payload, sp.pendingCrypto)
 			sp.Traces = res[k].Traces
 			for _, e := range res[k].Errors {
 				sp.Errors = append(sp.Errors, FieldError{Kind: "python", Location: e.Location, Error: e.Error})
@@ -300,6 +306,7 @@ func renderPreviewStep(step template.Step, rctx *template.Context, fixtures map[
 		return !hasFixture
 	}
 
+	rctx.TakeCrypto()
 	if tplPayload := step.PayloadTemplate(); tplPayload != nil {
 		subst, ph := substituteMissing(tplPayload, "", missing)
 		sp.Placeholders = append(sp.Placeholders, ph...)
@@ -314,7 +321,15 @@ func renderPreviewStep(step template.Step, rctx *template.Context, fixtures map[
 			}
 			payload[k] = rendered[k]
 		}
-		sp.Payload = payload
+		// A pipeline ending in $crypto: its earlier steps still run (and
+		// trace) in the Python tier; the value it sends is a placeholder.
+		// Crypto never runs in a preview.
+		slots := rctx.TakeCrypto()
+		for _, s := range slots {
+			sp.Placeholders = append(sp.Placeholders, Placeholder{Location: s.Location, Text: s.Placeholder()})
+		}
+		sp.Payload = template.DisplayPayload(payload, slots)
+		sp.pendingCrypto = template.PendingCrypto(slots)
 	}
 
 	dest := step.Destination
@@ -366,13 +381,22 @@ func substituteMissing(v any, loc string, missing func(string) bool) (any, []Pla
 		case map[string]any:
 			if body, ok := x[template.LookupKey]; ok {
 				// A preview never reads the business-key map: a parent
-				// reference is a labelled placeholder (ADR 0009).
+				// reference (with any steps on it, a trailing $crypto step
+				// included) is a labelled placeholder (ADR 0009).
 				entity := ""
 				if m, ok := body.(map[string]any); ok {
 					entity, _ = m["entity"].(string)
 				}
 				text := LookupPlaceholderText(entity)
 				out = append(out, Placeholder{Location: at, Step: template.LookupKey, Path: entity, Text: text})
+				return map[string]any{"$literal": text}
+			}
+			if spec, ok := x[template.CryptoKey].(map[string]any); ok {
+				// Crypto never runs in a preview: a labelled placeholder.
+				op, _ := spec["op"].(string)
+				key, _ := spec["keyRef"].(string)
+				text := fieldcrypto.Placeholder(op, key)
+				out = append(out, Placeholder{Location: at, Text: text})
 				return map[string]any{"$literal": text}
 			}
 			if step, ok := x["$fromResponse"].(string); ok {
@@ -385,6 +409,11 @@ func substituteMissing(v any, loc string, missing func(string) bool) (any, []Pla
 				return map[string]any{"$literal": text}
 			}
 			if _, ok := x["$py"]; ok {
+				return x
+			}
+			if _, ok := x[template.StepsKey]; ok {
+				// Pipeline steps are not value expressions (a trailing
+				// $crypto step is the renderer's to handle).
 				return x
 			}
 			cp := make(map[string]any, len(x))

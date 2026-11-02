@@ -78,8 +78,31 @@ const JOB_STATUS: Record<string, { label: string; tone: ChipTone }> = {
   paused: { label: "Paused", tone: "warn" },
   succeeded: { label: "Succeeded", tone: "ok" },
   failed: { label: "Failed", tone: "fail" },
-  cancelled: { label: "Cancelled", tone: "neutral" }
+  cancelled: { label: "Cancelled", tone: "neutral" },
+  queued: { label: "Queued", tone: "neutral" }
 };
+
+/** The status to show: a job waiting in the admission queue shows "Queued". */
+export function displayStatus(job: { status: string; queue_state?: string | null; queued?: boolean }): string {
+  const active = job.status === "pending" || job.status === "running" || job.status === "paused";
+  return active && (job.queued || job.queue_state === "queued") ? "queued" : job.status;
+}
+
+const BAND_STYLE: Record<string, string> = {
+  P0: "border-brand-300 bg-brand-50 text-brand-700",
+  P1: "border-slate-300 bg-slate-50 text-slate-700",
+  P2: "border-slate-200 bg-white text-slate-500"
+};
+
+/** Intake priority band (BL-007). The label carries the meaning; colour only supports it. */
+export function PriorityBadge({ band, title }: { band?: string | null; title?: string }) {
+  const b = band ?? "P1";
+  return (
+    <span className={clsx("inline-flex shrink-0 items-center rounded border px-1.5 text-[11px] font-semibold leading-[18px]", BAND_STYLE[b] ?? BAND_STYLE.P1)} title={title} data-testid="priority-badge">
+      {b}
+    </span>
+  );
+}
 
 export function JobStatusChip({ status, suffix }: { status: string; suffix?: string }) {
   const s = JOB_STATUS[status] ?? { label: status, tone: "neutral" as const };

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/migration-platform/orchestrator/internal/activities"
 	"github.com/migration-platform/orchestrator/internal/batch"
 	"github.com/migration-platform/orchestrator/internal/connectors"
+	"github.com/migration-platform/orchestrator/internal/priority"
 )
 
 // WatchPrefixWorkflowInput is fired by Temporal Schedules bound to a
@@ -37,6 +39,13 @@ type WatchPrefixWorkflowInput struct {
 // created with (the template's active version, DEF-016) instead of the
 // schedule's own. Histories recorded before it keep the schedule's binding.
 const watchActiveTemplateChange = "watch-active-template-version"
+
+// watchIntakePriorityChange gates, via workflow.GetVersion, intake
+// priorities (BL-007): loading the schedule's and connector's priority
+// policy, deciding each new object's band, starting a fire's new objects
+// highest band first and recording the band on the job or package.
+// Histories recorded before it start in list order at the default band.
+const watchIntakePriorityChange = "watch-intake-priority"
 
 type WatchPrefixWorkflowResult struct {
 	Listed  int `json:"listed"`
@@ -124,6 +133,26 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 	// activities.SeenObjects for the policy.
 	seen := activities.SeenObjects(conn.Config, in.ScheduleID)
 
+	// Intake priority (BL-007): the schedule's and connector's settings
+	// decide a band here; objects they leave undecided get their band from
+	// their metadata (object store only) or the default, in the start
+	// activity. SFTP files are staged copies without metadata.
+	intakePriority := workflow.GetVersion(ctx, watchIntakePriorityChange, workflow.DefaultVersion, 1) >= 1
+	var policy *priority.Policy
+	hasObjectMetadata := !stageFromSFTP
+	if intakePriority {
+		var pol activities.LoadIntakePolicyOutput
+		if err := workflow.ExecuteActivity(ctx, "LoadIntakePolicy", activities.LoadIntakePolicyInput{
+			OrgID: in.OrgID, ScheduleID: in.ScheduleID, ConnectorID: in.ConnectorID,
+		}).Get(ctx, &pol); err != nil {
+			return result, fmt.Errorf("load intake policy: %w", err)
+		}
+		if pol.Warning != "" {
+			log.Warn("connector priority settings ignored", "connectorId", in.ConnectorID, "reason", pol.Warning)
+		}
+		policy = &pol.Policy
+	}
+
 	type workItem struct {
 		remoteKey string // cursor key (remote path or object key)
 		bucket    string
@@ -133,6 +162,10 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 		// contentETag is the staged object's own ETag when etag is a
 		// fingerprint; empty when etag already is the content version.
 		contentETag string
+		// decided is the band the settings chose (nil: metadata or the
+		// default decides); band orders this fire's starts.
+		decided *priority.Decision
+		band    priority.Band
 	}
 
 	var newObjs []workItem
@@ -153,6 +186,13 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 			key:       obj.Key,
 			etag:      obj.ETag,
 			size:      obj.Size,
+			band:      priority.Default,
+		}
+		if policy != nil {
+			if d, ok := priority.Decide(*policy, path.Base(obj.Key), obj.Key); ok {
+				d := d
+				item.decided, item.band = &d, d.Band
+			}
 		}
 		if stageFromSFTP {
 			var staged activities.StageSftpObjectOutput
@@ -177,6 +217,17 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 		}
 		newObjs = append(newObjs, item)
 	}
+	if intakePriority {
+		// Within one fire, start the highest band first; list order
+		// (lexical or mtime) holds within a band. Objects whose band only
+		// their metadata decides sort at the default band here; the
+		// admission gate orders them by their recorded band afterwards.
+		byBand := func(items []workItem) {
+			sort.SliceStable(items, func(i, j int) bool { return items[i].band < items[j].band })
+		}
+		byBand(newArchives)
+		byBand(newObjs)
+	}
 
 	advanced := map[string]string{}
 	for _, obj := range newArchives {
@@ -194,6 +245,7 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 		err := workflow.ExecuteActivity(ctx, "StartBatch", activities.StartBatchInput{
 			OrgID: in.OrgID, ScheduleID: in.ScheduleID, ConnectorID: in.ConnectorID,
 			Bucket: obj.bucket, Key: obj.key, ETag: obj.etag, Size: obj.size, ScheduledTime: scheduled,
+			Priority: obj.decided, HasObjectMetadata: hasObjectMetadata && intakePriority,
 		}).Get(ctx, &started)
 		if err != nil {
 			log.Error("StartBatch failed", "key", obj.remoteKey, "err", err)
@@ -273,6 +325,7 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 			ConnectorID: in.ConnectorID, Bucket: obj.bucket,
 			Key: obj.key, ETag: obj.etag, Size: obj.size, ScheduledTime: scheduled,
 			ContentETag: obj.contentETag,
+			Priority:    obj.decided, HasObjectMetadata: hasObjectMetadata && intakePriority,
 		}).Get(ctx, &started)
 		if err != nil {
 			log.Error("StartWatchObjectJob failed", "key", obj.remoteKey, "err", err)

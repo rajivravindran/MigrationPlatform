@@ -181,6 +181,28 @@ blocked row is `missing` (nothing sent).
 - `bump_job_outcome_revision` (0027) is redefined in `0032` to count
   blocked rows; a later migration that redefines it must keep that case.
 
+## Interaction with `$crypto` (BL-005)
+
+- **Supported:** a field pipeline whose input is a `$lookup` and whose last
+  step is `$crypto` (the slot's input is the resolved parent value, e.g. a
+  ciphertext in the parent's confirmed receipt to decrypt, or the parent id
+  to tokenize). A blocked parent blocks the row before any crypto slot is
+  rendered.
+- **Refused on save, with a specific message** (`check_lookup_crypto_nesting`
+  in the API, before the schema): a standalone `$crypto` whose input is a
+  `$lookup` (its input stays `$from` or `$fromResponse`; use the pipeline
+  form), and a `$lookup` key built from `$crypto` (keys come from source
+  fields and literals). Path, query and header values cannot hold a
+  pipeline, so the designer drops protection when such a value is switched
+  to a parent lookup.
+- The identity step's receipt is scrubbed of decrypted values before the
+  ledger records it, so the business-key map and `field: "receipt"`
+  lookups never hold a decrypted value; key-conflict messages are scrubbed
+  too.
+- Templates with `$crypto` (BL-005) or `$steps` pipelines (DEF-017) do not
+  run in row chunks; their lookups are batched per ingest batch on the
+  per-row path.
+
 ## Alternatives considered
 
 - **Look the parent up at the destination per child** (a GET by business

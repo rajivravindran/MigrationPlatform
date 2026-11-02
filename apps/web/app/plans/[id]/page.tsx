@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ClaimChip, OutcomeChip } from "@/components/dependency/NodePanel";
 import { StageGraph, StageLegend, type GraphNode } from "@/components/dependency/StageGraph";
 import { FitPage, Pager, Panel } from "@/components/layout";
 import { Chip, Tabs, type ChipTone } from "@/components/ops";
@@ -24,10 +25,12 @@ import {
   type PlanRun
 } from "@/lib/plans";
 import { environmentLabel } from "@/lib/campaign";
+import { nodeHref, providerLabel } from "@/lib/dependencies";
+import { POLICY_TEXT } from "@/lib/plans";
 
 type Template = { id: number; template_key: string; name: string; version: number; schema_json?: { source?: { type?: string } } };
 
-type PlanTab = "progress" | "files" | "run" | "archives";
+type PlanTab = "progress" | "files" | "prerequisites" | "run" | "archives";
 
 const LIVE_STATES: StageState[] = ["pending", "waiting", "blocked", "running", "completed", "failed", "cancelled"];
 
@@ -90,6 +93,9 @@ export default function PlanPage() {
   const tabs: { id: PlanTab; label: string; count?: number }[] = [
     { id: "progress", label: "Progress" },
     { id: "files", label: "Files", count: data.runs.length },
+    ...((data.requirements?.length || data.claims?.length)
+      ? [{ id: "prerequisites" as const, label: "Prerequisites", count: data.requirements?.length ?? 0 }]
+      : []),
     ...(canRun ? [{ id: "run" as const, label: "Run a file" }] : []),
     ...(data.intakes.length ? [{ id: "archives" as const, label: "Archives received", count: data.intakes.length }] : [])
   ];
@@ -106,7 +112,8 @@ export default function PlanPage() {
               {plan.description ? <span className="block truncate">{plan.description}</span> : null}
               <span className="block text-sm" data-testid="plan-scope">
                 Campaign <span className="text-slate-800">{plan.campaign_name ?? "not recorded"}</span> · {environmentLabel(plan.environment)} · plan key{" "}
-                <code className="font-mono text-xs">{plan.plan_key}</code> (for manifest v2 <code className="font-mono text-xs">plan</code> references)
+                <code className="font-mono text-xs">{plan.plan_key}</code> (for manifest v2 <code className="font-mono text-xs">plan</code> references) · a prerequisite counts with{" "}
+                <span className="text-slate-800">{POLICY_TEXT[plan.completion_policy ?? "execution"].toLowerCase()}</span>
               </span>
             </>
           }
@@ -157,6 +164,7 @@ export default function PlanPage() {
             </p>
           </div>
         ) : null}
+        {view === "prerequisites" ? <PrerequisitesView detail={data} /> : null}
         {view === "files" ? <RunsTable runs={data.runs} onCancel={canRun ? (runId) => cancel.mutate(runId) : undefined} cancelling={cancel.isPending} /> : null}
         {view === "run" ? (
           plan.status === "published" ? (
@@ -168,6 +176,63 @@ export default function PlanPage() {
         {view === "archives" ? <IntakeList intakes={data.intakes} /> : null}
       </Panel>
     </FitPage>
+  );
+}
+
+/**
+ * External prerequisites of this plan version's steps (resolved now, under
+ * the plan's completion policy) and the evidence each run started on (P4).
+ */
+function PrerequisitesView({ detail }: { detail: PlanDetail }) {
+  const requirements = detail.requirements ?? [];
+  const claims = detail.claims ?? [];
+  const { ref, size } = useFitRows(45, 6);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(claims.length / size));
+  const current = Math.min(page, pages);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
+      <div className="shrink-0">
+        <h3 className="text-sm font-semibold text-slate-900">Required from other packages or plans (version {detail.plan.version})</h3>
+        {requirements.length === 0 ? (
+          <p className="text-sm text-slate-500">This version&rsquo;s steps require nothing outside the plan.</p>
+        ) : (
+          <ul className="mt-1 max-h-48 divide-y divide-slate-100 overflow-y-auto rounded border border-slate-200">
+            {requirements.map((r) => (
+              <li key={`${r.step_key}-${r.key}-${r.version}`} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <span className="w-32 shrink-0 truncate font-medium">{r.step_key}</span>
+                <Link className="w-36 shrink-0 truncate font-mono text-[13px] text-brand-700 hover:underline" href={nodeHref(r.key, r.version)}>{r.key}@{r.version}</Link>
+                <OutcomeChip outcome={r.outcome} />
+                {r.job_id ? <Link className="shrink-0 text-[13px] text-brand-700 hover:underline" href={`/jobs/${r.job_id}`}>Job #{r.job_id}</Link> : null}
+                <span className="min-w-0 truncate text-[12.5px] text-slate-500" title={r.reason}>{r.reason}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <h3 className="shrink-0 text-sm font-semibold text-slate-900">Evidence runs started on</h3>
+      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+        {claims.length === 0 ? (
+          <p className="text-sm text-slate-500">No run of this plan has started on a prerequisite yet.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {pageOf(claims, current, size).map((c) => (
+              <li key={c.id} className="flex h-[44px] items-center gap-3 text-sm">
+                <span className="w-20 shrink-0 text-slate-600">Run #{c.plan_run_id}</span>
+                <Link className="w-36 shrink-0 truncate font-mono text-[13px] text-brand-700 hover:underline" href={nodeHref(c.dependency_key, c.dependency_version)}>{c.dependency_key}@{c.dependency_version}</Link>
+                <ClaimChip state={c.state} />
+                <span className="min-w-0 truncate text-[12.5px] text-slate-600">
+                  {providerLabel(c.provider_key)}
+                  {c.provider_job_id ? <> · <Link className="text-brand-700 hover:underline" href={`/jobs/${c.provider_job_id}`}>Job #{c.provider_job_id}</Link></> : null}
+                  {" "}· revision {c.evidence_revision}{c.current_evidence_revision !== c.evidence_revision ? ` (now ${c.current_evidence_revision})` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {claims.length > size ? <Pager page={current} pageSize={size} total={claims.length} onPage={setPage} className="-mx-3" /> : null}
+    </div>
   );
 }
 
