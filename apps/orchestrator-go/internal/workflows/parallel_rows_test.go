@@ -269,7 +269,7 @@ func gateWorkflow(ctx workflow.Context, rows []connectors.Row, failAt int) (gate
 		return nil
 	}
 	result := &MigrationWorkflowResult{}
-	err := processIndependentRows(ctx, 9, twoStepTemplate(nil), rows, 2, result, gate)
+	err := processIndependentRows(ctx, 9, twoStepTemplate(nil), rows, 2, result, gate, rowRun{})
 	res.Processed = result.Processed
 	res.WaitedMin = workflow.Now(ctx).Sub(start).Minutes()
 	if err != nil {

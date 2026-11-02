@@ -74,6 +74,10 @@ type ProcessRowChunkOutput struct {
 	Processed  int64 `json:"processed"`
 	Failed     int64 `json:"failed"`
 	Unresolved int64 `json:"unresolved"`
+	// Blocked rows wait for a parent record ($lookup, ADR 0009); Skipped
+	// rows were already migrated (identity onDuplicate first_wins).
+	Blocked int64 `json:"blocked,omitempty"`
+	Skipped int64 `json:"skipped,omitempty"`
 	// Resumed rows had been settled by an earlier attempt of the same run
 	// and are counted from job_rows without being processed again.
 	Resumed int64 `json:"resumed,omitempty"`
@@ -90,6 +94,10 @@ func (o *ProcessRowChunkOutput) count(status string) {
 		o.Processed++
 	case "unresolved":
 		o.Unresolved++
+	case "blocked":
+		o.Blocked++
+	case "skipped":
+		o.Skipped++
 	default:
 		o.Failed++
 	}
@@ -105,6 +113,8 @@ type chunkEffects interface {
 	// settledRows returns the status of the given rows that already carry
 	// this run's row attempt id ("{run}:{row}").
 	settledRows(ctx context.Context, jobID int64, runID string, rows []int64) (map[int64]string, error)
+	// lookups reads the business-key map for parent references (ADR 0009).
+	lookups(ctx context.Context, jobID int64, refs []template.LookupRef, withReceipts bool) ([]ResolvedLookup, error)
 }
 
 type activityChunkEffects struct{ a *Activities }
@@ -123,6 +133,10 @@ func (e activityChunkEffects) persistOutcome(ctx context.Context, in PersistOutc
 
 func (e activityChunkEffects) settledRows(ctx context.Context, jobID int64, runID string, rows []int64) (map[int64]string, error) {
 	return settledRowsPG(ctx, e.a.d.DB, jobID, runID, rows)
+}
+
+func (e activityChunkEffects) lookups(ctx context.Context, jobID int64, refs []template.LookupRef, withReceipts bool) ([]ResolvedLookup, error) {
+	return e.a.keys.lookup(ctx, jobID, refs, withReceipts)
 }
 
 func settledRowsPG(ctx context.Context, db *pgxpool.Pool, jobID int64, runID string, rows []int64) (map[int64]string, error) {
@@ -249,6 +263,13 @@ func (a *Activities) runChunk(ctx context.Context, in ProcessRowChunkInput, run 
 	// Rows already started finish even when the activity is cancelled.
 	work := context.WithoutCancel(ctx)
 
+	// Parent references of every row still to run are read in one batch
+	// (ADR 0009); rows only re-read a miss of the template's own entity.
+	rel, err := newChunkRelations(ctx, fx, in, settled)
+	if err != nil {
+		return out, false, err
+	}
+
 	var (
 		mu       sync.Mutex
 		firstErr error
@@ -311,7 +332,7 @@ func (a *Activities) runChunk(ctx context.Context, in ProcessRowChunkInput, run 
 			defer wg.Done()
 			defer metrics.ChunkRowsInFlight.Dec()
 			defer a.releaseChunkSlot(sem)
-			status, err := processChunkRow(work, fx, in.JobID, &in.Template, steps, row, runID, callPrefix, policy)
+			status, err := processChunkRow(work, fx, in.JobID, &in.Template, steps, row, runID, callPrefix, policy, rel)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -498,9 +519,13 @@ func chunkEffectMayExist(err error) bool {
 type chunkStepOutcome struct {
 	failed     bool
 	unresolved bool
-	err        string
-	payload    map[string]any
-	response   json.RawMessage
+	// blocked: a parent record is not available; nothing was sent.
+	blocked bool
+	// skipped: the record was already migrated (first_wins); nothing sent.
+	skipped  bool
+	err      string
+	payload  map[string]any
+	response json.RawMessage
 }
 
 // processChunkRow is processOneRow (workflows) for a first run of a row.
@@ -515,21 +540,42 @@ func processChunkRow(
 	row connectors.Row,
 	runID, callPrefix string,
 	policy chunkRetry,
+	rel *chunkRelations,
 ) (string, error) {
 	multiStep := len(steps) > 1
 	rctx := template.NewContext(row.Data)
 	attemptID := fmt.Sprintf("%s:%d", runID, row.Index)
+	identity := rel.identityFor(row.Data)
+	if rel.enabled() {
+		values, err := rel.forRow(ctx, jobID, tpl, row.Data)
+		if err != nil {
+			return "", fmt.Errorf("resolve parent records of row %d: %w", row.Index, err)
+		}
+		rctx.SetLookups(values)
+	}
 
 	var last chunkStepOutcome
-	anyFailed, unresolved := false, false
+	anyFailed, unresolved, blocked, skipped := false, false, false, false
 	for i, step := range steps {
 		var err error
-		last, err = executeChunkStep(ctx, fx, jobID, row, i, step, multiStep, rctx, attemptID, callPrefix, policy)
+		var stepIdentity *RowIdentity
+		if rel.isIdentityStep(i) {
+			stepIdentity = identity
+		}
+		last, err = executeChunkStep(ctx, fx, jobID, row, i, step, multiStep, rctx, attemptID, callPrefix, policy, stepIdentity)
 		if err != nil {
 			return "", err
 		}
 		if last.unresolved {
 			unresolved = true
+			break
+		}
+		if last.blocked {
+			blocked = true
+			break
+		}
+		if last.skipped {
+			skipped = true
 			break
 		}
 		if last.failed {
@@ -540,13 +586,7 @@ func processChunkRow(
 		}
 	}
 
-	status := "succeeded"
-	switch {
-	case unresolved:
-		status = "unresolved"
-	case anyFailed:
-		status = "failed"
-	}
+	status := rowStatusOf(unresolved, blocked, anyFailed, skipped)
 	persistIn := PersistOutcomeInput{
 		JobID: jobID, RowIndex: row.Index, Status: status,
 		IdempotencyKey: ComputeIdempotencyKey(jobID, row.Index, "row", row.Data),
@@ -555,6 +595,8 @@ func processChunkRow(
 		Payload:        last.payload,
 		Response:       last.response,
 		LastError:      last.err,
+		Identity:       identity,
+		Links:          template.SortLinks(rctx.Used),
 	}
 	if err := policy.run(ctx, func(actx context.Context, _ int) error { return fx.persistOutcome(actx, persistIn) }); err != nil {
 		return "", fmt.Errorf("persist row %d outcome: %w", row.Index, err)
@@ -574,6 +616,7 @@ func executeChunkStep(
 	rctx *template.Context,
 	rowAttemptID, callPrefix string,
 	policy chunkRetry,
+	identity *RowIdentity,
 ) (chunkStepOutcome, error) {
 	out := chunkStepOutcome{}
 	persistStep := func(status, requestURL string, payload map[string]any, respStatus int, respBody json.RawMessage, msg string) error {
@@ -594,6 +637,8 @@ func executeChunkStep(
 	stop := func(status, msg, requestURL string, payload map[string]any, respStatus int, respBody json.RawMessage) (chunkStepOutcome, error) {
 		out.failed = status == "failed"
 		out.unresolved = status == "unresolved"
+		out.blocked = status == "blocked"
+		out.skipped = status == "skipped"
 		if multiStep {
 			out.err = fmt.Sprintf("step %q: %s", step.Name, msg)
 		} else {
@@ -608,7 +653,7 @@ func executeChunkStep(
 	if tplPayload := step.PayloadTemplate(); tplPayload != nil {
 		partial, err := template.RenderPayload(tplPayload, rctx)
 		if err != nil {
-			return stop("failed", err.Error(), "", nil, 0, nil)
+			return stop(renderFailureStatus(err), err.Error(), "", nil, 0, nil)
 		}
 		if ContainsPy(partial) {
 			// Templates with $py payloads never run in chunks; a $py object
@@ -620,7 +665,7 @@ func executeChunkStep(
 
 	rendered, err := template.RenderDestination(step.Destination, rctx)
 	if err != nil {
-		return stop("failed", err.Error(), "", payload, 0, nil)
+		return stop(renderFailureStatus(err), err.Error(), "", payload, 0, nil)
 	}
 
 	in := CallEndpointInput{
@@ -636,13 +681,14 @@ func executeChunkStep(
 		IdempotencyKey:    ComputeIdempotencyKey(jobID, row.Index, step.Name, payload),
 		IdempotencyHeader: step.Destination.IdempotencyHeader,
 		DeliveryMode:      step.Destination.EffectiveDeliveryMode(),
+		Identity:          identity,
 	}
 	if d := step.Destination.Delivery; d != nil {
 		in.RetentionHours = d.RetentionHours()
 		if d.Lookup != nil {
 			lookup, err := template.RenderLookup(*d.Lookup, rctx)
 			if err != nil {
-				return stop("failed", "delivery.lookup: "+err.Error(), rendered.URL, payload, 0, nil)
+				return stop(renderFailureStatus(err), "delivery.lookup: "+err.Error(), rendered.URL, payload, 0, nil)
 			}
 			in.Lookup = &RenderedLookup{
 				Method: d.Lookup.Method, URL: lookup.URL, Headers: lookup.Headers, FoundPath: d.Lookup.FoundPath,
@@ -671,6 +717,8 @@ func executeChunkStep(
 	switch {
 	case call.Outcome == CallUnresolved:
 		return stop("unresolved", call.Error, rendered.URL, payload, call.Status, call.Body)
+	case call.Outcome == CallSkipped:
+		return stop("skipped", call.Error, rendered.URL, payload, 0, nil)
 	case !call.Succeeded:
 		msg := call.Error
 		if msg == "" {
@@ -685,7 +733,40 @@ func executeChunkStep(
 	rctx.AddResponse(step.Name, []byte(call.Body))
 	out.payload = payload
 	out.response = call.Body
+	if call.KeyConflict != "" {
+		// The record exists (the step succeeded and its receipt is kept),
+		// but it duplicates another row's record: the row fails.
+		out.failed = true
+		out.err = call.KeyConflict
+		if multiStep {
+			out.err = fmt.Sprintf("step %q: %s", step.Name, call.KeyConflict)
+		}
+	}
 	return out, nil
+}
+
+// renderFailureStatus is "blocked" for a $lookup whose parent record is not
+// available, "failed" for every other render error.
+func renderFailureStatus(err error) string {
+	if template.IsBlocked(err) {
+		return "blocked"
+	}
+	return "failed"
+}
+
+// rowStatusOf is a row's status from its steps' outcomes.
+func rowStatusOf(unresolved, blocked, failed, skipped bool) string {
+	switch {
+	case unresolved:
+		return "unresolved"
+	case blocked:
+		return "blocked"
+	case failed:
+		return "failed"
+	case skipped:
+		return "skipped"
+	}
+	return "succeeded"
 }
 
 // ContainsPy reports whether a rendered or template value holds a $py

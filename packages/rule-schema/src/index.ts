@@ -22,6 +22,53 @@ export const PreprocessStepSchema = z.object({
   code: z.string().optional()
 });
 
+/** Entity names a kind of migrated record (ADR 0009), e.g. "customer". */
+export const EntityNameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/, "entity names start with a letter");
+
+const KeyPartSchema = z.union([
+  z.string().min(1),
+  z.object({ $from: z.string().min(1) }).strict(),
+  z.object({ $literal: z.string().min(1) }).strict()
+]);
+
+/** A source business key: a field, a literal, or a list of these (composite, joined with |). */
+export const KeyExprSchema = z.union([KeyPartSchema, z.array(KeyPartSchema).min(1).max(5)]);
+export type KeyExpr = z.infer<typeof KeyExprSchema>;
+
+/** {"$lookup": {...}}: the confirmed destination id (or receipt) of a record another row or job migrated. */
+export const LookupBodySchema = z
+  .object({
+    entity: EntityNameSchema,
+    key: KeyExprSchema,
+    field: z.enum(["id", "receipt"]).optional(),
+    path: z.string().min(1).regex(/^\$/, "JSONPath must start with $").optional(),
+    optional: z.boolean().optional()
+  })
+  .strict()
+  .superRefine((l, ctx) => {
+    if (l.path !== undefined && l.field !== "receipt") {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["path"], message: 'path is only used with field "receipt"' });
+    }
+  });
+export type LookupBody = z.infer<typeof LookupBodySchema>;
+
+export const LookupExprSchema = z.object({ $lookup: LookupBodySchema }).strict();
+
+/** The records a template creates, so other rows and jobs can reach them with $lookup. */
+export const IdentitySchema = z
+  .object({
+    entity: EntityNameSchema,
+    key: KeyExprSchema,
+    step: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+      .optional(),
+    idPath: z.string().min(1).startsWith("$").optional(),
+    onDuplicate: z.enum(["fail", "first_wins", "latest_wins"]).optional()
+  })
+  .strict();
+export type Identity = z.infer<typeof IdentitySchema>;
+
 export const ValueExprSchema = z.union([
   z.string(),
   z.object({ $from: z.string().min(1) }).strict(),
@@ -31,7 +78,8 @@ export const ValueExprSchema = z.union([
       $fromResponse: z.string().min(1),
       path: z.string().min(1).regex(/^\$/, "JSONPath must start with $")
     })
-    .strict()
+    .strict(),
+  LookupExprSchema
 ]);
 export type ValueExpr = z.infer<typeof ValueExprSchema>;
 
@@ -154,12 +202,14 @@ export const FieldPipelineSchema = z
     $from: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(10)]).optional(),
     $fromResponse: z.string().min(1).optional(),
     path: z.string().min(1).regex(/^\$/, "JSONPath must start with $").optional(),
+    $lookup: LookupBodySchema.optional(),
     $steps: z.array(FieldStepSchema).max(20)
   })
   .strict()
   .superRefine((p, ctx) => {
-    if (p.$from !== undefined && p.$fromResponse !== undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "use either $from or $fromResponse as the input" });
+    const inputs = [p.$from, p.$fromResponse, p.$lookup].filter((v) => v !== undefined).length;
+    if (inputs > 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "use one of $from, $fromResponse or $lookup as the input" });
     }
     if ((p.$fromResponse === undefined) !== (p.path === undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "$fromResponse and path go together" });
@@ -176,6 +226,11 @@ function checkPipelines(node: unknown, path: (string | number)[], ctx: z.Refinem
   const obj = node as Record<string, unknown>;
   if ("$steps" in obj) {
     const res = FieldPipelineSchema.safeParse(obj);
+    if (!res.success) res.error.issues.forEach((issue) => ctx.addIssue({ ...issue, path: [...path, ...issue.path] }));
+    return;
+  }
+  if ("$lookup" in obj) {
+    const res = LookupExprSchema.safeParse(obj);
     if (!res.success) res.error.issues.forEach((issue) => ctx.addIssue({ ...issue, path: [...path, ...issue.path] }));
     return;
   }
@@ -273,7 +328,8 @@ const RuleTemplateBase = z.object({
     .strict()
     .optional(),
   export: ExportSchema.optional(),
-  reconciliation: ReconciliationSchema.optional()
+  reconciliation: ReconciliationSchema.optional(),
+  identity: IdentitySchema.optional()
 });
 
 /** Single-destination (legacy / one-step) shape. */

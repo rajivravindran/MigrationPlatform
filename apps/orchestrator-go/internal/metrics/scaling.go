@@ -71,6 +71,14 @@ var (
 		Help: "Rows settled by ProcessRowChunk on this worker, by how (processed; resumed = settled by an earlier attempt).",
 	}, []string{"how"})
 
+	// BusinessKeyLookups counts parent references read from the
+	// business-key map (ADR 0009), by how they were read: batch (once per
+	// chunk or ingest batch) or reread (a miss of the template's own entity).
+	BusinessKeyLookups = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "business_key_lookups_total",
+		Help: "Parent references read from the business-key map, by how (batch, reread).",
+	}, []string{"how"})
+
 	ChunkRowsInFlight = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "row_chunk_rows_in_flight",
 		Help: "Rows this worker is processing inside chunk activities.",
@@ -80,7 +88,7 @@ var (
 func init() {
 	prometheus.MustRegister(RowsCommitted, DestinationRequests, QuotaWait, QuotaThrottled,
 		QuotaWaitExceeded, QuotaBackoffs, QuotaRedisErrors, QuotaDegraded,
-		ChunkActivities, ChunkRows, ChunkRowsInFlight)
+		ChunkActivities, ChunkRows, ChunkRowsInFlight, BusinessKeyLookups)
 }
 
 // StatusClass maps an HTTP status to a low-cardinality class label.

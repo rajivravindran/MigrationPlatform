@@ -112,7 +112,11 @@ type MigrationWorkflowResult struct {
 	Failed    int64 `json:"failed"`
 	// Unresolved rows stopped at an operation whose effect is unknown.
 	Unresolved int64 `json:"unresolved,omitempty"`
-	Cancelled  bool  `json:"cancelled"`
+	// Blocked rows wait for a parent record; Skipped rows were already
+	// migrated under identity onDuplicate first_wins (ADR 0009).
+	Blocked   int64 `json:"blocked,omitempty"`
+	Skipped   int64 `json:"skipped,omitempty"`
+	Cancelled bool  `json:"cancelled"`
 	// Status is the persisted terminal job status: succeeded, failed or
 	// cancelled. See lifecycle.TerminalStatus.
 	Status string `json:"status,omitempty"`
@@ -172,6 +176,11 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 	}
 	// Honor template.retry for subsequent activities (CallEndpoint, Persist*, …).
 	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions(tplOut.Template.Retry))
+	// Business-key identity and $lookup parents (ADR 0009).
+	rel, err := relationsFor(ctx, tplOut.Template)
+	if err != nil {
+		return nil, err
+	}
 
 	paused := false
 	pauseState := PauseState{}
@@ -228,7 +237,8 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 	if err != nil {
 		return nil, err
 	}
-	result := &MigrationWorkflowResult{Processed: cp.Processed, Failed: cp.Failed, Unresolved: cp.Unresolved}
+	result := &MigrationWorkflowResult{Processed: cp.Processed, Failed: cp.Failed, Unresolved: cp.Unresolved,
+		Blocked: cp.Blocked, Skipped: cp.Skipped}
 	// Batch size adapts to the template's history cost: a 10-step chain
 	// schedules ~21 activities per row, so a fixed 500-row batch could add
 	// tens of thousands of events before the first continuation check
@@ -301,6 +311,7 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 						return chunks.abort(err)
 					}
 					cp.Processed, cp.Failed, cp.Unresolved = result.Processed, result.Failed, result.Unresolved
+					cp.Blocked, cp.Skipped = result.Blocked, result.Skipped
 					cp.Chunks = chunks.checkpoint()
 				}
 				return continueMigrationAsNew(ctx, in, cp, tplOut.Version)
@@ -352,6 +363,14 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 			return fail(fmt.Errorf("preprocess: %w", err))
 		}
 		rowsThisBatch = len(rows)
+		// Rows kept in the workflow read their parents in one batch; chunks
+		// read theirs inside the chunk activity.
+		base := rowRun{rel: rel}
+		if chunks == nil && rel.usesLookups() {
+			if base.lookups, err = rel.resolveBatch(ctx, in.JobID, tplOut.Template, rows); err != nil {
+				return result, err
+			}
+		}
 
 		if chunks != nil {
 			// The rows run in a chunk activity on any worker; the next
@@ -366,7 +385,7 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 			// The pause gate runs before every row is dispatched; rows
 			// already in flight finish.
 			if err := processIndependentRows(ctx, in.JobID, tplOut.Template, rows, parallelRows, result,
-				waitWhilePaused); err != nil {
+				waitWhilePaused, base); err != nil {
 				return result, err
 			}
 		} else {
@@ -376,7 +395,7 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 						return result, err
 					}
 				}
-				if err := processOneRow(ctx, in.JobID, tplOut.Template, row, rowRun{}, result); err != nil {
+				if err := processOneRow(ctx, in.JobID, tplOut.Template, row, base, result); err != nil {
 					return result, err
 				}
 			}
@@ -384,6 +403,7 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 
 		cp.Offset, cp.NextRowIndex = ingest.NewOffset, ingest.NewOffset.Items
 		cp.Processed, cp.Failed, cp.Unresolved = result.Processed, result.Failed, result.Unresolved
+		cp.Blocked, cp.Skipped = result.Blocked, result.Skipped
 		if cp.SourceVersion == "" {
 			cp.SourceVersion = ingest.SourceVersion
 		}
@@ -416,6 +436,11 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 			return fail(err)
 		}
 		chunks.finish()
+	}
+	// Rows blocked on a parent that has been confirmed since are retried
+	// once more before the job's verdict (ADR 0009).
+	if err := sweepBlockedRows(ctx, in.JobID, tplOut.Template, rel, result); err != nil {
+		return result, err
 	}
 	return result, nil
 }
@@ -501,9 +526,13 @@ type stepOutcome struct {
 	failed bool
 	// unresolved: the step may have been applied; the chain stops (ADR 0003).
 	unresolved bool
-	err        string
-	payload    map[string]any
-	response   json.RawMessage
+	// blocked: a $lookup parent is not available; skipped: the record was
+	// already migrated (first_wins). Nothing was sent either way.
+	blocked  bool
+	skipped  bool
+	err      string
+	payload  map[string]any
+	response json.RawMessage
 }
 
 // rowRun says how a row is (re-)processed.
@@ -526,6 +555,11 @@ type rowRun struct {
 	inputRevision *int
 	// rowRetryID is the row retry request this processing settles, if any.
 	rowRetryID int64
+	// rel carries the template's identity and $lookup state (nil: none);
+	// lookups is the batch of parent references read for the row's ingest
+	// batch (nil: the row reads its own).
+	rel     *rowRelations
+	lookups map[template.LookupRef]template.LookupValue
 }
 
 // processOneRow executes the template's step chain for one row.
@@ -541,9 +575,17 @@ func processOneRow(
 	multiStep := len(steps) > 1
 	rctx := template.NewContext(row.Data)
 	attemptID := fmt.Sprintf("%s:%d", workflow.GetInfo(ctx).WorkflowExecution.RunID, row.Index)
+	identity := run.rel.identityFor(row.Data)
+	if run.rel.usesLookups() {
+		values, err := run.rel.forRow(ctx, jobID, tpl, row.Data, run.lookups)
+		if err != nil {
+			return err
+		}
+		rctx.SetLookups(values)
+	}
 
 	var last stepOutcome
-	anyFailed, unresolved := false, false
+	anyFailed, unresolved, blocked, skipped := false, false, false, false
 	for i, step := range steps {
 		if run.resume != nil {
 			if resp, ok := run.resume[step.Name]; ok {
@@ -551,13 +593,25 @@ func processOneRow(
 				continue
 			}
 		}
+		var stepIdentity *activities.RowIdentity
+		if run.rel.isIdentityStep(i) {
+			stepIdentity = identity
+		}
 		var err error
-		last, err = executeStep(ctx, jobID, row, i, step, multiStep, rctx, run, attemptID)
+		last, err = executeStep(ctx, jobID, row, i, step, multiStep, rctx, run, attemptID, stepIdentity)
 		if err != nil {
 			return err
 		}
 		if last.unresolved {
 			unresolved = true
+			break
+		}
+		if last.blocked {
+			blocked = true
+			break
+		}
+		if last.skipped {
+			skipped = true
 			break
 		}
 		if last.failed {
@@ -573,9 +627,15 @@ func processOneRow(
 	case unresolved:
 		status = "unresolved"
 		result.Unresolved++
+	case blocked:
+		status = "blocked"
+		result.Blocked++
 	case anyFailed:
 		status = "failed"
 		result.Failed++
+	case skipped:
+		status = "skipped"
+		result.Skipped++
 	default:
 		result.Processed++
 	}
@@ -590,6 +650,8 @@ func processOneRow(
 		LastError:      last.err,
 		InputRevision:  run.inputRevision,
 		RowRetryID:     run.rowRetryID,
+		Identity:       identity,
+		Links:          template.SortLinks(rctx.Used),
 	}
 	if err := workflow.ExecuteActivity(ctx, "PersistOutcome", persistIn).Get(ctx, nil); err != nil {
 		return fmt.Errorf("persist row %d outcome: %w", row.Index, err)
@@ -610,6 +672,7 @@ func executeStep(
 	rctx *template.Context,
 	run rowRun,
 	rowAttemptID string,
+	identity *activities.RowIdentity,
 ) (stepOutcome, error) {
 	out := stepOutcome{}
 	persistStep := func(status, requestURL string, payload map[string]any, respStatus int, respBody json.RawMessage, msg string) error {
@@ -631,6 +694,8 @@ func executeStep(
 	stop := func(status, msg, requestURL string, payload map[string]any, respStatus int, respBody json.RawMessage) (stepOutcome, error) {
 		out.failed = status == "failed"
 		out.unresolved = status == "unresolved"
+		out.blocked = status == "blocked"
+		out.skipped = status == "skipped"
 		if multiStep {
 			out.err = fmt.Sprintf("step %q: %s", step.Name, msg)
 		} else {
@@ -643,13 +708,14 @@ func executeStep(
 
 	payload, err := renderStepPayload(ctx, jobID, step, rctx)
 	if err != nil {
-		// Render failures are deterministic for the row: no retry budget spent.
-		return stop("failed", err.Error(), "", nil, 0, nil)
+		// Render failures are deterministic for the row: no retry budget
+		// spent. A $lookup parent that is not available blocks the row.
+		return stop(renderStatus(err), err.Error(), "", nil, 0, nil)
 	}
 
 	rendered, err := template.RenderDestination(step.Destination, rctx)
 	if err != nil {
-		return stop("failed", err.Error(), "", payload, 0, nil)
+		return stop(renderStatus(err), err.Error(), "", payload, 0, nil)
 	}
 
 	in := activities.CallEndpointInput{
@@ -667,6 +733,7 @@ func executeStep(
 		DeliveryMode:      step.Destination.EffectiveDeliveryMode(),
 		Resend:            run.resend,
 		ConfirmNotApplied: run.confirmNotApplied,
+		Identity:          identity,
 	}
 	if run.resend || run.confirmNotApplied {
 		in.DecisionGeneration = run.generation
@@ -676,7 +743,7 @@ func executeStep(
 		if d.Lookup != nil {
 			lookup, err := template.RenderLookup(*d.Lookup, rctx)
 			if err != nil {
-				return stop("failed", "delivery.lookup: "+err.Error(), rendered.URL, payload, 0, nil)
+				return stop(renderStatus(err), "delivery.lookup: "+err.Error(), rendered.URL, payload, 0, nil)
 			}
 			in.Lookup = &activities.RenderedLookup{
 				Method: d.Lookup.Method, URL: lookup.URL, Headers: lookup.Headers, FoundPath: d.Lookup.FoundPath,
@@ -706,6 +773,8 @@ func executeStep(
 	switch {
 	case call.Outcome == activities.CallUnresolved:
 		return stop("unresolved", call.Error, rendered.URL, payload, call.Status, call.Body)
+	case call.Outcome == activities.CallSkipped:
+		return stop("skipped", call.Error, rendered.URL, payload, 0, nil)
 	case !call.Succeeded:
 		msg := call.Error
 		if msg == "" {
@@ -720,7 +789,25 @@ func executeStep(
 	rctx.AddResponse(step.Name, []byte(call.Body))
 	out.payload = payload
 	out.response = call.Body
+	if call.KeyConflict != "" {
+		// The record exists, but duplicates another row's record under the
+		// identity's duplicate policy: the row fails (ADR 0009).
+		out.failed = true
+		out.err = call.KeyConflict
+		if multiStep {
+			out.err = fmt.Sprintf("step %q: %s", step.Name, call.KeyConflict)
+		}
+	}
 	return out, nil
+}
+
+// renderStatus is "blocked" for a $lookup whose parent record is not
+// available, "failed" for every other render error.
+func renderStatus(err error) string {
+	if template.IsBlocked(err) {
+		return "blocked"
+	}
+	return "failed"
 }
 
 // effectMayExist reports whether a failed CallEndpoint may still have been
@@ -831,13 +918,17 @@ func runSingleRowRetry(ctx workflow.Context, in MigrationWorkflowInput) (*Migrat
 		return nil, err
 	}
 	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions(tplOut.Template.Retry))
+	rel, err := relationsFor(ctx, tplOut.Template)
+	if err != nil {
+		return nil, err
+	}
 
 	result := &MigrationWorkflowResult{}
 	r := in.RetryRow
 	if err := retryPersistedRow(ctx, r.JobID, tplOut.Template, rowRetry{
 		rowIndex: r.RowIndex, fromStart: r.FromStart, confirmNotApplied: r.ConfirmNotApplied,
 		inputRevision: r.InputRevision, reuseSteps: r.ReuseSteps, retryID: r.RetryID, generation: r.Generation,
-	}, result); err != nil {
+	}, rel, result); err != nil {
 		return result, err
 	}
 	_ = workflow.ExecuteActivity(ctx, "PublishProgress", activities.PublishProgressInput{
@@ -880,6 +971,10 @@ func RetryFailedRowsWorkflow(ctx workflow.Context, in RetryFailedRowsInput) (*Mi
 		return nil, fmt.Errorf("load template: %w", err)
 	}
 	ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions(tplOut.Template.Retry))
+	rel, err := relationsFor(ctx, tplOut.Template)
+	if err != nil {
+		return nil, err
+	}
 
 	result := &MigrationWorkflowResult{}
 	const rowsPerRun = 2000
@@ -904,7 +999,7 @@ func RetryFailedRowsWorkflow(ctx workflow.Context, in RetryFailedRowsInput) (*Mi
 		}
 		for _, rowIndex := range page.RowIndexes {
 			cursor = &rowIndex
-			if err := retryPersistedRow(ctx, in.JobID, tplOut.Template, rowRetry{rowIndex: rowIndex, fromStart: in.FromStart}, result); err != nil {
+			if err := retryPersistedRow(ctx, in.JobID, tplOut.Template, rowRetry{rowIndex: rowIndex, fromStart: in.FromStart}, rel, result); err != nil {
 				return result, err
 			}
 			processedThisRun++
@@ -948,6 +1043,7 @@ func retryPersistedRow(
 	jobID int64,
 	tpl template.RuleTemplate,
 	req rowRetry,
+	rel *rowRelations,
 	result *MigrationWorkflowResult,
 ) error {
 	// Histories recorded before input revisions replay the original retry:
@@ -982,7 +1078,7 @@ func retryPersistedRow(
 	}
 	run := rowRun{
 		resend: req.fromStart, confirmNotApplied: req.confirmNotApplied, generation: generation,
-		rowRetryID: req.retryID,
+		rowRetryID: req.retryID, rel: rel,
 	}
 	if revisions != workflow.DefaultVersion {
 		run.inputRevision = state.InputRevision

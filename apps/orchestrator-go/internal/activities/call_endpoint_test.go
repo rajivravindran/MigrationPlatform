@@ -61,22 +61,22 @@ func (l *memLedger) begin(_ context.Context, in beginInput) (beginResult, error)
 	return res, nil
 }
 
-func (l *memLedger) finish(_ context.Context, in finishInput) error {
+func (l *memLedger) finish(_ context.Context, in finishInput) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.finishErr != nil {
-		return l.finishErr
+		return "", l.finishErr
 	}
 	cur := l.ops[opKey(in.Op)]
 	if cur == nil || cur.LeaseAttempt != in.AttemptID {
-		return errLeaseLost
+		return "", errLeaseLost
 	}
 	cur.State, cur.LeaseAttempt = in.State, ""
 	if in.State == opSucceeded {
 		cur.ReceiptStatus, cur.Receipt = in.HTTPStatus, in.Receipt
 	}
 	l.finished = append(l.finished, in)
-	return nil
+	return "", nil
 }
 
 func (l *memLedger) state(t *testing.T) string {

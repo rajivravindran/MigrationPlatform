@@ -177,6 +177,9 @@ func main() {
 	w.RegisterActivityWithOptions(acts.PersistStepOutcome, activities.RegisterOptions("PersistStepOutcome"))
 	w.RegisterActivityWithOptions(acts.LoadRowState, activities.RegisterOptions("LoadRowState"))
 	w.RegisterActivityWithOptions(acts.ListFailedRows, activities.RegisterOptions("ListFailedRows"))
+	// Business-key relationships (R10, ADR 0009).
+	w.RegisterActivityWithOptions(acts.ResolveLookups, activities.RegisterOptions("ResolveLookups"))
+	w.RegisterActivityWithOptions(acts.ListResolvableBlockedRows, activities.RegisterOptions("ListResolvableBlockedRows"))
 	w.RegisterActivityWithOptions(acts.PublishProgress, activities.RegisterOptions("PublishProgress"))
 	w.RegisterActivityWithOptions(acts.FinalizeJob, activities.RegisterOptions("FinalizeJob"))
 	w.RegisterActivityWithOptions(acts.ExportJobResults, activities.RegisterOptions("ExportJobResults"))

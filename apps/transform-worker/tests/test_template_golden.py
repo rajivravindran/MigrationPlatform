@@ -33,6 +33,37 @@ def test_golden_steps_scaling_fields():
     assert again == template
 
 
+def test_golden_relationships_roundtrip():
+    data = json.loads((GOLDEN.parent / "golden_relationships.json").read_text())
+    template = RuleTemplate.model_validate(data)
+    assert template.identity is not None
+    assert template.identity.entity == "subscription" and template.identity.onDuplicate == "fail"
+    pipeline = template.steps[0].mapping.payload["billingCountry"]
+    assert pipeline["$lookup"]["field"] == "receipt"
+    again = RuleTemplate.model_validate_json(template.model_dump_json(by_alias=True, exclude_none=True))
+    assert again == template
+
+
+def test_lookups_are_validated():
+    import pytest
+    from pydantic import ValidationError
+
+    data = json.loads((GOLDEN.parent / "golden_relationships.json").read_text())
+    for bad in (
+        {"$lookup": {"entity": "customer", "key": {"$py": "row['id']"}}},
+        {"$lookup": {"entity": "customer", "key": "x", "path": "$.a"}},
+        {"$lookup": {"entity": "customer", "key": "x"}, "extra": 1},
+        {"$from": "a", "$lookup": {"entity": "customer", "key": "x"}, "$steps": []},
+    ):
+        data["steps"][0]["mapping"]["payload"]["bad"] = bad
+        with pytest.raises(ValidationError):
+            RuleTemplate.model_validate(data)
+    data["steps"][0]["mapping"]["payload"]["bad"] = {"x": 1}
+    data["identity"]["onDuplicate"] = "random"
+    with pytest.raises(ValidationError):
+        RuleTemplate.model_validate(data)
+
+
 def test_golden_oauth2_roundtrip():
     data = json.loads((GOLDEN.parent / "golden_oauth2.json").read_text())
     template = RuleTemplate.model_validate(data)

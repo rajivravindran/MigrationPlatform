@@ -101,11 +101,20 @@ const (
 	decideReplay
 	decideBusy
 	decideUnresolved
+	// The business-key policy refused the identity step (nothing sent).
+	decideKeyRefused
+	// first_wins: the key is already migrated; the row is skipped.
+	decideKeySkipped
+	// Another row is sending the same business key.
+	decideKeyBusy
 )
 
 type attemptDecision struct {
 	Kind   decisionKind
 	Reason string
+	// KeyConflict is set on a replayed identity receipt whose record the
+	// duplicate policy refused when it was confirmed.
+	KeyConflict string
 }
 
 // decideAttempt is the operation state machine for one attempt (ADR 0003 §1).
@@ -173,6 +182,10 @@ type beginInput struct {
 	AttemptID    string
 	OperationKey string
 	Intent       attemptIntent
+	// Identity is the row's business key when this is the template's
+	// identity step (ADR 0009): the attempt claims the key under the
+	// duplicate policy before it may send.
+	Identity *RowIdentity
 }
 
 type beginResult struct {
@@ -196,12 +209,17 @@ type finishInput struct {
 	HTTPStatus int
 	Receipt    json.RawMessage
 	Error      string
+	// Identity: a succeeded receipt confirms the business key in the same
+	// transaction; a failed or unresolved outcome claims it with the reason.
+	Identity *RowIdentity
 }
 
-// operationLedger persists operations and attempts.
+// operationLedger persists operations and attempts. finish returns a
+// business-key conflict (the receipt is recorded, but the duplicate policy
+// refused this row's record) separately from errors.
 type operationLedger interface {
 	begin(ctx context.Context, in beginInput) (beginResult, error)
-	finish(ctx context.Context, in finishInput) error
+	finish(ctx context.Context, in finishInput) (string, error)
 }
 
 type pgOperationLedger struct{ db *pgxpool.Pool }
@@ -248,6 +266,51 @@ func (l pgOperationLedger) begin(ctx context.Context, in beginInput) (beginResul
 			s.ReceiptStatus = *receiptStatus
 		}
 		res = beginResult{Decision: decideAttempt(s, in.Intent), Snapshot: s}
+
+		if in.Identity != nil {
+			switch res.Decision.Kind {
+			case decideSend, decideLookupThenSend:
+				holder, err := readKeyHolderTx(ctx, tx, op.JobID, *in.Identity)
+				if err != nil {
+					return err
+				}
+				kd := decideKeyClaim(holder, *in.Identity, op.JobID, op.RowIndex, s.Now)
+				switch kd.Kind {
+				case keyBusy:
+					res.Decision = attemptDecision{Kind: decideKeyBusy, Reason: kd.Reason}
+					return nil
+				case keyRefuse, keySkip:
+					res.Decision = attemptDecision{Kind: decideKeyRefused, Reason: kd.Reason}
+					next := opFailed
+					if kd.Kind == keySkip {
+						res.Decision.Kind, next = decideKeySkipped, opPending
+					}
+					if _, err := tx.Exec(ctx, `
+                        UPDATE operations SET state = $4, lease_attempt = NULL, lease_until = NULL, last_error = $5, updated_at = now()
+                        WHERE job_id = $1 AND row_index = $2 AND step_index = $3`,
+						op.JobID, op.RowIndex, op.StepIndex, next, kd.Reason); err != nil {
+						return err
+					}
+					_, err := tx.Exec(ctx, `
+                        INSERT INTO operation_attempts (job_id, attempt_id, row_index, step_index, attempt_no, finished_at, outcome, error)
+                        VALUES ($1, $2, $3, $4, $5, now(), 'refused', $6)
+                        ON CONFLICT (job_id, attempt_id) DO NOTHING`,
+						op.JobID, in.AttemptID, op.RowIndex, op.StepIndex, s.Attempts, kd.Reason)
+					return err
+				}
+				if kd.Pending {
+					if err := claimPendingTx(ctx, tx, op, in.AttemptID, *in.Identity); err != nil {
+						return err
+					}
+				}
+			case decideReplay:
+				conflict, err := replayConflictTx(ctx, tx, op, *in.Identity, s.Receipt)
+				if err != nil {
+					return err
+				}
+				res.Decision.KeyConflict = conflict
+			}
+		}
 
 		switch res.Decision.Kind {
 		case decideBusy:
@@ -306,8 +369,9 @@ func (l pgOperationLedger) begin(ctx context.Context, in beginInput) (beginResul
 // attempt's result was not recorded.
 var errLeaseLost = errors.New("operation lease lost before the attempt finished")
 
-func (l pgOperationLedger) finish(ctx context.Context, in finishInput) error {
-	return pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
+func (l pgOperationLedger) finish(ctx context.Context, in finishInput) (string, error) {
+	var conflict string
+	err := pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
 		op := in.Op
 		tag, err := tx.Exec(ctx, `
             UPDATE operations SET state = $5, lease_attempt = NULL, lease_until = NULL,
@@ -323,12 +387,29 @@ func (l pgOperationLedger) finish(ctx context.Context, in finishInput) error {
 		if tag.RowsAffected() == 0 {
 			return errLeaseLost
 		}
-		_, err = tx.Exec(ctx, `
+		if _, err = tx.Exec(ctx, `
             UPDATE operation_attempts SET finished_at = now(), outcome = $3, http_status = $4, error = $5
             WHERE job_id = $1 AND attempt_id = $2`,
-			op.JobID, in.AttemptID, in.Outcome, zeroToNil(in.HTTPStatus), nullIf(in.Error))
-		return err
+			op.JobID, in.AttemptID, in.Outcome, zeroToNil(in.HTTPStatus), nullIf(in.Error)); err != nil {
+			return err
+		}
+		if in.Identity == nil {
+			return nil
+		}
+		// The business key follows the receipt in the same transaction: only
+		// a recorded, succeeded receipt confirms it (ADR 0009).
+		switch in.State {
+		case opSucceeded:
+			conflict, err = confirmKeyTx(ctx, tx, op, in.AttemptID, *in.Identity, in.HTTPStatus, in.Receipt)
+			return err
+		case opFailed:
+			return claimKeyTx(ctx, tx, op, *in.Identity, template.LookupFailed, in.Error)
+		case opUnresolved:
+			return claimKeyTx(ctx, tx, op, *in.Identity, template.LookupUnresolved, in.Error)
+		}
+		return nil
 	})
+	return conflict, err
 }
 
 func payloadDigest(payload map[string]any, hasBody bool) string {

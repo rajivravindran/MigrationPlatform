@@ -290,11 +290,13 @@ func (a *Activities) FinalizePlanRun(ctx context.Context, in FinalizePlanRunInpu
 		Processed  int64 `json:"processed"`
 		Failed     int64 `json:"failed"`
 		Unresolved int64 `json:"unresolved"`
+		Blocked    int64 `json:"blocked"`
 	}
 	if len(totalsJSON) > 0 {
 		_ = json.Unmarshal(totalsJSON, &totals)
 	}
 	job.Total, job.Processed, job.Failed, job.Unresolved = totals.Total, totals.Processed, totals.Failed, totals.Unresolved
+	job.Blocked = totals.Blocked
 
 	v := plan.Evaluate(rule, job)
 	status := "failed"

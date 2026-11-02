@@ -331,6 +331,8 @@ func (c *chunkRunner) settle(out activities.ProcessRowChunkOutput) {
 	c.result.Processed += out.Processed
 	c.result.Failed += out.Failed
 	c.result.Unresolved += out.Unresolved
+	c.result.Blocked += out.Blocked
+	c.result.Skipped += out.Skipped
 	c.noteWorker(out.Worker)
 	c.dirty = true
 }

@@ -56,7 +56,34 @@ pub(crate) fn validate_template(body: &Value) -> ApiResult<RuleTemplate> {
     validate_step_references(&tpl)?;
     validate_destinations(&tpl)?;
     validate_reconciliation(&tpl)?;
+    validate_identity(&tpl)?;
     Ok(tpl)
+}
+
+/// The identity names a real step and a destination id path (ADR 0009). The
+/// JSON Schema already restricts entity names, key expressions (source
+/// fields and literals only) and every `{"$lookup"}`.
+fn validate_identity(tpl: &RuleTemplate) -> ApiResult<()> {
+    let Some(id) = &tpl.identity else {
+        return Ok(());
+    };
+    let fail = |msg: String| Err(ApiError::ValidationFailed(format!("identity: {msg}")));
+    let steps: Vec<String> = tpl.execution_steps().into_iter().map(|s| s.name).collect();
+    if let Some(step) = tpl.identity_step_name() {
+        if !steps.contains(&step) {
+            return fail(format!("step {step:?} is not a step of this template"));
+        }
+    }
+    if tpl.identity_id_path().is_none() {
+        return fail(
+            "idPath (or reconciliation.idPath) is required: it reads the destination id from the confirmed receipt"
+                .into(),
+        );
+    }
+    if id.entity.trim().is_empty() {
+        return fail("entity is required".into());
+    }
+    Ok(())
 }
 
 /// The reconciliation block names real steps, and its verification call is
@@ -658,6 +685,102 @@ mod tests {
                 .expect_err(&format!("{node} should be rejected"));
             assert!(err.to_string().contains("payload"), "{err}");
         }
+    }
+
+    #[test]
+    fn accepts_identity_and_lookups() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../../../../packages/rule-schema/fixtures/golden_relationships.json"
+        ))
+        .unwrap();
+        let tpl = validate_template(&golden).expect("golden relationships template is valid");
+        assert_eq!(tpl.identity.unwrap().entity, "subscription");
+
+        // Lookups in path, query and header values, and in a pipeline input.
+        let mut t = template(
+            json!({"type": "http", "method": "POST", "url": "https://x/c/{p}",
+            "pathParams": {"p": {"$lookup": {"entity": "customer", "key": {"$from": "id"}}}},
+            "queryParams": {"q": {"$lookup": {"entity": "customer", "key": "fixed", "optional": true}}},
+            "headers": {"X-Parent": {"$lookup": {"entity": "customer", "key": [{"$literal": "eu"}, {"$from": "id"}]}}}}),
+        );
+        t["mapping"]["payload"]["parent"] = json!({"$lookup": {"entity": "customer", "key": {"$from": "id"}}, "$steps": [{"fn": "builtin.trim"}]});
+        t["identity"] = json!({"entity": "order", "key": {"$from": "id"}, "idPath": "$.id", "onDuplicate": "first_wins"});
+        validate_template(&t).expect("valid");
+    }
+
+    #[test]
+    fn rejects_unusable_identity_and_lookups() {
+        let reject = |tpl: Value, needle: &str| {
+            let err = validate_template(&tpl).expect_err("rejected");
+            assert!(err.to_string().contains(needle), "{err} vs {needle:?}");
+        };
+        let with_identity = |id: Value| {
+            let mut t = template(json!({"type": "http", "method": "POST", "url": "https://x/c"}));
+            t["identity"] = id;
+            t
+        };
+        reject(
+            with_identity(json!({"entity": "customer", "key": {"$from": "id"}})),
+            "idPath",
+        );
+        reject(
+            with_identity(
+                json!({"entity": "customer", "key": {"$from": "id"}, "idPath": "$.id", "step": "nope"}),
+            ),
+            "not a step",
+        );
+        reject(
+            with_identity(
+                json!({"entity": "customer", "key": {"$fromResponse": "main", "path": "$.id"}, "idPath": "$.id"}),
+            ),
+            "identity",
+        );
+        reject(
+            with_identity(
+                json!({"entity": "customer", "key": {"$from": "id"}, "idPath": "$.id", "onDuplicate": "random"}),
+            ),
+            "identity",
+        );
+        reject(
+            with_identity(json!({"entity": "9bad", "key": "x", "idPath": "$.id"})),
+            "identity",
+        );
+        // A business key comes from the source row only.
+        reject(
+            with_payload(
+                json!({"p": {"$lookup": {"entity": "customer", "key": {"$py": "row['id']"}}}}),
+            ),
+            "payload",
+        );
+        reject(
+            with_payload(
+                json!({"p": {"$lookup": {"entity": "customer", "key": {"$from": "id"}, "field": "name"}}}),
+            ),
+            "payload",
+        );
+        reject(
+            with_payload(
+                json!({"p": {"$lookup": {"entity": "customer", "key": {"$from": "id"}, "path": "$.x"}}}),
+            ),
+            "payload",
+        );
+        reject(
+            with_payload(json!({"p": {"$lookup": {"entity": "customer"}}})),
+            "payload",
+        );
+        reject(
+            with_payload(
+                json!({"p": {"$from": "id", "$lookup": {"entity": "customer", "key": "k"}, "$steps": []}}),
+            ),
+            "payload",
+        );
+        reject(
+            template(
+                json!({"type": "http", "method": "POST", "url": "https://x/c",
+                "headers": {"X": {"$lookup": {"entity": "customer", "key": {"$from": "id"}, "extra": 1}}}}),
+            ),
+            "headers",
+        );
     }
 
     fn with_reconciliation(reconciliation: Value) -> Value {

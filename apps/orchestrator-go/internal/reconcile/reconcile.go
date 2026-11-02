@@ -38,6 +38,10 @@ const (
 	// BasisOutcome: the row's recorded outcome alone (rejected, unknown or
 	// never processed); no receipt identifies a record.
 	BasisOutcome = "outcome"
+	// BasisRelationship: the business-key map (ADR 0009). A parent link the
+	// record was written with no longer matches the confirmed parent, or a
+	// first_wins duplicate is represented by the record that won.
+	BasisRelationship = "relationship"
 )
 
 // Run modes.
@@ -89,6 +93,12 @@ type Row struct {
 	Response json.RawMessage
 	// Steps holds per-step outcomes, keyed by step name, when recorded.
 	Steps map[string]StepOutcome
+	// Links are the parent records the row's $lookup expressions resolved
+	// when it was written (job_rows.links_json).
+	Links []template.Link
+	// Parents is the business-key map's current state for the row's links
+	// and for $lookup expressions of the verification call.
+	Parents map[template.LookupRef]template.LookupValue
 }
 
 // receipt returns the identity step's recorded response and whether that step
@@ -106,6 +116,11 @@ func (r Row) receipt(step string) (json.RawMessage, bool) {
 // plus every recorded step response.
 func (r Row) Context() *template.Context {
 	ctx := template.NewContext(r.Source)
+	if r.Parents != nil {
+		// {"$lookup"} in verify/compare resolves to the parent's current
+		// confirmed id, so a read-back can compare the record's parent link.
+		ctx.SetLookups(r.Parents)
+	}
 	if len(r.Response) > 0 {
 		ctx.AddResponseJSON("main", r.Response)
 	}
@@ -148,6 +163,11 @@ func FromReceipt(row Row, p Plan) Result {
 			res.Reason = "destination returned id " + id + " (receipt only; not read back)"
 		}
 	case "failed":
+		if !stepOK && strings.Contains(row.Error, template.DuplicateRecordMarker) && len(receipt) > 0 {
+			// The call created a record for a business key another row
+			// holds: a duplicate exists at the destination.
+			stepOK = true
+		}
 		if stepOK {
 			// The record was created, but a later step of its chain failed.
 			res.Verdict, res.Basis = VerdictMismatched, BasisReceipt
@@ -155,10 +175,16 @@ func FromReceipt(row Row, p Plan) Result {
 				res.DestinationID = id
 			}
 			res.Reason = fmt.Sprintf("step %q created the record but the row failed: %s", p.IdentityStep, excerpt(row.Error))
+		} else if strings.Contains(row.Error, template.DuplicateKeyMessage) {
+			res.Verdict, res.Basis = VerdictMissing, BasisOutcome
+			res.Reason = "not sent: " + excerpt(row.Error)
 		} else {
 			res.Verdict, res.Basis = VerdictMissing, BasisOutcome
 			res.Reason = "destination rejected the record: " + excerpt(row.Error)
 		}
+	case "blocked":
+		res.Verdict, res.Basis = VerdictMissing, BasisOutcome
+		res.Reason = "not sent: its parent record is not available: " + excerpt(row.Error)
 	case "unresolved":
 		res.Verdict, res.Basis = VerdictUnverifiable, BasisOutcome
 		res.Reason = "destination outcome is unknown: " + excerpt(row.Error)
@@ -166,6 +192,13 @@ func FromReceipt(row Row, p Plan) Result {
 		res.Verdict, res.Basis = VerdictMissing, BasisOutcome
 		res.Reason = "the record was never processed"
 	case "skipped":
+		if strings.HasPrefix(row.Error, template.DuplicateFirstWinsMessage) {
+			// identity.onDuplicate first_wins: the business key is held by an
+			// earlier record, which represents this source record.
+			res.Verdict, res.Basis = VerdictMatched, BasisRelationship
+			res.Reason = "already migrated under the same business key (first wins): " + excerpt(row.Error)
+			break
+		}
 		res.Verdict, res.Basis = VerdictUnverifiable, BasisOutcome
 		res.Reason = "the record was skipped; no destination outcome is recorded"
 	default:
@@ -304,6 +337,54 @@ func FromReadback(prior Result, row Row, p Plan, obs Observation) Result {
 	} else {
 		res.Reason = "verified at the destination"
 	}
+	return res
+}
+
+// CheckLinks compares the parent links a row was written with against the
+// business-key map now (R10 + R11). A record linked to a parent whose
+// confirmed destination id has since changed (latest_wins), or whose parent
+// is no longer confirmed, is mismatched with basis "relationship". Only
+// records that otherwise matched are checked; every result records the
+// checked links in its detail.
+func CheckLinks(res Result, row Row) Result {
+	if len(row.Links) == 0 {
+		return res
+	}
+	checks := make([]map[string]any, 0, len(row.Links))
+	var bad []string
+	for _, l := range row.Links {
+		cur, ok := row.Parents[template.LookupRef{Entity: l.Entity, Key: l.Key}]
+		check := map[string]any{"entity": l.Entity, "key": l.Key, "linked": l.DestinationID}
+		switch {
+		case !ok || cur.State == "":
+			check["ok"] = false
+			bad = append(bad, fmt.Sprintf("parent %s %q is no longer in the business-key map (linked %s)", l.Entity, l.Key, l.DestinationID))
+		case cur.State != template.LookupConfirmed:
+			check["ok"], check["state"] = false, cur.State
+			bad = append(bad, fmt.Sprintf("parent %s %q is %s now (linked %s)", l.Entity, l.Key, cur.State, l.DestinationID))
+		case cur.DestinationID != l.DestinationID:
+			check["ok"], check["confirmed"] = false, cur.DestinationID
+			bad = append(bad, fmt.Sprintf("parent %s %q links %s but the confirmed parent is now %s (job %d row %d)",
+				l.Entity, l.Key, l.DestinationID, cur.DestinationID, cur.JobID, cur.RowIndex))
+		default:
+			check["ok"] = true
+		}
+		checks = append(checks, check)
+	}
+	if res.Detail == nil {
+		res.Detail = map[string]any{}
+	}
+	res.Detail["links"] = checks
+	if res.Verdict != VerdictMatched {
+		return res
+	}
+	if len(bad) > 0 {
+		res.Detail["priorVerdict"], res.Detail["priorReason"] = res.Verdict, res.Reason
+		res.Verdict, res.Basis = VerdictMismatched, BasisRelationship
+		res.Reason = strings.Join(bad, "; ")
+		return res
+	}
+	res.Reason += fmt.Sprintf("; %d parent link(s) match the business-key map", len(row.Links))
 	return res
 }
 

@@ -19,6 +19,11 @@ type Context struct {
 	// steps for the Python tier. Off, a pipeline renders as its plain input,
 	// which is how workflows recorded before pipelines existed replay.
 	FieldSteps bool
+	// Lookups holds the resolved parent references ({"$lookup"}) for this
+	// row, batched before rendering; nil when the template uses none.
+	Lookups map[LookupRef]LookupValue
+	// Used lists the parent links the row resolved while rendering.
+	Used []Link
 }
 
 func NewContext(row map[string]any) *Context {

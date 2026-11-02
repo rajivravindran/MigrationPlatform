@@ -82,6 +82,9 @@ class Destination(BaseModel):
     idempotencyKey: Any | None = None
     idempotencyHeader: str | None = None
     quota: Quota | None = None
+    # ADR 0003 delivery policy; its shape is enforced by the JSON Schema, the
+    # API and the orchestrator, which are the only readers.
+    delivery: dict[str, Any] | None = None
 
 
 class Retry(BaseModel):
@@ -121,6 +124,65 @@ class FieldStep(BaseModel):
         return self
 
 
+ENTITY_PATTERN = r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+
+
+def _check_key(key: Any) -> Any:
+    """A business key comes from the source row: a field, a literal or a list of these."""
+    parts = key if isinstance(key, list) else [key]
+    if isinstance(key, list) and not 1 <= len(key) <= 5:
+        raise ValueError("a composite key lists 1 to 5 parts")
+    for part in parts:
+        if isinstance(part, str) and part:
+            continue
+        if isinstance(part, dict) and len(part) == 1:
+            value = part.get("$from", part.get("$literal"))
+            if isinstance(value, str) and value:
+                continue
+        raise ValueError("a key part is a field ({'$from': ...}) or a literal")
+    return key
+
+
+class LookupBody(BaseModel):
+    """``{"$lookup": {...}}``: a record another row or job migrated (ADR 0009).
+
+    The Go orchestrator resolves it before the payload reaches this worker."""
+
+    model_config = ConfigDict(extra="forbid")
+    entity: str = Field(pattern=ENTITY_PATTERN)
+    key: Any
+    field: Literal["id", "receipt"] | None = None
+    path: str | None = Field(default=None, pattern=r"^\$")
+    optional: bool | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, key: Any) -> Any:
+        return _check_key(key)
+
+    @model_validator(mode="after")
+    def _path_needs_receipt(self) -> LookupBody:
+        if self.path is not None and self.field != "receipt":
+            raise ValueError('path is only used with field "receipt"')
+        return self
+
+
+class Identity(BaseModel):
+    """The records a template creates, by entity and source business key."""
+
+    model_config = ConfigDict(extra="forbid")
+    entity: str = Field(pattern=ENTITY_PATTERN)
+    key: Any
+    step: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    idPath: str | None = Field(default=None, min_length=1, pattern=r"^\$")
+    onDuplicate: Literal["fail", "first_wins", "latest_wins"] | None = None
+
+    @field_validator("key")
+    @classmethod
+    def _key(cls, key: Any) -> Any:
+        return _check_key(key)
+
+
 class FieldPipeline(BaseModel):
     """A mapping value transformed by ordered steps (``$steps``)."""
 
@@ -128,6 +190,7 @@ class FieldPipeline(BaseModel):
     from_: str | list[str] | None = Field(default=None, alias="$from")
     from_response: str | None = Field(default=None, alias="$fromResponse", min_length=1)
     path: str | None = Field(default=None, pattern=r"^\$")
+    lookup: LookupBody | None = Field(default=None, alias="$lookup")
     steps: list[FieldStep] = Field(alias="$steps", max_length=20)
 
     @model_validator(mode="after")
@@ -138,8 +201,8 @@ class FieldPipeline(BaseModel):
             raise ValueError("$from lists 1 to 10 field names")
         if isinstance(self.from_, str) and not self.from_:
             raise ValueError("$from must name a field")
-        if self.from_ is not None and self.from_response is not None:
-            raise ValueError("use either $from or $fromResponse as the input, not both")
+        if sum(x is not None for x in (self.from_, self.from_response, self.lookup)) > 1:
+            raise ValueError("use one of $from, $fromResponse or $lookup as the input")
         if (self.from_response is None) != (self.path is None):
             raise ValueError("$fromResponse and path go together")
         return self
@@ -152,6 +215,11 @@ def validate_pipelines(node: Any) -> None:
             FieldPipeline.model_validate(node)
             return
         if "$literal" in node:
+            return
+        if "$lookup" in node:
+            if set(node) != {"$lookup"}:
+                raise ValueError("a $lookup value has no other keys")
+            LookupBody.model_validate(node["$lookup"])
             return
         for v in node.values():
             validate_pipelines(v)
@@ -242,6 +310,7 @@ class RuleTemplate(BaseModel):
     execution: Execution | None = None
     export: ExportSpec | None = None
     reconciliation: Reconciliation | None = None
+    identity: Identity | None = None
 
     @model_validator(mode="after")
     def _one_shape(self) -> RuleTemplate:
