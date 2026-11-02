@@ -186,6 +186,18 @@ export default function SettingsPage() {
         </div>
       </Card>
 
+      <Card className="shrink-0 !p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-medium">Service accounts</h2>
+            <p className="mt-1 text-sm text-slate-500">Machine identities for agents, the MCP server and CI: a role plus scoped, revocable API keys. Keys are hashed and shown once.</p>
+          </div>
+          <Link href="/settings/service-accounts">
+            <Button variant="secondary">Manage service accounts</Button>
+          </Link>
+        </div>
+      </Card>
+
       <section className="min-h-[320px] overflow-y-auto rounded-lg border border-slate-200 bg-white p-5 lg:min-h-0 lg:flex-1">
         <div className="mb-3 flex items-center gap-2">
           <h2 className="text-lg font-medium">AI mapping provider</h2>

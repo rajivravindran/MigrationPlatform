@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
         "migrate" => migrate(&cfg).await,
         "create-org" => create_org(&cfg, &args[1..]).await,
         "create-user" => create_user(&cfg, &args[1..]).await,
+        "create-service-account" => create_service_account(&cfg, &args[1..]).await,
         "upsert-secret" => upsert_secret(&cfg, &args[1..]).await,
         "merge-cursors" => merge_cursors(&cfg, &args[1..]).await,
         "release-export" => release_export(&cfg, &args[1..]).await,
@@ -63,6 +64,10 @@ fn print_help() {
     admin create-org     --name <name> [--slug <slug>]
     admin create-user    --org <id> --email <email> --role <role> --password <pw>
                          (creates or updates the account; recorded in Activity)
+    admin create-service-account --org <id> --name <name> --role <role> [--description <text>]
+                         [--scopes a,b | *] [--key-name <name>] [--expires-days <n>] [--no-key]
+                         (machine identity for agents and the MCP server; prints the API key
+                          once; recorded in Activity. Default scopes: * ; default key name: default)
     admin audit-verify   --org <id>    (re-check the tamper-evident activity chain)
     admin audit-prune    --org <id> [--days <n>]
                          (retention job: remove activity older than --days, default
@@ -366,6 +371,125 @@ async fn create_user(cfg: &Config, args: &[String]) -> Result<()> {
         role,
         if user.created { "created" } else { "updated" }
     );
+    Ok(())
+}
+
+async fn create_service_account(cfg: &Config, args: &[String]) -> Result<()> {
+    let mut org = None;
+    let mut name = None;
+    let mut role = "viewer".to_string();
+    let mut description = None;
+    let mut scopes: Vec<String> = vec!["*".to_string()];
+    let mut key_name = "default".to_string();
+    let mut expires_days = None;
+    let mut no_key = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--org" => {
+                org = Some(
+                    args.get(i + 1)
+                        .context("--org needs a value")?
+                        .parse::<i64>()?,
+                );
+                i += 2
+            }
+            "--name" => {
+                name = Some(args.get(i + 1).context("--name needs a value")?.clone());
+                i += 2
+            }
+            "--role" => {
+                role = args.get(i + 1).context("--role needs a value")?.clone();
+                i += 2
+            }
+            "--description" => {
+                description = Some(
+                    args.get(i + 1)
+                        .context("--description needs a value")?
+                        .clone(),
+                );
+                i += 2
+            }
+            "--scopes" => {
+                scopes = args
+                    .get(i + 1)
+                    .context("--scopes needs a value")?
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                i += 2
+            }
+            "--key-name" => {
+                key_name = args.get(i + 1).context("--key-name needs a value")?.clone();
+                i += 2
+            }
+            "--expires-days" => {
+                expires_days = Some(
+                    args.get(i + 1)
+                        .context("--expires-days needs a value")?
+                        .parse::<i64>()?,
+                );
+                i += 2
+            }
+            "--no-key" => {
+                no_key = true;
+                i += 1
+            }
+            other => bail!("unknown flag {other}"),
+        }
+    }
+    let org = org.context("--org required")?;
+    let name = name.context("--name required")?;
+
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&cfg.database_url)
+        .await?;
+    let actor =
+        migration_api::service_accounts::Actor::Cli(migration_api::user_admin::cli_operator());
+    let account = migration_api::service_accounts::create_account(
+        &pool,
+        org,
+        &name,
+        &role,
+        description.as_deref(),
+        &actor,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!(
+        "service account id={} name={} role={} org={}",
+        account.id, account.name, account.role, account.org_id
+    );
+    if no_key {
+        return Ok(());
+    }
+    let issued = migration_api::service_accounts::issue_key(
+        &pool,
+        org,
+        account.id,
+        &key_name,
+        &scopes,
+        expires_days,
+        &actor,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!(
+        "api key id={} name={} prefix={} scopes={} expires={}",
+        issued.meta.id,
+        issued.meta.name,
+        issued.meta.key_prefix,
+        issued.meta.scopes.join(","),
+        issued
+            .meta
+            .expires_at
+            .map(|e| e.to_rfc3339())
+            .unwrap_or_else(|| "never".into())
+    );
+    println!("API key (shown once, store it now):");
+    println!("{}", issued.key);
     Ok(())
 }
 
