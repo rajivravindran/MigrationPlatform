@@ -149,8 +149,8 @@ sources to the transform worker, scoped by organization (previews) or job.
 | Method | Path                                       | Role     | Purpose |
 | ------ | ------------------------------------------ | -------- | ------- |
 | GET    | `/jobs`                                    | viewer+  | List, newest first. Filters: `status` (one status, `running` = pending + running, or `all`), `campaign_id`, `template_id` (id or template key; `template` is an alias), `q` (template name, source file name, or `#id`). `page` and `page_size` (≤ 200) page by offset and return `total`, `page`, `page_size` and `counts` per status (plus `all`, `running`, `active`) under the same filters, for the status chips; without `page`, `limit`/`cursor` paging is unchanged. Each item includes `template_name`, `template_key`, `expected_rows`, `batch_id`, `campaign_id`, `campaign_name`, `environment`, `execution_mode` and a `source` summary (filename, package vs stage file, size, etag). |
-| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode?, limit_records? }`. Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. `limit_records` (1–10,000, uploaded files only) runs the first N records: the API stores them as their own source (`<name> (first N).<ext>`, same format) so the job, its results and retries read exactly those records. |
-| GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign, environment, `execution_mode` and `progress` (throughput, ETA, SLA, stall; see below). |
+| POST   | `/jobs`                                    | operator | Start a job. Body: `{ rule_template_id, source_ref, campaign_id?, execution_mode?, limit_records?, priority? }`. `priority` is the intake band, `"P0"`/`"P1"`/`"P2"` or `0`–`2` (default P1, `400` otherwise; see [Intake priority](#intake-priority-and-the-admission-queue-bl-007)). Without `campaign_id` the job is recorded in the organization's default campaign; another organization's campaign is `400`. `execution_mode` is `standard` (default) or `test`, is fixed at submission and is returned on every job. `limit_records` (1–10,000, uploaded files only) runs the first N records: the API stores them as their own source (`<name> (first N).<ext>`, same format) so the job, its results and retries read exactly those records. |
+| GET    | `/jobs/{id}`                               | viewer+  | Fetch + counters + `source` summary, `batch_id`, campaign, environment, `execution_mode`, the intake fields (`priority`, `priority_source`, `priority_reason`, `queue_state`, `queued_at`, `admitted_at`; while queued also `queue_position` and `queue`) and `progress` (throughput, ETA, SLA, stall; see below). |
 | POST   | `/jobs/{id}/pause`                         | operator | Signal Temporal to pause. |
 | POST   | `/jobs/{id}/resume`                        | operator | Resume a paused job. |
 | POST   | `/jobs/{id}/cancel`                        | operator | Cancel; rows in-flight finish. |
@@ -162,18 +162,48 @@ sources to the transform worker, scoped by organization (previews) or job.
 | GET    | `/jobs/{id}/stream`                        | viewer+  | SSE: live counters + row events. |
 | GET    | `/jobs/{id}/progress`                      | viewer+  | The job page's live view (DEF-008): everything a `/jobs/running` item has plus `series` (records per second between consecutive progress samples over `window_seconds`) and `capacity` (the destinations this job writes to, with every running job's share; see `/destinations/capacity`). |
 | GET    | `/jobs/{id}/timeline`                      | viewer+  | The job's timeline in words, newest first, paged (`page`, `page_size` ≤ 200): audit records of the job and its rows, lifecycle events, notifications and reconciliation runs. Each item: `at`, `source` (`audit`, `event`, `reconciliation`, `job`), `action`, `actor`, `text`. |
-| GET    | `/jobs/running`                            | viewer+  | Every pending, running or paused job of the organization (DEF-011), newest first, with live figures: `expected` (total records, null until known) and `expected_basis`, `processed`, `failed`, `unresolved`, `done`, `read`, `in_flight`, `remaining`, `rate_rps` (records reaching an outcome per second over the last minute), `throughput` (BL-008), `eta_seconds` with `eta_status` (`available` = the BL-008 ETA; `estimated` = a projection from the current rate while BL-008 is still measuring; else `uncertain`/`unavailable` with `eta_reason`), `completes_at`, `elapsed_seconds`, `file`, `destination` (quota key or URL host) and `destinations` (each with `limit_rps`, `declared_limit`, `calls_per_record`), `mode` (`rows`, `max_parallel_rows`, `chunks` when the run reports them) and `counts_source`. Also `combined_rps` and `sample_seconds`. Counts come from `jobs.totals_json`; without the engine's per-row totals trigger (migration 0027) an active job's counts are taken from its `job_rows` (`counts_source: "job_rows"`) so they move per row. |
+| GET    | `/jobs/running`                            | viewer+  | Every pending, running or paused job of the organization (DEF-011), newest first, with live figures: `expected` (total records, null until known) and `expected_basis`, `processed`, `failed`, `unresolved`, `done`, `read`, `in_flight`, `remaining`, `rate_rps` (records reaching an outcome per second over the last minute), `throughput` (BL-008), `eta_seconds` with `eta_status` (`available` = the BL-008 ETA; `estimated` = a projection from the current rate while BL-008 is still measuring; else `uncertain`/`unavailable` with `eta_reason`), `completes_at`, `elapsed_seconds`, `file`, `destination` (quota key or URL host) and `destinations` (each with `limit_rps`, `declared_limit`, `calls_per_record`), `mode` (`rows`, `max_parallel_rows`, `chunks` when the run reports them), `counts_source` and the intake fields. Also `combined_rps` and `sample_seconds`. Jobs waiting in the admission queue are not in `items` but in `queue.items`, in start order, each with `queue_position` and `queue_wait_seconds`; `queue` also carries the settings (see [Intake priority](#intake-priority-and-the-admission-queue-bl-007)). Counts come from `jobs.totals_json`; without the engine's per-row totals trigger (migration 0027) an active job's counts are taken from its `job_rows` (`counts_source: "job_rows"`) so they move per row. |
 | GET    | `/destinations/capacity`                   | viewer+  | Per destination (quota key, else URL host) written to by a running job: `limit_rps` (the template's `destination.quota.requestsPerSecond`, the lowest when several share a key; `declared_limit` false when it is the orchestrator default `DESTINATION_QUOTA_DEFAULT_RPS`, 50), `used_rps`, `used_pct` and `jobs` (`job_id`, `name`, `rps`, counting one call per step per record). |
 | GET    | `/jobs/{id}/rows/{row_index}/inputs`       | viewer+  | Input revisions of a row (revision 0 is the record as read), whether it can be corrected and why not. |
 | POST   | `/jobs/{id}/rows/{row_index}/inputs`       | operator | Test executions only: save a correction as a new revision. |
 | POST   | `/jobs/{id}/rows/{row_index}/preview`      | operator | Test executions only: payloads a retry would send. |
 | POST   | `/jobs/{id}/rows/{row_index}/inputs/{revision}/retry` | operator | Test executions only: retry just this row from a revision. |
 | GET    | `/jobs/{id}/rows/{row_index}/attempts`     | viewer+  | Correction retries (with the evidence each replaced) and operation-ledger sends for the row. |
-| POST   | `/jobs/{id}/rerun`                         | operator | **Run again** (DEF-016): a new job on the same `source_ref` (no re-upload), in the same campaign. Body `{ "rule_template_id"?: <a published version of the same template; default the job's own>, "execution_mode"?: "test" \| "standard" }`. Returns `{ "job": <job>, "rerun_of": <id>, "warning": "Records already sent by job #N will be sent again…" }`: idempotency keys are per job, so the destination sees duplicates unless it de-duplicates itself. Recorded in Activity as `job rerun` on the new job, linked from the original job's Activity. `400` for another template's version, a draft, or a source that can no longer be resolved. |
+| POST   | `/jobs/{id}/rerun`                         | operator | **Run again** (DEF-016): a new job on the same `source_ref` (no re-upload), in the same campaign. Body `{ "rule_template_id"?: <a published version of the same template; default the job's own>, "execution_mode"?: "test" \| "standard", "priority"?: "P0" \| "P1" \| "P2" }`. Without `priority` the new job takes the original's band (`priority_source: "rerun"`); either way it is the new job's own, and neither band changes later. Returns `{ "job": <job>, "rerun_of": <id>, "warning": "Records already sent by job #N will be sent again…" }`: idempotency keys are per job, so the destination sees duplicates unless it de-duplicates itself. Recorded in Activity as `job rerun` on the new job, linked from the original job's Activity. `400` for another template's version, a draft, or a source that can no longer be resolved. |
 | GET    | `/jobs/{id}/activity`                      | viewer+  | The job's Activity, including its records' corrections and exceptions and its re-runs. |
 
 Rows in `GET /jobs/{id}/rows` carry `input_revision` (`null` = the record as
 read).
+
+### Intake priority and the admission queue (BL-007)
+
+Fields on every job (`GET /jobs`, `GET /jobs/{id}`, `POST /jobs`,
+`/jobs/running`, `/jobs/{id}/progress`):
+
+| Field | Meaning |
+|---|---|
+| `priority` | `"P0"`, `"P1"` or `"P2"`; fixed when the job is recorded (the database refuses changes). |
+| `priority_source` | `schedule`, `connector`, `pattern` (connector filename rule), `metadata` (object metadata or tag), `package` (stage job of a package), `request` (`POST /jobs` or Run again), `rerun` (kept from the original) or `default`. |
+| `priority_reason` | Why, in words, e.g. `filename a.vip.csv matches the connector rule "*.vip.csv" (P0)`. |
+| `queue_state` | `queued` while waiting for a running-job slot, `admitted` once given one, `null` when the job never went through the gate (no cap, or started before the upgrade). |
+| `queued_at`, `admitted_at` | When it joined the queue and when it was admitted. |
+| `queued` | Live views only: waiting now (`queue_state` = `queued` and not finished). |
+| `queue_wait_seconds` | Live views only: time in the queue so far, or until admission. |
+| `queue_position` | While queued (`/jobs/{id}`, `/jobs/{id}/progress`, `/jobs/running` → `queue.items`): 1 = starts next, in queue order (band, then arrival). It counts every organization's queued jobs, because the installation's slots are shared; nothing else about them is returned. The fair-share exception can start a lower-band job first. |
+
+`queue` (on `/jobs/running`, and on a queued job's `/jobs/{id}` and
+`/jobs/{id}/progress`): `max_running` and `fair_share_every` as the
+orchestrator last reported them (`ADMISSION_MAX_RUNNING`,
+`ADMISSION_FAIR_SHARE_EVERY`), `capped` (`max_running` > 0),
+`reported_at`, `total_queued` (installation-wide) and, on `/jobs/running`
+only, `items`. The rule itself is in
+[scheduling](scheduling.md#admission).
+
+Packages return `priority`, `priority_source` and `priority_reason` too
+(`GET /batches`, `GET /batches/{id}`), and `POST /batches` takes an optional
+`priority` (default P1). A package's stage jobs take its band
+(`priority_source: "package"`). Packages recorded before bands existed are
+P1 with a `null` source.
 
 ### Correcting a failed row in a test execution (UX-04)
 
@@ -514,6 +544,15 @@ inference rules, and limits.
 | POST   | `/connectors/{id}/oauth/salesforce/start` | editor | Returns Salesforce auth URL. |
 | GET    | `/connectors/{id}/oauth/salesforce/callback` | — | OAuth redirect target. |
 
+Watched connectors (`watched_prefix`, `watched_sftp`) accept intake
+priority settings in `config_json` (BL-007): `priority` (one band for
+everything picked up) and `priority_rules`
+(`[{ "pattern": "*.vip.csv", "priority": "P0" }, …]`, first match wins, at
+most 100). Bands are `"P0"`/`"P1"`/`"P2"` or `0`–`2`; a bad band, a
+pattern with an unclosed `[` or a trailing `\`, or these keys on another
+connector kind are `400`. See
+[connectors](connectors.md#intake-priority-bl-007).
+
 ## Destination credentials
 
 Credentials that templates name in `destination.auth.secretRef` (for
@@ -603,6 +642,14 @@ and the version it was created with. Each file it picks up runs the
 template's **active version** (DEF-016) unless the schedule's
 `follow_active_version` column is false (default true; not yet settable
 through the API), in which case it keeps the created version.
+
+Schedules carry `priority` (BL-007): `"P0"`, `"P1"`, `"P2"` or `null`.
+`POST /schedules` and `PUT /schedules/{id}` accept it (`"P0"`–`"P2"` or
+`0`–`2`); on `PUT`, `null` clears it and an omitted field leaves it. When
+set, every file the schedule picks up gets that band, ahead of the
+connector's settings and the object's metadata. It applies to files picked
+up after the change; jobs already recorded keep their band. Recorded in
+the audit trail.
 
 ## Releases (promotion between installations)
 

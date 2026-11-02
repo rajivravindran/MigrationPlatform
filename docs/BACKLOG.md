@@ -323,10 +323,10 @@ failed-row-ratio threshold. See `docs/api.md` → Notifications and
 
 | Field | Value |
 |-------|--------|
-| **Status** | `proposed` |
+| **Status** | `implemented-unverified` (2026-11-02) |
 | **Priority** | P1 (multi-tenant / cutover) |
 | **Added** | 2026-08-07 |
-| **Related** | Watched prefix `sort`: `lexical` \| `mtime` only ([connectors](connectors.md)) |
+| **Related** | Watched prefix `sort`: `lexical` \| `mtime` ([connectors](connectors.md#intake-priority-bl-007)); admission rule in [scheduling](scheduling.md#intake-priority-and-the-admission-queue-bl-007); knobs in [operations](operations.md#intake-admission-queue-bl-007); BL-008 SLA targets |
 
 **Problem**
 
@@ -346,6 +346,62 @@ always drained before best-effort drops when workers are saturated.
 
 - Cross-org global priority preemption of in-flight jobs (cancel running
   low priority to free capacity) — separate, dangerous epic
+
+**Implementation (2 Nov 2026, implemented-unverified).** Migration
+`0034_intake_priority`: a band (0 = P0, 1 = P1 default, 2 = P2) with
+`priority_source` and `priority_reason` on jobs and packages, an optional
+band on schedules, `queue_state`/`queued_at`/`admitted_at` on jobs,
+`admission_state` (fair-share counter and reported settings), and a
+trigger that refuses any change to a recorded band.
+
+- *Bands.* Watched files and packages take, in order, the schedule's band,
+  the connector's `priority`, the connector's `priority_rules` (filename or
+  key glob, first match), the object's metadata or tag `priority` (object
+  store only), else P1 (`internal/priority`). Stage jobs take their
+  package's band; plan-run jobs their schedule's. `POST /jobs` and
+  `POST /batches` take an optional `priority`; Run again takes one, else
+  the original's band, as its own choice.
+- *Admission.* With `ADMISSION_MAX_RUNNING` > 0, a new `MigrationWorkflow`
+  asks `AdmitJob` before loading its template and polls while the cap is
+  reached. Next start: the oldest job of the highest waiting band; after
+  `ADMISSION_FAIR_SHARE_EVERY` (default 4) consecutive starts that pass over
+  waiting lower-band work, the longest-waiting lower-band job starts. The
+  k-th oldest bypassed job starts within k×(N+1) starts. Running and paused
+  jobs keep their slots (no preemption). Within one fire, a watch also
+  starts new files and packages highest band first. Both workflow changes
+  are behind `GetVersion`; long waits continue as new.
+- *Visibility.* `/jobs/running` lists waiting jobs under `queue` in start
+  order with `queue_position`, band, source, reason and wait; job, list,
+  progress and package responses carry the band. Jobs page: **Waiting to
+  start** in Running now, a Priority column, Queued status. Job page: queue
+  place and rule, and the band with why. Metrics
+  `intake_queued_jobs{band}`, `intake_admissions_total{band,how}`.
+- *BL-008.* No second taxonomy: bands order intake only; SLA targets stay
+  per template, and their clock includes queue time. Queued jobs are not
+  reported as stalled.
+
+Executed (2 Nov 2026, local): Go unit tests for band derivation, the
+picker, `Drain` and the starvation bound (randomised, 200 trials); Go
+workflow tests for the gate, continue-as-new on a long wait, ordering of six
+concurrent jobs under a cap of 1 (fair share and strict), watch ordering and
+pre-change histories; existing replay tests; Go Postgres integration
+(`AdmitJob` ordering and cap on the real tables, recording, redelivery,
+package inheritance, immutability); Rust unit and route tests
+(`tests/intake_priority.rs`); web lint, type check and build.
+
+Not done / not evidenced:
+
+- No live-stack run: never exercised with real Temporal, several worker
+  replicas or MinIO object metadata (the metadata read is untested against
+  a real store).
+- The queue is installation-wide; there is no per-organization fairness,
+  and positions count other organizations' queued jobs.
+- Queue wait counts toward the 24 h / 48 h execution timeouts of watched,
+  plan-run and stage workflows; a job that cannot start in time fails.
+- A freed slot is taken at the next poll (`ADMISSION_POLL_INTERVAL`, 15 s),
+  not immediately; no signal wakes the next job.
+- No UI to set a schedule's or connector's band (API only); no per-band SLA.
+- Retries of existing jobs' rows and preview/preflight runs are not gated.
 
 ---
 
@@ -431,6 +487,6 @@ scoped API keys. NL template design exists only as `POST /mapping-suggestions`
 | BL-004 | Edit payload (or source row) then retry | P1 | implemented-unverified (test executions) |
 | BL-005 | Field-level encrypt / tokenize / decrypt + key management | P1 | proposed |
 | BL-006 | Notify a person when a job (or batch) fails | P0 | in progress (implemented-unverified) |
-| BL-007 | Intake priority queues for watched buckets / SFTP | P1 | proposed |
+| BL-007 | Intake priority queues for watched buckets / SFTP | P1 | implemented-unverified (2026-11-02) |
 | BL-008 | Processing ETA + per-file / per-class SLA | P1 | in progress (implemented-unverified) |
 | BL-009 | First-class agent / MCP surface | P1 | proposed |
