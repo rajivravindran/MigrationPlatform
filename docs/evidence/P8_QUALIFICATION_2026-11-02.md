@@ -417,7 +417,7 @@ layout and P8 live Playwright specs, and the k6 guard threshold.
 - Run, for completeness: the full Rust Docker route suite
   (`cargo test --tests -- --ignored`, testcontainers Postgres) on the
   release candidate: **90 passed, 0 failed** in 22 test files
-  (`raw/P8_2026-11-02/rust-route-suite.log`), plus the DEF-036 route test
+  (`raw/P8_2026-11-02/rust-route-suite.txt`), plus the DEF-036 route test
   added afterwards (`jobs_ui`: 9/9).
 
 - **GitHub**: exact-commit CI, the `images.yml` promotion gate and GitHub

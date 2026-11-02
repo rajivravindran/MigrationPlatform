@@ -1,0 +1,30 @@
+==> continue-as-new: 1,250 rows across continue-as-new: one receipt per record, totals carried
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [PASS] job continued as new at least once and its last run completed
+    => PASSED (252.2s)
+==> long-chain: F4: 10-step chain, two continuations, input ending exactly at a boundary
+    [PASS] probe: job succeeded
+    [PASS] probe: totals
+    [PASS] probe: one row per record
+    [PASS] probe: every record has exactly one effect per step
+    [PASS] probe: no extra effects
+    [PASS] probe: at least two continuations, exactly one completed run
+    [PASS] probe: every run stayed under the 10,000-event budget
+    [PASS] boundary: job succeeded
+    [PASS] boundary: totals
+    [PASS] boundary: one row per record
+    [PASS] boundary: every record has exactly one effect per step
+    [PASS] boundary: no extra effects
+    [PASS] boundary: at least two continuations, exactly one completed run
+    [PASS] boundary: every run stayed under the 10,000-event budget
+    [PASS] boundary: the final run's only ingest read zero rows and reached EOF
+    => PASSED (986.8s)
+
+2/2 scenarios passed; evidence in tests/harness/out/

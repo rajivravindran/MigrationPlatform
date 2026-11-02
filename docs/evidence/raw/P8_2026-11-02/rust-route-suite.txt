@@ -1,0 +1,43 @@
+     Running tests/activity.rs (target/debug/deps/activity-99a8fe2db3b81704)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.99s
+     Running tests/campaigns.rs (target/debug/deps/campaigns-3f373bf1fd0789cb)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.02s
+     Running tests/crypto_keys.rs (target/debug/deps/crypto_keys-0e6806a67e24a28c)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.02s
+     Running tests/dependencies.rs (target/debug/deps/dependencies-4c264611e3db7e8d)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.46s
+     Running tests/destination_credentials.rs (target/debug/deps/destination_credentials-9c5af6facf1df323)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.89s
+     Running tests/executive_report.rs (target/debug/deps/executive_report-31c69694657edda1)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.81s
+     Running tests/intake_priority.rs (target/debug/deps/intake_priority-9409ba7a8dd75cda)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.98s
+     Running tests/integration_db.rs (target/debug/deps/integration_db-285d607f62297426)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.00s
+     Running tests/job_lifecycle.rs (target/debug/deps/job_lifecycle-113aa9038bd82418)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.14s
+     Running tests/jobs_ui.rs (target/debug/deps/jobs_ui-69223a71ea7f1eeb)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.45s
+     Running tests/master_key_rotation.rs (target/debug/deps/master_key_rotation-0e90c7453693ec2d)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.63s
+     Running tests/notifications.rs (target/debug/deps/notifications-6113732e7a86c1a8)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.36s
+     Running tests/operations_api.rs (target/debug/deps/operations_api-cdd28aabdec3ed76)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.77s
+     Running tests/preview_preflight.rs (target/debug/deps/preview_preflight-774a76c3c06a917b)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.22s
+     Running tests/python_modules.rs (target/debug/deps/python_modules-b5bb59b0e5d52b06)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 78.65s
+     Running tests/reconciliation.rs (target/debug/deps/reconciliation-188c9632fdc3c69e)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.64s
+     Running tests/relationships.rs (target/debug/deps/relationships-24597f25a7f07aa5)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.11s
+     Running tests/releases.rs (target/debug/deps/releases-8c66d4dcb044c02f)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 68.93s
+     Running tests/row_corrections.rs (target/debug/deps/row_corrections-1e30ab88165ac665)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.48s
+     Running tests/service_accounts.rs (target/debug/deps/service_accounts-35c33baa55fcab4b)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.03s
+     Running tests/source_authz.rs (target/debug/deps/source_authz-63004734dc4e0437)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.57s
+     Running tests/template_validation.rs (target/debug/deps/template_validation-b07101e2e6279bb6)

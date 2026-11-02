@@ -1,0 +1,14 @@
+==> throughput: 20,000-row independent-rows job on 1, 2 and 4 orchestrator replicas (DEF-009/DEF-012)
+    1 replica(s): {"job_id": 152, "status": "succeeded", "totals": {"blocked": 0, "expected": 20000, "failed": 0, "processed": 20000, "total": 20000, "unresolved": 0}, "wall_s": 142.7, "rows_per_s_wall": 140.2, "rows_per_s_destination": 141.9, "rows_per_s_after_first_row": 142.3, "receipts": 20000, "unique_external_ids": 20000, "workers": 1, "worker_names": ["fd76fb2fd147"], "chunks": {"active": 0, "created": 40, "
+    2 replica(s): {"job_id": 153, "status": "succeeded", "totals": {"blocked": 0, "expected": 20000, "failed": 0, "processed": 20000, "total": 20000, "unresolved": 0}, "wall_s": 136.7, "rows_per_s_wall": 146.3, "rows_per_s_destination": 147.3, "rows_per_s_after_first_row": 148.6, "receipts": 20000, "unique_external_ids": 20000, "workers": 2, "worker_names": ["e623017d64a6", "fd76fb2fd147"], "chunks": {"active": 0, 
+    4 replica(s): {"job_id": 154, "status": "succeeded", "totals": {"blocked": 0, "expected": 20000, "failed": 0, "processed": 20000, "total": 20000, "unresolved": 0}, "wall_s": 144.7, "rows_per_s_wall": 138.2, "rows_per_s_destination": 140.1, "rows_per_s_after_first_row": 140.3, "receipts": 20000, "unique_external_ids": 20000, "workers": 4, "worker_names": ["d33cd417c999", "e623017d64a6", "fd76fb2fd147", "fdbf57ac
+    [PASS] 1 replica(s): job succeeded
+    [PASS] 1 replica(s): every row exactly once at the destination
+    [PASS] 2 replica(s): job succeeded
+    [PASS] 2 replica(s): every row exactly once at the destination
+    [PASS] 4 replica(s): job succeeded
+    [PASS] 4 replica(s): every row exactly once at the destination
+    numbers: {"rows": 20000, "quota_rps": 5000.0, "runs": {"1": {"wall_s": 142.7, "rows_per_s_wall": 140.2, "rows_per_s_destination": 141.9, "rows_per_s_after_first_row": 142.3, "workers": 1}, "2": {"wall_s": 136.7, "rows_per_s_wall": 146.3, "rows_per_s_destination": 147.3, "rows_per_s_after_first_row": 148.6, "workers": 2}, "4": {"wall_s": 144.7, "rows_per_s_wall": 138.2, "rows_per_s_destination": 140.1, "rows_per_s_after_first_row": 140.3, "workers": 4}}}
+    => PASSED (488.1s)
+
+1 passed, 0 failed: []
