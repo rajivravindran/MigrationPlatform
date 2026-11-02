@@ -23,7 +23,7 @@ help:
 	@echo "  make build       Build all images"
 	@echo "  make rebuild     Force rebuild of all images"
 	@echo "  make seed        Create demo org, admin user, sample template + CSV"
-	@echo "  make smoke       Run k6 compose smoke (100k rows by default)"
+	@echo "  make smoke       Run the k6 compose smoke (1,000 rows; needs make harness-up)"
 	@echo "  make test        Run all unit/integration tests"
 	@echo "  make harness-up  Stack + destination fixture; then make harness-setup harness"
 	@echo
@@ -116,9 +116,14 @@ rebuild:
 seed:
 	./scripts/seed.sh
 
+# The CI compose-smoke k6 step: a generated CSV through a job to the harness
+# destination fixture (make harness-up && make seed first). The target used
+# to run tests/load/smoke-compose.js, which does not exist (DEF-026).
 smoke:
-	ROWS=$${ROWS:-100000} BASE_URL=$${BASE_URL:-http://localhost:8080} \
-	  k6 run tests/load/smoke-compose.js
+	python3 tests/load/generate_csv.py --rows $${ROWS:-1000} --out $${SOURCE_CSV:-/tmp/smoke.csv}
+	TOKEN=$$(./scripts/login.sh) API=$${API:-http://localhost:8080} SOURCE_CSV=$${SOURCE_CSV:-/tmp/smoke.csv} \
+	  DEST_URL=$${DEST_URL:-http://destination-fixture:8099/v1/smoke} \
+	  k6 run tests/load/smoke_laptop.js
 
 test: test-rust test-go test-py test-web test-schema test-mcp
 

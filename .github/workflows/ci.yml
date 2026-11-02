@@ -144,7 +144,9 @@ jobs:
       - name: Run smoke test
         env:
           API: http://localhost:8080
-          RULE_TEMPLATE_ID: "1"
+          # The harness destination fixture, not the seed template's
+          # external httpbin.org (DEF-026): local, deterministic, fast.
+          DEST_URL: http://destination-fixture:8099/v1/smoke
           SOURCE_CSV: /tmp/smoke.csv
         run: |
           TOKEN=$(curl -fsS -X POST "$API/auth/login" \

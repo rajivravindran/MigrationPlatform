@@ -277,7 +277,11 @@ services:
       MINIO_BUCKET: migration
       # Dev only: compose-network destinations resolve to private IPs.
       ALLOW_PRIVATE_DESTINATIONS: "true"
-    ports: ["9465:9464"]
+    # A host port range, not one port, so `docker compose up -d --scale
+    # orchestrator=N` can start more replicas (DEF-025): each replica's
+    # metrics get the next free port from 9470 (`docker compose ps` shows
+    # which). Prometheus scrapes orchestrator:9464 on the compose network.
+    ports: ["9470-9479:9464"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       temporal: { condition: service_healthy }
