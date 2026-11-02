@@ -51,6 +51,17 @@ user.
 | DEF-035 | A finished job from before the upgrade says "total not known yet" | S3 | open | 2026-11-02 |
 | DEF-036 | Uploads over 2 MB fail ("Error parsing multipart/form-data request") | S1 | fixed | 2026-11-02 |
 | DEF-037 | The install.md quick start installs the 13 August 2026 build from Docker Hub | S1 | open (needs an image push) | 2026-11-02 |
+| DEF-038 | Edit & retry preview shows the pipeline JSON and untransformed values | S3 | open | 2026-11-02 |
+| DEF-039 | A quota wait that times out marks rows failed instead of retrying | S2 | open | 2026-11-02 |
+| DEF-040 | Provisioned Grafana dashboards query metrics that are not exported | S2 | open | 2026-11-02 |
+| DEF-041 | Template list and pickers stop at 100 templates | S2 | open | 2026-11-02 |
+| DEF-042 | Release detail page needs page scrolling at 1440×900 | S3 | open | 2026-11-02 |
+| DEF-043 | Activity hides most entries until "All campaigns" is chosen | S3 | open | 2026-11-02 |
+| DEF-044 | Operator overview names an older template version by number | S3 | open | 2026-11-02 |
+| DEF-045 | A job that finished in seconds shows "measuring" and no rate | S3 | open | 2026-11-02 |
+| DEF-046 | The sign-in page shows the Executive sidebar and the read-only pill | S3 | open | 2026-11-02 |
+| DEF-047 | Release bundle may not list a data key the template needs as a binding | S2 | open | 2026-11-02 |
+| DEF-048 | Dependency graph shows "In progress" for a package waiting on a prerequisite | S3 | open | 2026-11-02 |
 
 ---
 
@@ -1981,3 +1992,135 @@ release images (`ghcr.io/<org>/…:vX.Y.Z`) that do not exist yet.
 `make hub-push` (multi-arch) of the release candidate and `make demo-pack`,
 or a versioned install pack with released images; then repeat the
 quick start. install.md now warns about both points.
+
+---
+
+### DEF-038 — Edit & retry preview shows the pipeline JSON and untransformed values
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+The payload preview in the row inspector's Edit & retry tab shows the template's `$from` / `$steps` nodes and the untransformed source values. The retry itself sends correctly transformed values (checked at the destination fixture), so only the preview is wrong.
+
+---
+
+### DEF-039 — A quota wait that times out marks rows failed instead of retrying
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S2 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+Job 223 on the P8 stack has rows marked failed with "destination quota: no capacity after waiting 1m15s". Nothing was sent. The architecture says a quota wait is retried, so these rows should stay pending or retry, not fail.
+
+---
+
+### DEF-040 — Provisioned Grafana dashboards query metrics that are not exported
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S2 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+All four provisioned dashboards query names such as `migration_job_rows_processed_total` and `python_sandbox_*` that no service exports, so most panels show "No data". Explore with `rows_committed_total` works.
+
+---
+
+### DEF-041 — Template list and pickers stop at 100 templates
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S2 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+`GET /rule-templates` returns at most 100 templates and does not page. With 159 templates the Templates page says "100 templates" and the SLA target, release export and schedule pickers miss the rest.
+
+---
+
+### DEF-042 — Release detail page needs page scrolling at 1440×900
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+`/releases/{id}` scrolls the page at 1440×900, against the no-scroll rule. The layout spec does not cover it yet.
+
+---
+
+### DEF-043 — Activity hides most entries until "All campaigns" is chosen
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+The Activity page's Campaign filter defaults to the top-bar campaign, which hides template, credential, release and sign-in entries that have no campaign.
+
+---
+
+### DEF-044 — Operator overview names an older template version by number
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+A job that ran an older template version is listed as "Template #162" instead of the template's name and version.
+
+---
+
+### DEF-045 — A job that finished in seconds shows "measuring" and no rate
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+Job #228 finished in 6 seconds and its page shows "measuring · left", "— current rate" and "No samples for this job" instead of the final duration and average rate.
+
+---
+
+### DEF-046 — The sign-in page shows the Executive sidebar and the read-only pill
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+When signed out, the sign-in page renders the Executive workspace sidebar and the "Read-only view" pill around the form.
+
+---
+
+### DEF-047 — Release bundle may not list a data key the template needs as a binding
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S2 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+Not verified. A release bundle's "Needs bindings" list did not include the `guest-pii` data key that its template's Protect step uses. If confirmed, importing the release elsewhere would fail at run time rather than at import.
+
+---
+
+### DEF-048 — Dependency graph shows "In progress" for a package waiting on a prerequisite
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S3 |
+| **Status** | `open` |
+| **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
+
+`spa-offers@1` is shown as "In progress" while its package is waiting for a prerequisite nobody provides; it should say it is waiting and why.
