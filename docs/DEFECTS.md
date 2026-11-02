@@ -49,6 +49,8 @@ user.
 | DEF-033 | Settings → Notifications scrolls once there are several channels (screen-reader legend not clipped) | S3 | fixed | 2026-11-02 |
 | DEF-034 | Restore runbook: the database swap is refused while the Postgres exporter is connected; object storage and Compose not covered | S3 | fixed | 2026-11-02 |
 | DEF-035 | A finished job from before the upgrade says "total not known yet" | S3 | open | 2026-11-02 |
+| DEF-036 | Uploads over 2 MB fail ("Error parsing multipart/form-data request") | S1 | fixed | 2026-11-02 |
+| DEF-037 | The install.md quick start installs the 13 August 2026 build from Docker Hub | S1 | open (needs an image push) | 2026-11-02 |
 
 ---
 
@@ -1915,3 +1917,67 @@ their page reads "20 records processed · total not known yet" and Remaining
 
 For a finished job without a counted total, use the final `total` ("20 of
 20 · 100 %").
+
+---
+
+### DEF-036 — Uploads over 2 MB fail
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S1 (a 100,000-row file cannot be uploaded; the product targets a million rows per run) |
+| **Found** | 2026-11-02, P8, creating demo data: a 100,000-row CSV (4.4 MB) |
+| **Area** | `apps/api/src/routes/files.rs`, `infra/k8s/helm/values.yaml` (ingress) |
+
+**What happened**
+
+`POST /files` answered `400 bad request: read: Error parsing
+multipart/form-data request` for any file over 2 MB: the route had axum's
+default request-body limit. The Upload a file dialog and the MCP server use
+the same route. The 20,000-row throughput file (0.8 MB) had fitted under it.
+Behind the Helm chart's ingress-nginx the default limit is lower still
+(1 MB).
+
+**Fix**
+
+`POST /files` accepts up to `MAX_UPLOAD_MB` (default 512, 1–16384); the
+file is held in memory while it is hashed and stored, so the setting is the
+API's memory budget per upload. The Helm ingress gets
+`nginx.ingress.kubernetes.io/proxy-body-size: 512m`.
+
+**Verification**
+
+Unit test `upload_limit_defaults_and_bounds`; route test
+`uploads_larger_than_two_megabytes_are_accepted` (4.4 MB through
+`POST /files`); on the live stack the same 100,000-row file uploads and runs
+(the demo job in the P8 record).
+
+---
+
+### DEF-037 — The install.md quick start installs the 13 August 2026 build
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` (the warning in install.md is fixed; publishing images needs the owner) |
+| **Severity** | S1 for a release (the documented customer install is not the release) |
+| **Found** | 2026-11-02, P8 fresh install following `docs/install.md` |
+| **Area** | Docker Hub `rajivravindran/migration-*:demo`, `infra/migration-demo-pack.zip` |
+
+**What happened**
+
+Following the Quick start exactly (`unzip migration-demo-pack.zip`,
+`cd demo-pack`, `./up.sh`) worked in 2 min 32 s and signed in as
+`admin@example.com`, but it installed the `:demo` images built on
+**13 August 2026** (amd64 only): 6 database migrations against the release
+candidate's 31; `/activity`, `/reports/executive`, `/service-accounts`,
+`/crypto-keys`, `/dependencies` answer 404 and the Data keys and
+Dependencies pages do not exist. `up.sh` also seeds whatever answers on
+`localhost:8080`, so on a machine with another stack it would seed that one.
+The "compose sketch" for licensed installs refers to a vendor pack and
+release images (`ghcr.io/<org>/…:vX.Y.Z`) that do not exist yet.
+
+**Needed**
+
+`make hub-push` (multi-arch) of the release candidate and `make demo-pack`,
+or a versioned install pack with released images; then repeat the
+quick start. install.md now warns about both points.

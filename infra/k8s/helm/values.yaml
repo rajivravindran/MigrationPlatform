@@ -171,6 +171,9 @@ ingress:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    # Uploads (POST /files) up to the API's MAX_UPLOAD_MB (default 512);
+    # ingress-nginx refuses bodies over 1m by default (DEF-036).
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
   hosts:
     api: api.example.com
     web: app.example.com

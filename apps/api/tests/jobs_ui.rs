@@ -1358,3 +1358,34 @@ async fn exceptions_group_by_cause_and_bulk_actions() {
         "another organization's group is empty for it"
     );
 }
+
+/// DEF-036: `POST /files` took axum's default 2 MB body limit, so a
+/// 100,000-row CSV (about 4 MB) could not be uploaded.
+#[tokio::test]
+#[ignore] // requires docker
+async fn uploads_larger_than_two_megabytes_are_accepted() {
+    let h = setup().await;
+    let mut csv = String::from("external_id,email,name,country\n");
+    for i in 0..100_000 {
+        csv.push_str(&format!("R-{i:06},r{i}@crs.test,Reservation {i},PT\n"));
+    }
+    assert!(csv.len() > 4 * 1024 * 1024, "{} bytes", csv.len());
+    let boundary = "p8-boundary";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.csv\"\r\n\
+         Content-Type: text/csv\r\n\r\n{csv}\r\n--{boundary}--\r\n"
+    );
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/files")
+        .header("authorization", format!("Bearer {}", h.a.token))
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(axum::body::Body::from(body))
+        .unwrap();
+    let (s, up) = h.send(req).await;
+    assert_eq!(s, StatusCode::OK, "{up}");
+    assert_eq!(up["source_ref"]["size"], csv.len() as i64);
+}
