@@ -133,10 +133,13 @@ async fn first_records(
             "limit_records needs an uploaded file, not a connector".into(),
         ));
     };
-    let filename = src
-        .filename
-        .clone()
-        .unwrap_or_else(|| src.object_key.rsplit('/').next().unwrap_or("source").to_string());
+    let filename = src.filename.clone().unwrap_or_else(|| {
+        src.object_key
+            .rsplit('/')
+            .next()
+            .unwrap_or("source")
+            .to_string()
+    });
     let format = crate::routes::template_match::data_format(&filename).unwrap_or("csv");
     let record_tag: Option<String> = sqlx::query_scalar(
         "SELECT schema_json->'source'->'options'->>'recordTag' FROM rule_templates WHERE id = $1",
@@ -364,7 +367,14 @@ pub struct JobsListQuery {
     pub page_size: Option<i64>,
 }
 
-const JOB_STATUSES: [&str; 6] = ["pending", "running", "paused", "succeeded", "failed", "cancelled"];
+const JOB_STATUSES: [&str; 6] = [
+    "pending",
+    "running",
+    "paused",
+    "succeeded",
+    "failed",
+    "cancelled",
+];
 
 /// The statuses a list filter selects; `running` includes jobs still starting.
 fn status_filter(status: Option<&str>) -> ApiResult<Option<Vec<String>>> {
@@ -535,7 +545,10 @@ async fn get_job(
     let mut job = row.map(JobJoinRow::into_json).ok_or(ApiError::NotFound)?;
     // Place in the admission queue while waiting for a slot (BL-007).
     let waiting = job["queue_state"] == "queued"
-        && matches!(job["status"].as_str(), Some("pending" | "running" | "paused"));
+        && matches!(
+            job["status"].as_str(),
+            Some("pending" | "running" | "paused")
+        );
     if waiting {
         let queue = crate::priority::load_queue(&state.db).await?;
         if let Some(obj) = job.as_object_mut() {

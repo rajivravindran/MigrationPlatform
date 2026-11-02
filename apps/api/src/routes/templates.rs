@@ -213,7 +213,9 @@ fn check_crypto_spec(spec: &Value, at: &str, in_pipeline: bool) -> Result<(), St
     }
     if let Some(p) = spec.get("persistDecrypted") {
         if !p.is_boolean() {
-            return Err(format!("{at}: $crypto persistDecrypted must be true or false"));
+            return Err(format!(
+                "{at}: $crypto persistDecrypted must be true or false"
+            ));
         }
     }
     let has_from = spec.contains_key("$from");
@@ -227,10 +229,19 @@ fn check_crypto_spec(spec: &Value, at: &str, in_pipeline: bool) -> Result<(), St
         return Ok(());
     }
     match (has_from, has_resp) {
-        (true, true) => Err(format!("{at}: $crypto takes $from or $fromResponse, not both")),
-        (false, false) => Err(format!("{at}: $crypto needs $from or $fromResponse as its input")),
+        (true, true) => Err(format!(
+            "{at}: $crypto takes $from or $fromResponse, not both"
+        )),
+        (false, false) => Err(format!(
+            "{at}: $crypto needs $from or $fromResponse as its input"
+        )),
         (true, false) => {
-            if spec.get("$from").and_then(Value::as_str).unwrap_or("").is_empty() {
+            if spec
+                .get("$from")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
                 return Err(format!("{at}: $crypto $from must name a field"));
             }
             Ok(())
@@ -238,7 +249,9 @@ fn check_crypto_spec(spec: &Value, at: &str, in_pipeline: bool) -> Result<(), St
         (false, true) => {
             let path = spec.get("path").and_then(Value::as_str).unwrap_or("");
             if !path.starts_with('$') {
-                return Err(format!("{at}: $crypto $fromResponse needs a JSONPath in path"));
+                return Err(format!(
+                    "{at}: $crypto $fromResponse needs a JSONPath in path"
+                ));
             }
             Ok(())
         }
@@ -1001,15 +1014,21 @@ mod tests {
         }})))
         .expect_err("standalone $crypto with $lookup input");
         assert!(
-            err.to_string().contains("$crypto cannot read a $lookup directly"),
+            err.to_string()
+                .contains("$crypto cannot read a $lookup directly"),
             "{err}"
         );
 
-        let err = validate_template(&template(json!({"type": "http", "method": "POST", "url": "https://x/c/{p}",
+        let err = validate_template(&template(
+            json!({"type": "http", "method": "POST", "url": "https://x/c/{p}",
             "pathParams": {"p": {"$lookup": {"entity": "customer",
-                "key": {"$crypto": {"op": "encrypt", "keyRef": "pii", "$from": "id"}}}}}})))
+                "key": {"$crypto": {"op": "encrypt", "keyRef": "pii", "$from": "id"}}}}}}),
+        ))
         .expect_err("a $lookup key cannot be $crypto");
-        assert!(err.to_string().contains("cannot be a $crypto value"), "{err}");
+        assert!(
+            err.to_string().contains("cannot be a $crypto value"),
+            "{err}"
+        );
     }
 
     fn with_reconciliation(reconciliation: Value) -> Value {
@@ -1092,12 +1111,30 @@ mod tests {
     #[test]
     fn rejects_malformed_crypto_steps() {
         for (node, needle) in [
-            (json!({"$crypto": {"op": "hash", "keyRef": "k", "$from": "id"}}), "payload"),
-            (json!({"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id", "extra": 1}}), "payload"),
-            (json!({"$crypto": {"op": "encrypt", "keyRef": "k", "$fromResponse": "main"}}), "payload"),
-            (json!({"$crypto": {"op": "encrypt", "keyRef": "k"}}), "payload"),
-            (json!({"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k"}}, {"fn": "builtin.trim"}]}), "last step"),
-            (json!({"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id"}}]}), "payload"),
+            (
+                json!({"$crypto": {"op": "hash", "keyRef": "k", "$from": "id"}}),
+                "payload",
+            ),
+            (
+                json!({"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id", "extra": 1}}),
+                "payload",
+            ),
+            (
+                json!({"$crypto": {"op": "encrypt", "keyRef": "k", "$fromResponse": "main"}}),
+                "payload",
+            ),
+            (
+                json!({"$crypto": {"op": "encrypt", "keyRef": "k"}}),
+                "payload",
+            ),
+            (
+                json!({"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k"}}, {"fn": "builtin.trim"}]}),
+                "last step",
+            ),
+            (
+                json!({"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id"}}]}),
+                "payload",
+            ),
         ] {
             let err = validate_template(&with_payload(json!({"x": node.clone()})))
                 .expect_err(&format!("{node} should be rejected"));

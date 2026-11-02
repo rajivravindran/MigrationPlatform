@@ -77,11 +77,9 @@ pub(crate) async fn read_object(
         .send()
         .await
         .map_err(|e| ApiError::External(format!("s3 get: {e}")))?;
-    let total = out.content_range().and_then(|r| {
-        r.rsplit('/')
-            .next()
-            .and_then(|n| n.parse::<i64>().ok())
-    });
+    let total = out
+        .content_range()
+        .and_then(|r| r.rsplit('/').next().and_then(|n| n.parse::<i64>().ok()));
     let bytes = out
         .body
         .collect()
@@ -195,10 +193,7 @@ pub fn detect_record_tag(bytes: &[u8]) -> Option<String> {
         }
         buf.clear();
     }
-    counts
-        .into_iter()
-        .max_by_key(|(_, c)| *c)
-        .map(|(n, _)| n)
+    counts.into_iter().max_by_key(|(_, c)| *c).map(|(n, _)| n)
 }
 
 fn shape_with_tag(bytes: &[u8], truncated: bool, tag: &str) -> FileShape {
@@ -376,7 +371,10 @@ pub fn score_template(
     }
     let have: HashMap<String, &String> = shape.fields.iter().map(|f| (norm(f), f)).collect();
     let want: HashSet<String> = fields.iter().map(|f| norm(f)).collect();
-    let matched = fields.iter().filter(|f| have.contains_key(&norm(f))).count();
+    let matched = fields
+        .iter()
+        .filter(|f| have.contains_key(&norm(f)))
+        .count();
     let missing: Vec<String> = fields
         .iter()
         .filter(|f| !have.contains_key(&norm(f)))
@@ -590,8 +588,8 @@ async fn match_templates(
 
     if let Some(kind) = archive::archive_kind(&name) {
         let (bytes, _) = read_object(&state, &source.bucket, &source.object_key, None).await?;
-        let package = match_package(kind, &bytes, &templates, &rates)
-            .map_err(ApiError::ValidationFailed)?;
+        let package =
+            match_package(kind, &bytes, &templates, &rates).map_err(ApiError::ValidationFailed)?;
         return Ok(Json(json!({
             "kind": "package",
             "file": {"name": name, "size": source.size_bytes, "format": "archive"},
@@ -602,8 +600,13 @@ async fn match_templates(
     }
 
     let format = data_format(&name).unwrap_or("csv");
-    let (bytes, truncated) =
-        read_object(&state, &source.bucket, &source.object_key, Some(SHAPE_BYTES)).await?;
+    let (bytes, truncated) = read_object(
+        &state,
+        &source.bucket,
+        &source.object_key,
+        Some(SHAPE_BYTES),
+    )
+    .await?;
     let shape = file_shape(format, &bytes, truncated);
     let candidates = rank(&templates, &shape, &bytes, truncated, &rates);
     Ok(Json(json!({
@@ -761,8 +764,7 @@ pub(crate) async fn repack_package(
     }
 
     let (bytes, _) = read_object(state, &source.bucket, &source.object_key, None).await?;
-    let entries =
-        archive::read_archive(kind, &bytes, None).map_err(ApiError::ValidationFailed)?;
+    let entries = archive::read_archive(kind, &bytes, None).map_err(ApiError::ValidationFailed)?;
     let manifest = entries
         .iter()
         .find(|e| e.path == "manifest.json")
@@ -879,7 +881,11 @@ mod tests {
         let c = rank(&t, &shape, bytes, false, &HashMap::new());
         assert_eq!(c[0].template_id, 2);
         assert_eq!((c[0].matched, c[0].total), (3, 3));
-        assert!(c[0].reason.starts_with("3 of 3 columns match"), "{}", c[0].reason);
+        assert!(
+            c[0].reason.starts_with("3 of 3 columns match"),
+            "{}",
+            c[0].reason
+        );
         assert!(c[0].reason.contains("phone"));
         assert_eq!(c[1].template_id, 1);
         assert_eq!(c[1].matched, 1);
@@ -907,13 +913,26 @@ mod tests {
         let bytes = b"<rates><rate code=\"A\"><amount>1</amount></rate><rate code=\"B\"><amount>2</amount></rate></rates>";
         assert_eq!(detect_record_tag(bytes).as_deref(), Some("rate"));
         let t = vec![
-            tpl(1, "Rate plans", json!({"source": {"type": "xml", "options": {"recordTag": "rate"}, "schema": [{"name": "@code", "type": "string"}, {"name": "amount", "type": "number"}]}})),
-            tpl(2, "Other xml", json!({"source": {"type": "xml", "schema": [{"name": "amount", "type": "number"}]}})),
+            tpl(
+                1,
+                "Rate plans",
+                json!({"source": {"type": "xml", "options": {"recordTag": "rate"}, "schema": [{"name": "@code", "type": "string"}, {"name": "amount", "type": "number"}]}}),
+            ),
+            tpl(
+                2,
+                "Other xml",
+                json!({"source": {"type": "xml", "schema": [{"name": "amount", "type": "number"}]}}),
+            ),
         ];
         let shape = file_shape("xml", bytes, false);
         let c = rank(&t, &shape, bytes, false, &HashMap::new());
         assert_eq!(c[0].template_id, 1);
-        assert!(c[0].reason.starts_with("record tag <rate> and 2 of 2 fields match"), "{}", c[0].reason);
+        assert!(
+            c[0].reason
+                .starts_with("record tag <rate> and 2 of 2 fields match"),
+            "{}",
+            c[0].reason
+        );
         assert!(!c[1].compatible, "{:?}", c[1]);
         assert!(c[1].reason.contains("no <record> records"));
     }

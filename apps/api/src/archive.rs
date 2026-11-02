@@ -56,7 +56,8 @@ pub fn valid_rel_path(p: &str) -> bool {
     !p.is_empty()
         && !p.starts_with('/')
         && !p.contains(':')
-        && p.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && p.split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn normalize(name: &str) -> String {
@@ -347,8 +348,7 @@ pub fn parse_manifest(raw: &[u8]) -> Result<Manifest, String> {
     let v: Value = serde_json::from_slice(raw).map_err(|e| format!("manifest.json: {e}"))?;
     match v.get("version").and_then(Value::as_i64) {
         Some(1) => {
-            let m: RawV1 =
-                serde_json::from_value(v).map_err(|e| format!("manifest.json: {e}"))?;
+            let m: RawV1 = serde_json::from_value(v).map_err(|e| format!("manifest.json: {e}"))?;
             Ok(Manifest {
                 version: 1,
                 package_key: m.batch_id,
@@ -367,8 +367,7 @@ pub fn parse_manifest(raw: &[u8]) -> Result<Manifest, String> {
             })
         }
         Some(2) => {
-            let m: RawV2 =
-                serde_json::from_value(v).map_err(|e| format!("manifest.json: {e}"))?;
+            let m: RawV2 = serde_json::from_value(v).map_err(|e| format!("manifest.json: {e}"))?;
             Ok(Manifest {
                 version: 2,
                 package_key: m.package_key,
@@ -386,7 +385,9 @@ pub fn parse_manifest(raw: &[u8]) -> Result<Manifest, String> {
                     .collect(),
             })
         }
-        Some(n) => Err(format!("manifest.json version {n} is not supported (1 or 2)")),
+        Some(n) => Err(format!(
+            "manifest.json version {n} is not supported (1 or 2)"
+        )),
         None => Err("manifest.json has no version".into()),
     }
 }
@@ -429,7 +430,11 @@ pub struct StagePlan {
 }
 
 /// A v1 manifest (only the fields the orchestrator's strict decoder knows).
-pub fn manifest_v1(package_key: Option<&str>, on_stage_failure: &str, stages: &[StagePlan]) -> Value {
+pub fn manifest_v1(
+    package_key: Option<&str>,
+    on_stage_failure: &str,
+    stages: &[StagePlan],
+) -> Value {
     let mut m = json!({
         "version": 1,
         "onStageFailure": on_stage_failure,
@@ -706,18 +711,23 @@ mod tests {
         assert_eq!(n, 2);
         assert_eq!(out, b"id,note\n1,\"multi\nline\"\n2,b\n");
 
-        let (out, n) = head_records("json", br#"[{"a":1}, {"a":2},{"a":3}]"#, 2, "", false).unwrap();
+        let (out, n) =
+            head_records("json", br#"[{"a":1}, {"a":2},{"a":3}]"#, 2, "", false).unwrap();
         assert_eq!(n, 2);
         let v: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(v, json!([{"a":1},{"a":2}]));
 
-        let (out, n) = head_records("json", b"{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n", 1, "", false).unwrap();
+        let (out, n) =
+            head_records("json", b"{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n", 1, "", false).unwrap();
         assert_eq!((out.as_slice(), n), (&b"{\"a\":1}\n"[..], 1));
 
         let xml = b"<rates><rate><c>A</c></rate><rate><c>B</c></rate><rate/></rates>";
         let (out, n) = head_records("xml", xml, 1, "rate", false).unwrap();
         assert_eq!(n, 1);
-        assert_eq!(String::from_utf8(out).unwrap().trim(), "<rates><rate><c>A</c></rate></rates>");
+        assert_eq!(
+            String::from_utf8(out).unwrap().trim(),
+            "<rates><rate><c>A</c></rate></rates>"
+        );
     }
 
     #[test]

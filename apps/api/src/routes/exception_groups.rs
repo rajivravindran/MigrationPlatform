@@ -386,7 +386,11 @@ async fn load_targets(
     state: &AppState,
     claims: &Claims,
     body: &BulkBody,
-) -> ApiResult<(Vec<ExceptionRow>, HashMap<(i64, i64), Option<i32>>, Vec<(i64, i64)>)> {
+) -> ApiResult<(
+    Vec<ExceptionRow>,
+    HashMap<(i64, i64), Option<i32>>,
+    Vec<(i64, i64)>,
+)> {
     let cols = "x.job_id, x.row_index, x.kind, x.row_status, x.attempts, x.last_error, x.row_json,
                 x.updated_at, x.reconciliation_revision, x.verdict, x.basis, x.reconciliation_reason,
                 x.destination_id, x.job_status, x.rule_template_id, x.rule_template_version,
@@ -566,7 +570,10 @@ async fn bulk(
     let request_id = uuid::Uuid::new_v4();
     let mut out = Outcome::default();
     for k in &missing {
-        out.skip(*k, "no exception: the row is not failed, unresolved or blocked and has no discrepancy");
+        out.skip(
+            *k,
+            "no exception: the row is not failed, unresolved or blocked and has no discrepancy",
+        );
     }
 
     let started_jobs = match action {
@@ -814,7 +821,8 @@ async fn retry(
                 .await;
             match start {
                 Ok(_) => {
-                    started.push(json!({"job_id": job_id, "rows": rows.len(), "mode": "all_failed"}));
+                    started
+                        .push(json!({"job_id": job_id, "rows": rows.len(), "mode": "all_failed"}));
                     let mut conn = state.db.acquire().await?;
                     audit_bulk(
                         &mut conn,
@@ -903,7 +911,17 @@ pub struct DrainStats {
     pub locked_out: bool,
 }
 
-type QueueHead = (i64, i64, i64, String, uuid::Uuid, Option<String>, String, i64, i32);
+type QueueHead = (
+    i64,
+    i64,
+    i64,
+    String,
+    uuid::Uuid,
+    Option<String>,
+    String,
+    i64,
+    i32,
+);
 
 /// One pass over the queue: rows whose record changed since they were
 /// queued are skipped; each finished job's lowest queued row is started.
@@ -948,7 +966,14 @@ pub async fn drain_tick(state: &AppState) -> ApiResult<DrainStats> {
             continue;
         }
         let Some(workflow_id) = workflow_id else {
-            set_status(&mut tx, job_id, row_index, "failed", Some("job has no workflow")).await?;
+            set_status(
+                &mut tx,
+                job_id,
+                row_index,
+                "failed",
+                Some("job has no workflow"),
+            )
+            .await?;
             stats.failed += 1;
             continue;
         };
@@ -1028,12 +1053,21 @@ mod tests {
     fn advice_follows_kind_and_status() {
         let (t, _, a) = advise("failed", "429 · too many requests");
         assert_eq!((t.as_str(), a), ("429 · too many requests", "retry"));
-        assert_eq!(advise("failed", "422 · email <email> already registered").2, "open_template");
+        assert_eq!(
+            advise("failed", "422 · email <email> already registered").2,
+            "open_template"
+        );
         assert_eq!(advise("failed", "503").2, "retry");
-        assert_eq!(advise("failed", "render: missing field email").2, "open_template");
+        assert_eq!(
+            advise("failed", "render: missing field email").2,
+            "open_template"
+        );
         let (t, _, a) = advise("unresolved", "no error recorded");
         assert_eq!((t.as_str(), a), ("Outcome unknown", "open_job"));
-        assert_eq!(advise("mismatched", "phone differs").0, "Mismatch after reconciliation · phone differs");
+        assert_eq!(
+            advise("mismatched", "phone differs").0,
+            "Mismatch after reconciliation · phone differs"
+        );
         assert_eq!(http_status("422 · x"), Some(422));
         assert_eq!(http_status("abc · x"), None);
     }
@@ -1041,7 +1075,9 @@ mod tests {
     #[test]
     fn scopes() {
         assert_eq!(scope_sql(None, "7").unwrap(), "x.state = 'open'");
-        assert!(scope_sql(Some("mine"), "7").unwrap().contains("assignee_id = 7"));
+        assert!(scope_sql(Some("mine"), "7")
+            .unwrap()
+            .contains("assignee_id = 7"));
         assert!(scope_sql(Some("mine"), "x").is_err());
         assert!(scope_sql(Some("nope"), "7").is_err());
     }

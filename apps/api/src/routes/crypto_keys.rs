@@ -179,13 +179,14 @@ async fn list_keys(
     let filter = "k.org_id = $1
         AND ($2::text IS NULL OR k.name ILIKE $2 OR k.label ILIKE $2)
         AND ($3 OR k.revoked_at IS NULL)";
-    let total: i64 =
-        sqlx::query_scalar(&format!("SELECT count(*) FROM crypto_keys k WHERE {filter}"))
-            .bind(claims.org)
-            .bind(&pattern)
-            .bind(include_revoked)
-            .fetch_one(&state.db)
-            .await?;
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM crypto_keys k WHERE {filter}"
+    ))
+    .bind(claims.org)
+    .bind(&pattern)
+    .bind(include_revoked)
+    .fetch_one(&state.db)
+    .await?;
     let items: Vec<KeyMeta> = sqlx::query_as(&format!(
         "SELECT {META_COLUMNS}, {USED_BY}
          FROM crypto_keys k LEFT JOIN users u ON u.id = k.updated_by
@@ -234,12 +235,13 @@ async fn create_key(
     let (lookup_ct, lookup_nonce) = state.master_key.encrypt(&lookup)?;
 
     let mut tx = state.db.begin().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM crypto_keys WHERE org_id = $1 AND name = $2)")
-            .bind(claims.org)
-            .bind(&name)
-            .fetch_one(&mut *tx)
-            .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM crypto_keys WHERE org_id = $1 AND name = $2)",
+    )
+    .bind(claims.org)
+    .bind(&name)
+    .fetch_one(&mut *tx)
+    .await?;
     if exists {
         return Err(ApiError::Conflict(format!(
             "key {name:?} already exists; rotate it or choose another name"
