@@ -32,9 +32,26 @@ export type TemplateJson = Obj & {
   destination?: Obj;
   steps?: Obj[];
   execution?: Obj;
+  identity?: Obj;
+  reconciliation?: Obj;
 };
 
 export type TargetKind = "body" | "path" | "query" | "header";
+
+/** One part of a business key: a source field or a fixed text. */
+export type KeyPart = { field: string } | { literal: string };
+
+/** A parent record another row or job migrated (`$lookup`, ADR 0009). */
+export type LookupInput = {
+  kind: "lookup";
+  entity: string;
+  key: KeyPart[];
+  /** "id": the parent's confirmed destination id; "receipt": a value of its confirmed response. */
+  field: "id" | "receipt";
+  path?: string;
+  /** A record without a key value has no parent (null) instead of failing. */
+  optional: boolean;
+};
 
 /** Where a row's value comes from. */
 export type FieldInput =
@@ -42,6 +59,7 @@ export type FieldInput =
   | { kind: "response"; step: string; path: string }
   | { kind: "literal"; value: unknown }
   | { kind: "python"; expr: string }
+  | LookupInput
   | { kind: "none" };
 
 /** One mapped destination value as the designer shows it. */
@@ -262,8 +280,51 @@ export function isValueNode(v: unknown): boolean {
   return keys.length === 0 || keys.some((k) => k.startsWith("$"));
 }
 
+export const ENTITY_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+
+function keyPartsOf(key: unknown): KeyPart[] {
+  const parts = Array.isArray(key) ? key : [key];
+  const out: KeyPart[] = [];
+  for (const p of parts) {
+    if (typeof p === "string") out.push({ literal: p });
+    else if (isObj(p) && typeof p.$from === "string") out.push({ field: p.$from });
+    else if (isObj(p) && typeof p.$literal === "string") out.push({ literal: p.$literal });
+  }
+  return out;
+}
+
+/** The template JSON for a business key: one part, or a list (joined with "|"). */
+export function keyExpr(parts: KeyPart[]): unknown {
+  const nodes = parts.map((p) => ("field" in p ? { $from: p.field } : { $literal: p.literal }));
+  return nodes.length === 1 ? nodes[0] : nodes;
+}
+
+function lookupOf(body: unknown): LookupInput {
+  const b = isObj(body) ? body : {};
+  const out: LookupInput = {
+    kind: "lookup",
+    entity: typeof b.entity === "string" ? b.entity : "",
+    key: keyPartsOf(b.key),
+    field: b.field === "receipt" ? "receipt" : "id",
+    optional: b.optional === true
+  };
+  if (typeof b.path === "string") out.path = b.path;
+  return out;
+}
+
+function lookupBody(input: LookupInput): Obj {
+  const body: Obj = { entity: input.entity, key: keyExpr(input.key) };
+  if (input.field === "receipt") {
+    body.field = "receipt";
+    if (input.path) body.path = input.path;
+  }
+  if (input.optional) body.optional = true;
+  return body;
+}
+
 export function inputOf(node: unknown): FieldInput {
   if (!isObj(node)) return { kind: "literal", value: node };
+  if ("$lookup" in node) return lookupOf(node.$lookup);
   if (typeof node.$from === "string") return { kind: "field", fields: [node.$from] };
   if (Array.isArray(node.$from)) return { kind: "field", fields: node.$from.filter((f): f is string => typeof f === "string") };
   if (typeof node.$fromResponse === "string") return { kind: "response", step: node.$fromResponse, path: String(node.path ?? "$") };
@@ -287,6 +348,8 @@ export function nodeFor(input: FieldInput): unknown {
       return { $literal: input.value };
     case "python":
       return { $py: input.expr };
+    case "lookup":
+      return { $lookup: lookupBody(input) };
     case "none":
       return { $steps: [] };
   }
@@ -296,7 +359,7 @@ export function nodeFor(input: FieldInput): unknown {
 export function withInput(node: unknown, input: FieldInput): unknown {
   const steps = stepsOf(node);
   const base = nodeFor(input) as Obj;
-  if (steps.length === 0 || !(input.kind === "field" || input.kind === "response" || input.kind === "none")) return base;
+  if (steps.length === 0 || !(input.kind === "field" || input.kind === "response" || input.kind === "lookup" || input.kind === "none")) return base;
   return { ...base, $steps: steps };
 }
 
@@ -383,7 +446,8 @@ export function fieldRows(call: Obj): FieldRow[] {
       label: path.join("."),
       input,
       steps: stepsOf(node),
-      canHaveSteps: input.kind === "field" || input.kind === "response" || (input.kind === "none" && isObj(node) && "$steps" in node),
+      canHaveSteps:
+        input.kind === "field" || input.kind === "response" || input.kind === "lookup" || (input.kind === "none" && isObj(node) && "$steps" in node),
       node
     };
   });
@@ -620,9 +684,96 @@ export function sourceFieldNames(tpl: TemplateJson): string[] {
 
 /** Source fields a row reads that the template's source no longer declares. */
 export function missingSourceFields(tpl: TemplateJson, row: FieldRow): string[] {
-  if (row.input.kind !== "field") return [];
   const known = new Set(sourceFieldNames(tpl));
+  if (row.input.kind === "lookup") return keyFieldsOf(row.input.key).filter((f) => !known.has(f));
+  if (row.input.kind !== "field") return [];
   return row.input.fields.filter((f) => !known.has(f));
+}
+
+export function keyFieldsOf(parts: KeyPart[]): string[] {
+  return parts.flatMap((p) => ("field" in p ? [p.field] : []));
+}
+
+/** Problems with a parent lookup, in plain words. */
+export function lookupProblems(input: LookupInput): string[] {
+  const out: string[] = [];
+  if (!ENTITY_RE.test(input.entity)) out.push("name the parent entity (letters, digits, _ . -; starts with a letter), e.g. customer");
+  if (input.key.length === 0) out.push("choose the field(s) that hold the parent's business key");
+  if (input.key.some((p) => ("field" in p ? !p.field : !p.literal))) out.push("a key part is empty");
+  if (input.field === "receipt" && input.path !== undefined && !input.path.startsWith("$")) out.push("the receipt path is a JSONPath starting with $");
+  return out;
+}
+
+/* ---------------------------------------------------------- identity */
+
+export type DuplicatePolicy = "fail" | "first_wins" | "latest_wins";
+
+/** The template's record identity (ADR 0009) as the designer edits it. */
+export type IdentitySettings = {
+  entity: string;
+  key: KeyPart[];
+  /** Call whose confirmed receipt carries the id; "" = reconciliation step / last call. */
+  step: string;
+  /** JSONPath of the destination id; "" = reconciliation.idPath. */
+  idPath: string;
+  onDuplicate: DuplicatePolicy;
+};
+
+export function identityOf(tpl: TemplateJson): IdentitySettings | null {
+  const id = tpl.identity;
+  if (!isObj(id)) return null;
+  return {
+    entity: typeof id.entity === "string" ? id.entity : "",
+    key: keyPartsOf(id.key),
+    step: typeof id.step === "string" ? id.step : "",
+    idPath: typeof id.idPath === "string" ? id.idPath : "",
+    onDuplicate: id.onDuplicate === "first_wins" || id.onDuplicate === "latest_wins" ? id.onDuplicate : "fail"
+  };
+}
+
+/** Set (or with null remove) the identity; empty optional settings are left out. */
+export function setIdentity(tpl: TemplateJson, id: IdentitySettings | null): TemplateJson {
+  const out: TemplateJson = { ...tpl };
+  if (id === null) {
+    delete out.identity;
+    return out;
+  }
+  const block: Obj = { entity: id.entity, key: keyExpr(id.key) };
+  if (id.step) block.step = id.step;
+  if (id.idPath) block.idPath = id.idPath;
+  // The default is left out, unless the loaded template spelled it out.
+  const before = isObj(tpl.identity) ? tpl.identity : {};
+  if (id.onDuplicate !== "fail" || "onDuplicate" in before) block.onDuplicate = id.onDuplicate;
+  out.identity = block;
+  return out;
+}
+
+function reconciliationOf(tpl: TemplateJson): Obj {
+  return isObj(tpl.reconciliation) ? tpl.reconciliation : {};
+}
+
+/** Problems with the identity the API would refuse, in plain words. */
+export function identityProblems(tpl: TemplateJson): string[] {
+  const id = identityOf(tpl);
+  if (!id) return [];
+  const out: string[] = [];
+  if (!ENTITY_RE.test(id.entity)) out.push("Record identity: name the entity, e.g. customer.");
+  if (id.key.length === 0) out.push("Record identity: choose the field(s) that hold the business key.");
+  const missing = keyFieldsOf(id.key).filter((f) => !sourceFieldNames(tpl).includes(f));
+  if (missing.length) out.push(`Record identity reads ${missing.map((m) => `"${m}"`).join(", ")}, which the source does not have.`);
+  if (id.step && !calls(tpl).some((c) => callName(c) === id.step)) out.push(`Record identity: call "${id.step}" does not exist.`);
+  const path = id.idPath || (typeof reconciliationOf(tpl).idPath === "string" ? (reconciliationOf(tpl).idPath as string) : "");
+  if (!path.startsWith("$")) out.push("Record identity: give the JSONPath of the destination id in the response, e.g. $.id.");
+  return out;
+}
+
+/** Entities this template's lookups read. */
+export function lookupEntities(tpl: TemplateJson): string[] {
+  const out = new Set<string>();
+  for (const c of calls(tpl)) {
+    for (const r of fieldRows(c)) if (r.input.kind === "lookup" && r.input.entity) out.add(r.input.entity);
+  }
+  return [...out].sort();
 }
 
 /**
@@ -644,12 +795,14 @@ export function templateProblems(tpl: TemplateJson): string[] {
       const missing = missingSourceFields(tpl, row);
       if (missing.length) out.push(`${row.label} reads ${missing.map((m) => `"${m}"`).join(", ")}, which the source does not have.`);
       if (row.input.kind === "field" && row.input.fields.length === 0) out.push(`${row.label} has no input field.`);
+      if (row.input.kind === "lookup") for (const p of lookupProblems(row.input)) out.push(`${row.label}: ${p}.`);
       row.steps.forEach((s, j) => {
         if (s.fn === "python" && !(s.code ?? "").trim()) out.push(`${row.label}: step ${j + 1} (Python) has no code.`);
         if (s.lib && !(s.lib.module && s.lib.version && s.lib.function)) out.push(`${row.label}: step ${j + 1} does not name a library function.`);
       });
     }
   });
+  out.push(...identityProblems(tpl));
   return out;
 }
 
@@ -686,6 +839,8 @@ export function sampleInput(row: FieldRow, record: Record<string, unknown> | und
       return row.input.value;
     case "response":
       return `response of ${row.input.step} at ${row.input.path}`;
+    case "lookup":
+      return `id of the migrated ${row.input.entity || "parent"} record`;
     case "python":
       return undefined;
     case "none":

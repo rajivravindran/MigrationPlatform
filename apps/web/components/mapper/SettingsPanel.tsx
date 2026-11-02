@@ -21,11 +21,16 @@ import {
   calls,
   destinationOf,
   fieldRows,
+  identityOf,
+  keyFieldsOf,
   patchCall,
   patchDestination,
+  setIdentity,
   setRowNode,
   sourceFieldNames,
   sourceFields,
+  type DuplicatePolicy,
+  type IdentitySettings,
   type TemplateJson
 } from "./model";
 import { SectionTitle, Setting, compactInput } from "./ui";
@@ -145,6 +150,8 @@ export function SettingsPanel({ tpl, active, canEdit, problems, sampleRowsText, 
 
       <AuthSection tpl={tpl} active={active} canEdit={canEdit} onChange={onChange} />
 
+      <IdentitySection tpl={tpl} canEdit={canEdit} onChange={onChange} />
+
       <section className="flex flex-col gap-2">
         <SectionTitle>Calls</SectionTitle>
         <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 text-xs">
@@ -173,6 +180,99 @@ export function SettingsPanel({ tpl, active, canEdit, problems, sampleRowsText, 
         <pre className="max-h-64 overflow-auto rounded-lg bg-slate-900 p-2.5 font-mono text-[11px] leading-relaxed text-slate-100">{JSON.stringify(tpl, null, 2)}</pre>
       </section>
     </div>
+  );
+}
+
+const DUPLICATE_POLICIES: { value: DuplicatePolicy; label: string }[] = [
+  { value: "fail", label: "Refuse the duplicate (default)" },
+  { value: "first_wins", label: "Skip it: the first record stays (re-runs)" },
+  { value: "latest_wins", label: "Send it: the latest record replaces the mapping" }
+];
+
+/**
+ * Record identity (R10, ADR 0009): which entity and business key the
+ * records of this template are known by, so other templates can reference
+ * them with a migrated-parent value, and what a duplicate key does.
+ */
+function IdentitySection({ tpl, canEdit, onChange }: { tpl: TemplateJson; canEdit: boolean; onChange: (tpl: TemplateJson) => void }) {
+  const id = identityOf(tpl);
+  const names = sourceFieldNames(tpl);
+  const callNames = calls(tpl).map(callName);
+  const set = (patch: Partial<IdentitySettings>) => {
+    if (!id) return;
+    onChange(setIdentity(tpl, { ...id, ...patch }));
+  };
+  return (
+    <section className="flex flex-col gap-2">
+      <SectionTitle right={id ? `entity ${id.entity || "—"}` : "not declared"}>Record identity</SectionTitle>
+      {!id ? (
+        <>
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            Declare the entity and business key of the records this template creates, so later templates (subscriptions, invoices…) can
+            point at them by key. A record is mapped only once the destination confirms it.
+          </p>
+          {canEdit ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="self-start"
+              onClick={() =>
+                onChange(setIdentity(tpl, { entity: "", key: names[0] ? [{ field: names[0] }] : [], step: "", idPath: "$.id", onDuplicate: "fail" }))
+              }
+            >
+              + Record identity
+            </Button>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Setting label="Entity" hint="A name other templates use to find these records, e.g. customer.">
+            <input className={compactInput} value={id.entity} placeholder="customer" disabled={!canEdit} onChange={(e) => set({ entity: e.target.value.trim() })} />
+          </Setting>
+          <Setting label="Business key" hint="The source field(s) that identify a record; several are joined with |.">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+              {names.map((n) => {
+                const on = keyFieldsOf(id.key).includes(n);
+                return (
+                  <label key={n} className="flex items-center gap-1 font-mono">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      disabled={!canEdit}
+                      onChange={() => set({ key: on ? id.key.filter((p) => !("field" in p && p.field === n)) : [...id.key, { field: n }] })}
+                    />
+                    {n}
+                  </label>
+                );
+              })}
+            </div>
+          </Setting>
+          <Setting label="Confirmed by call">
+            <Select className="!min-h-8 !py-1 !text-xs" value={id.step} disabled={!canEdit} onChange={(e) => set({ step: e.target.value })}>
+              <option value="">Default (reconciliation call, else the last)</option>
+              {callNames.map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </Select>
+          </Setting>
+          <Setting label="Destination id path" hint="JSONPath of the new record's id in that call's response.">
+            <input className={compactInput} value={id.idPath} placeholder="$.id" disabled={!canEdit} onChange={(e) => set({ idPath: e.target.value.trim() })} />
+          </Setting>
+          <Setting label="Same key twice">
+            <Select className="!min-h-8 !py-1 !text-xs" value={id.onDuplicate} disabled={!canEdit} onChange={(e) => set({ onDuplicate: e.target.value as DuplicatePolicy })}>
+              {DUPLICATE_POLICIES.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
+              ))}
+            </Select>
+          </Setting>
+          {canEdit ? (
+            <button type="button" className="self-start text-xs text-rose-700 hover:underline" onClick={() => onChange(setIdentity(tpl, null))}>
+              Remove record identity
+            </button>
+          ) : null}
+        </>
+      )}
+    </section>
   );
 }
 

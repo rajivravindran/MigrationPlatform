@@ -12,7 +12,7 @@ import { apiFetch } from "@/lib/api";
 
 export type JobRow = {
   row_index: number;
-  status: "pending" | "running" | "succeeded" | "failed" | "unresolved" | "skipped";
+  status: "pending" | "running" | "succeeded" | "failed" | "unresolved" | "blocked" | "skipped";
   attempts: number;
   last_error?: string | null;
   row_json?: Record<string, unknown> | null;
@@ -48,7 +48,7 @@ export function confirmNotApplied(rowIndex: number) {
 export function rowTone(s: JobRow["status"]) {
   if (s === "succeeded") return "ok" as const;
   if (s === "failed") return "fail" as const;
-  if (s === "unresolved") return "warn" as const;
+  if (s === "unresolved" || s === "blocked") return "warn" as const;
   return "neutral" as const;
 }
 
@@ -60,6 +60,8 @@ export function rowStatusLabel(s: JobRow["status"]) {
       return "Failed";
     case "unresolved":
       return "Unresolved";
+    case "blocked":
+      return "Blocked";
     case "running":
       return "In flight";
     case "pending":
@@ -82,6 +84,15 @@ export function httpStatusFromError(error?: string | null): number | undefined {
 export function explainFailure(row: JobRow): { headline: string; action: string } | null {
   if (row.status === "unresolved") {
     return { headline: "The destination's answer is unknown for this record.", action: "Check the destination for the record before retrying. Retrying blindly could create a duplicate." };
+  }
+  if (row.status === "blocked") {
+    return {
+      headline: "Not sent: the parent record it references is not migrated yet.",
+      action: "Migrate or fix the parent named below, then retry. Records whose parent is confirmed during the job are retried at its end."
+    };
+  }
+  if (row.status === "skipped" && (row.last_error ?? "").startsWith("duplicate business key (first wins)")) {
+    return { headline: "Already migrated under the same business key; not sent.", action: "No action needed: the earlier record represents it." };
   }
   if (row.status !== "failed") return null;
   const err = row.last_error ?? "";
@@ -177,7 +188,7 @@ export function Inspector({
               Edit and retry
             </Button>
           ) : null}
-          {row.status === "failed" ? (
+          {row.status === "failed" || row.status === "blocked" ? (
             <>
               <Button size="sm" variant={correctable ? "secondary" : "default"} onClick={() => onRetry({})}>Retry this row</Button>
               <Button

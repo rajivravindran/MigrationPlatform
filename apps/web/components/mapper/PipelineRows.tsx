@@ -56,6 +56,11 @@ export function inputLabel(row: FieldRow): string {
       return "fixed value";
     case "python":
       return "$py expression";
+    case "lookup": {
+      const key = row.input.key.map((p) => ("field" in p ? p.field : `"${p.literal}"`)).join(" | ");
+      const what = row.input.field === "receipt" ? ` ${row.input.path ?? ""}`.trimEnd() : " id";
+      return `${row.input.entity || "parent"} by ${key || "—"} →${what}`;
+    }
     case "none":
       return "—";
   }

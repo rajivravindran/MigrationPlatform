@@ -160,7 +160,7 @@ func TestRenderLookupResolvesBlocksAndRecordsLinks(t *testing.T) {
 	if rendered.URL != "https://billing.test/customers/cust_99/subscriptions" || rendered.Headers["X-Parent"] != "cust_99" {
 		t.Fatalf("rendered %+v", rendered)
 	}
-	if len(ctx.Used) != 2 || ctx.Used[0] != (Link{Entity: "customer", Key: "C-7", DestinationID: "cust_99", ParentJobID: 3, ParentRowIndex: 9}) {
+	if used := SortLinks(ctx.Used); len(used) != 2 || used[1] != (Link{Entity: "customer", Key: "C-7", DestinationID: "cust_99", ParentJobID: 3, ParentRowIndex: 9}) {
 		t.Fatalf("links %+v", ctx.Used)
 	}
 
@@ -194,7 +194,7 @@ func TestRenderLookupResolvesBlocksAndRecordsLinks(t *testing.T) {
 
 	// A row with no key for the parent is a data error, not a blocked row.
 	ctx = NewContext(map[string]any{"account_no": 42, "plan": "pro"})
-	ctx.SetLookups(map[LookupRef]LookupValue{})
+	ctx.SetLookups(map[LookupRef]LookupValue{{"account", "acct|42"}: {State: LookupConfirmed, DestinationID: "acc_1"}})
 	_, err = RenderPayload(step.PayloadTemplate(), ctx)
 	if err == nil || IsBlocked(err) || !strings.Contains(err.Error(), "no value for the parent key (customer_number)") {
 		t.Fatalf("missing key: %v", err)

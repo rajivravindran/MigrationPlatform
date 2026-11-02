@@ -124,6 +124,7 @@ export function statusTone(status?: string): StatusTone {
       return "fail";
     case "paused":
     case "unresolved":
+    case "blocked":
     case "partial":
     case "cancelled":
     case "draft":
