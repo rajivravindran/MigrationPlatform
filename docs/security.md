@@ -121,6 +121,17 @@ text fails the row before anything is sent.
 | Ciphertext / token **output** | The request sent to the destination. Job records show `<encrypted with KEY>` / `<tokenized with KEY>`. |
 | Decrypt / detokenize **output** (plaintext) | `CallEndpoint` memory and the request sent. Removed from the response, the operation receipt and every error message (including transport errors that quote the URL) before they leave the activity, unless the step sets `persistDecrypted: true`. Job records show `<decrypted with KEY>`. |
 
+**Idempotency and retries.** The workflow's request carries markers, so on
+its own a changed protected value (a corrected source field) would look
+like the same request. The activity therefore derives the idempotency key
+it sends, and the operation ledger's payload digest, from the rendered key
+plus an HMAC of each protected value (the input for encrypt/tokenize, the
+result for decrypt/detokenize) under the data key's lookup key. An
+unchanged value replays its receipt; a changed value is a new intent
+(ADR 0003). The HMAC is keyed and mixed with the per-row key, so the
+idempotency header reveals nothing about a low-entropy value and equal
+values in different rows are not linkable.
+
 **Formats.**
 
 - Ciphertext: `mpenc1:<keyVersion>:<base64url(nonce 12B || ct || tag 16B)>`,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -232,14 +233,80 @@ func TestCallEndpointEncryptsAndTokenizesInTheActivity(t *testing.T) {
 	if strings.Contains(string(req.body), template.MarkerPrefix) || strings.Contains(req.header.Get("X-Subject"), template.MarkerPrefix) {
 		t.Fatal("markers must never reach the destination")
 	}
-	// The ledger identifies the operation by the rendered (marker) payload,
-	// so a retry keeps its digest although encryption uses fresh nonces.
-	if got := cf.ledger.ops[opKey(operationRef{JobID: 7, RowIndex: 3})].PayloadSHA256; got != payloadDigest(in.Payload, in.HasBody) {
-		t.Fatal("ledger digest must use the rendered payload")
-	}
 	assertAbsent(t, cf.dump(out, err), keyForms(pii.versions[1])...)
 	if len(cf.store.tokens[2]) != 1 {
 		t.Fatalf("vault rows %d, want 1", len(cf.store.tokens[2]))
+	}
+}
+
+// The rendered request carries markers, so a protected value changing
+// (a corrected source field) would not change the payload. The activity
+// folds a keyed fingerprint of the values into the idempotency key and the
+// ledger intent: a retry of the same value replays, a changed value is a
+// new intent (ADR 0003), and the key reveals nothing about the value.
+func TestCryptoValuesTakePartInTheIdempotencyKey(t *testing.T) {
+	cf := newCryptoFixture(t, func(w http.ResponseWriter, _ capturedRequest) { w.WriteHeader(201) })
+	cf.store.create(t, "pii")
+	request := func(aadhaar string) CallEndpointInput {
+		in := cf.input("POST")
+		in.IdempotencyHeader = "Idempotency-Key"
+		in.Payload = map[string]any{"aadhaar": template.Marker(0)}
+		in.Crypto = []template.CryptoSlot{slot(0, template.TargetBody, "", "aadhaar", "encrypt", "pii", aadhaar)}
+		return in
+	}
+	sentKey := func(i int) string { return cf.got[i].header.Get("Idempotency-Key") }
+
+	if _, err := cf.call(request("1234-5678-9012")); err != nil {
+		t.Fatal(err)
+	}
+	key := sentKey(0)
+	if len(key) != 32 || key == "k1" {
+		t.Fatalf("effective key %q", key)
+	}
+	unkeyed := sha256.Sum256([]byte("k1" + "1234-5678-9012"))
+	if strings.Contains(key, hex.EncodeToString(unkeyed[:16])) {
+		t.Fatal("the key must not be an unkeyed hash of the value")
+	}
+	if got := cf.ledger.ops[opKey(operationRef{JobID: 7, RowIndex: 3})].PayloadSHA256; got == payloadDigest(request("x").Payload, true) {
+		t.Fatal("the ledger intent includes the protected values")
+	}
+
+	// The same value again (a redelivery or plain retry): replayed, not sent.
+	out, err := cf.call(request("1234-5678-9012"))
+	if err != nil || !out.Replayed || cf.hits.Load() != 1 {
+		t.Fatalf("same value must replay: %+v %v hits=%d", out, err, cf.hits.Load())
+	}
+
+	// A corrected value is a new intent: refused after success, as for any
+	// changed payload, and it would be sent under a different key.
+	out, err = cf.call(request("1234-5678-0000"))
+	if err != nil || out.Outcome != CallUnresolved || !strings.Contains(out.Error, "payload changed") {
+		t.Fatalf("changed value: %+v %v", out, err)
+	}
+	if cf.hits.Load() != 1 {
+		t.Fatal("nothing is sent for an unresolved intent")
+	}
+	// After rotation the same value keeps its key (the fingerprint key does
+	// not rotate), so retries across a rotation still replay.
+	cf.store.rotate(t, "pii")
+	if out, err := cf.call(request("1234-5678-9012")); err != nil || out.Outcome != CallUnresolved {
+		// The operation now records the corrected intent; the original
+		// value is again a change. What matters is that it is not sent.
+		t.Fatalf("after rotation: %+v %v", out, err)
+	}
+	if cf.hits.Load() != 1 {
+		t.Fatal("still nothing sent")
+	}
+
+	// Another row with the same value gets an unrelated key: equal values
+	// are not linkable through the header.
+	other := request("1234-5678-9012")
+	other.RowIndex, other.IdempotencyKey = 4, "k4"
+	if _, err := cf.call(other); err != nil {
+		t.Fatal(err)
+	}
+	if sentKey(1) == key || len(sentKey(1)) != 32 {
+		t.Fatalf("keys %q %q", key, sentKey(1))
 	}
 }
 

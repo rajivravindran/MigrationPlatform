@@ -125,6 +125,9 @@ sent without the crypto tier.
   `<tokenized with KEY>`, `<decrypted with KEY>` or `<detokenized with KEY>`
   instead of the value. Crypto never runs in a preview.
 - A source value containing the reserved text `__mpcrypto_` fails the row.
+- The idempotency key sent (and the ledger's payload digest) includes a
+  keyed fingerprint of each protected value: retrying the same value
+  replays, a corrected value is a new intent.
 
 The acceptance chain: step 1 sends an encrypted column, step 2 decrypts an
 id from step 1's response into its path.

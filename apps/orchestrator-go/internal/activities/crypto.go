@@ -25,6 +25,8 @@ package activities
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -319,17 +321,52 @@ func (c *cryptoCall) result(ctx context.Context, s template.CryptoSlot) (any, er
 	return nil, cryptoFailed("%s: $crypto op %q is not supported", s.Location, s.Op)
 }
 
+// lookupKey returns the key's vault lookup key (the HMAC key that never
+// rotates), loading it once per request.
+func (c *cryptoCall) lookupKey(ctx context.Context, name string, m cryptoKeyMeta) ([]byte, error) {
+	if lk, ok := c.lookup[m.ID]; ok {
+		return lk, nil
+	}
+	lk, err := c.store.lookupKey(ctx, m.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	c.lookup[m.ID] = lk
+	return lk, nil
+}
+
+// fingerprint is a keyed digest of the value a slot protects or reveals:
+// the input for encrypt/tokenize (their output is random or derived), the
+// result for decrypt/detokenize (what is actually sent). It is keyed with
+// the data key's lookup key, so it reveals nothing about a low-entropy
+// value to whoever sees the idempotency key.
+func (c *cryptoCall) fingerprint(ctx context.Context, s template.CryptoSlot, result any) ([]byte, error) {
+	m, err := c.meta(ctx, s.KeyRef)
+	if err != nil {
+		return nil, err
+	}
+	lk, err := c.lookupKey(ctx, s.KeyRef, m)
+	if err != nil {
+		return nil, err
+	}
+	v := s.Value
+	if s.Op == fieldcrypto.OpDecrypt || s.Op == fieldcrypto.OpDetokenize {
+		v = result
+	}
+	plain, err := plainBytes(v)
+	if err != nil {
+		return nil, cryptoFailed("%s: value cannot be fingerprinted", s.Location)
+	}
+	return fieldcrypto.LookupHMAC(lk, plain), nil
+}
+
 // tokenize returns the vault's token for plain, adding one when the
 // plaintext has none. Concurrent first tokenizations of one plaintext
 // converge on the row that was inserted first.
 func (c *cryptoCall) tokenize(ctx context.Context, s template.CryptoSlot, m cryptoKeyMeta, plain []byte) (string, error) {
-	lk, ok := c.lookup[m.ID]
-	if !ok {
-		var err error
-		if lk, err = c.store.lookupKey(ctx, m.ID, s.KeyRef); err != nil {
-			return "", err
-		}
-		c.lookup[m.ID] = lk
+	lk, err := c.lookupKey(ctx, s.KeyRef, m)
+	if err != nil {
+		return "", err
 	}
 	mac := fieldcrypto.LookupHMAC(lk, plain)
 	if tok, found, err := c.store.findToken(ctx, m.ID, mac); err != nil || found {
@@ -380,6 +417,13 @@ func (a *Activities) applyCrypto(ctx context.Context, in CallEndpointInput) (Cal
 	defer call.wipe()
 
 	results := make(map[string]any, len(in.Crypto))
+	// The rendered request carries markers, so its idempotency key does not
+	// change when a protected value does (a corrected source field, for
+	// example). Fold a keyed fingerprint of every protected value into the
+	// key sent and the ledger's intent, so a changed value is a new intent
+	// (ADR 0003) and an unchanged one replays.
+	intent := sha256.New()
+	intent.Write([]byte(in.IdempotencyKey))
 	for _, s := range in.Crypto {
 		if !fieldcrypto.IsOp(s.Op) || s.KeyRef == "" {
 			return in, scrub, cryptoFailed("%s: malformed $crypto value", s.Location)
@@ -388,6 +432,12 @@ func (a *Activities) applyCrypto(ctx context.Context, in CallEndpointInput) (Cal
 		if err != nil {
 			return in, scrub, err
 		}
+		fp, err := call.fingerprint(ctx, s, v)
+		if err != nil {
+			return in, scrub, err
+		}
+		intent.Write([]byte("|" + s.Marker + "|" + s.Op + "|" + s.KeyRef + "|"))
+		intent.Write(fp)
 		results[s.Marker] = v
 		if (s.Op == fieldcrypto.OpDecrypt || s.Op == fieldcrypto.OpDetokenize) && !s.PersistDecrypted {
 			if text, ok := v.(string); ok {
@@ -398,6 +448,9 @@ func (a *Activities) applyCrypto(ctx context.Context, in CallEndpointInput) (Cal
 
 	send := in
 	send.Crypto = nil
+	sum := intent.Sum(nil)
+	send.IdempotencyKey = hex.EncodeToString(sum[:16])
+	send.intentKey = send.IdempotencyKey
 	if payload, ok := template.ReplaceMarkers(in.Payload, in.Crypto, func(s template.CryptoSlot) any {
 		return results[s.Marker]
 	}).(map[string]any); ok {

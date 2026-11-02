@@ -2,7 +2,9 @@ package activities
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +66,21 @@ type CallEndpointInput struct {
 	// Headers carry a marker for each; the activity resolves the key and
 	// computes the result (see crypto.go). Never a key or a decrypted value.
 	Crypto []template.CryptoSlot `json:"crypto,omitempty"`
+
+	// intentKey is set in-process (never serialized) when $crypto values
+	// were resolved: the idempotency key that includes their keyed
+	// fingerprint, which also enters the ledger's payload digest.
+	intentKey string
+}
+
+// intentDigest is the ledger's digest of what this operation sends.
+func intentDigest(in CallEndpointInput) string {
+	d := payloadDigest(in.Payload, in.HasBody)
+	if in.intentKey == "" {
+		return d
+	}
+	sum := sha256.Sum256([]byte(d + ":" + in.intentKey))
+	return hex.EncodeToString(sum[:])
 }
 
 // DestinationAuth references an organization secret; it never holds one.
@@ -137,7 +154,11 @@ func (a *Activities) callEndpoint(ctx context.Context, in CallEndpointInput, att
 	if err != nil {
 		return CallEndpointOutput{Error: err.Error()}, err
 	}
-	out, err := a.callOperation(ctx, in, send, attemptID, scrub)
+	ledgerIn := in
+	if send.intentKey != "" {
+		ledgerIn.IdempotencyKey, ledgerIn.intentKey = send.intentKey, send.intentKey
+	}
+	out, err := a.callOperation(ctx, ledgerIn, send, attemptID, scrub)
 	return scrub.output(out), scrub.err(err)
 }
 
@@ -174,7 +195,7 @@ func (a *Activities) callOperation(ctx context.Context, in, send CallEndpointInp
 	begun, err := a.ledger.begin(ctx, beginInput{
 		Op: op, AttemptID: attemptID, OperationKey: in.IdempotencyKey,
 		Intent: attemptIntent{
-			PayloadSHA256: payloadDigest(in.Payload, in.HasBody), Mode: mode, RetentionHours: retention,
+			PayloadSHA256: intentDigest(in), Mode: mode, RetentionHours: retention,
 			Resend: in.Resend, ConfirmNotApplied: in.ConfirmNotApplied, Generation: in.DecisionGeneration,
 		},
 	})
