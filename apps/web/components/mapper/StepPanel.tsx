@@ -319,7 +319,10 @@ function CryptoSettings({ spec, canEdit, onChange }: { spec: CryptoSpec; canEdit
         <Setting label="Data key" hint={items.length === 0 && !keys.isLoading ? "No data keys yet: create one in Settings → Data keys." : undefined}>
           <Select className="!min-h-8 !py-1 !text-xs" value={spec.keyRef} disabled={!canEdit} onChange={(e) => onChange({ ...spec, keyRef: e.target.value })}>
             {!spec.keyRef ? <option value="">Choose a key…</option> : null}
-            {spec.keyRef && !known && !keys.isLoading ? <option value={spec.keyRef}>{spec.keyRef} (missing or revoked)</option> : null}
+            {spec.keyRef && !known ? (
+              // Viewers cannot list keys: only say "missing" when the list loaded.
+              <option value={spec.keyRef}>{spec.keyRef}{keys.isLoading || keys.isError ? "" : " (missing or revoked)"}</option>
+            ) : null}
             {items.map((k) => (
               <option key={k.name} value={k.name}>{k.label ? `${k.name} — ${k.label}` : k.name} (v{k.current_version})</option>
             ))}

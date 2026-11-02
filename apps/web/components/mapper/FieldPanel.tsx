@@ -69,7 +69,9 @@ function ParamProtection({ node, canEdit, onChange }: { node: unknown; canEdit: 
         <Setting label="Data key" hint={items.length === 0 && !keys.isLoading ? "Create one in Settings → Data keys." : undefined}>
           <Select className="!min-h-8 !py-1 !text-xs" value={spec.keyRef} disabled={!canEdit} onChange={(e) => set({ ...spec, keyRef: e.target.value })}>
             {!spec.keyRef ? <option value="">Choose a key…</option> : null}
-            {spec.keyRef && !items.some((k) => k.name === spec.keyRef) && !keys.isLoading ? <option value={spec.keyRef}>{spec.keyRef} (missing or revoked)</option> : null}
+            {spec.keyRef && !items.some((k) => k.name === spec.keyRef) ? (
+              <option value={spec.keyRef}>{spec.keyRef}{keys.isLoading || keys.isError ? "" : " (missing or revoked)"}</option>
+            ) : null}
             {items.map((k) => <option key={k.name} value={k.name}>{k.name} (v{k.current_version})</option>)}
           </Select>
         </Setting>
