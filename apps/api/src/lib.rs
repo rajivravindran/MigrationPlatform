@@ -54,6 +54,7 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::schedules::router())
         .merge(routes::plans::router())
         .merge(routes::campaigns::router())
+        .merge(routes::business_keys::router())
         .merge(routes::releases::router())
         .merge(routes::notifications::router())
         .merge(routes::reports::router())

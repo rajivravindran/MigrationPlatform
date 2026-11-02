@@ -1,13 +1,12 @@
--- no-transaction
 -- R10 (ADR 0009): persistent business-key relationships across records,
 -- stages and jobs.
 --
 -- 1. A row whose parent record is absent, failed, unresolved or itself
 --    blocked is "blocked": nothing is sent for it, the reason names the
 --    parent, and it is retried once the parent resolves (end-of-job sweep,
---    retry-all, or a single-row retry). Enum values are added outside a
---    transaction; nothing in this file casts to the new value.
-ALTER TYPE row_status ADD VALUE IF NOT EXISTS 'blocked';
+--    retry-all, or a single-row retry). The row_status value is added by
+--    migration 0036 (an enum value needs a migration of its own); nothing
+--    in this file casts to it.
 
 -- 2. The business-key map: (organization, campaign, entity, source business
 --    key) -> the confirmed destination id and receipt. The confirmed state is

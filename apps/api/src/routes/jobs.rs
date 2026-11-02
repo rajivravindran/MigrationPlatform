@@ -631,7 +631,7 @@ async fn stream_results_from_db(
     let rows: Vec<(i64, String, Option<String>)> = if failed_only {
         sqlx::query_as(
             "SELECT row_index, status::text, last_error FROM job_rows
-             WHERE job_id = $1 AND status IN ('failed'::row_status, 'unresolved'::row_status)
+             WHERE job_id = $1 AND status IN ('failed'::row_status, 'unresolved'::row_status, 'blocked'::row_status)
              ORDER BY row_index",
         )
         .bind(job_id)
@@ -880,6 +880,7 @@ async fn cancel_job(
                'processed', count(*) FILTER (WHERE status = 'succeeded'::row_status),
                'failed', count(*) FILTER (WHERE status = 'failed'::row_status),
                'unresolved', count(*) FILTER (WHERE status = 'unresolved'::row_status),
+               'blocked', count(*) FILTER (WHERE status = 'blocked'::row_status),
                'total', count(*))
              FROM job_rows WHERE job_id = $1)
          WHERE id = $1 AND org_id = $2
@@ -1000,12 +1001,13 @@ pub struct RowsResponse {
     pub page_size: Option<i64>,
 }
 
-const ROW_STATUSES: [&str; 6] = [
+const ROW_STATUSES: [&str; 7] = [
     "pending",
     "running",
     "succeeded",
     "failed",
     "unresolved",
+    "blocked",
     "skipped",
 ];
 
@@ -1127,7 +1129,8 @@ async fn list_rows(
         c.insert("succeeded".into(), t("processed"));
         c.insert("failed".into(), t("failed"));
         c.insert("unresolved".into(), t("unresolved"));
-        let settled = t("processed") + t("failed") + t("unresolved");
+        c.insert("blocked".into(), t("blocked"));
+        let settled = t("processed") + t("failed") + t("unresolved") + t("blocked");
         c.insert("running".into(), (read - settled).max(0));
     }
     let g = |k: &str| c.get(k).copied().unwrap_or(0);
@@ -1137,6 +1140,7 @@ async fn list_rows(
         "succeeded": g("succeeded"),
         "failed": g("failed"),
         "unresolved": g("unresolved"),
+        "blocked": g("blocked"),
         "in_flight": g("pending") + g("running"),
         "skipped": g("skipped"),
     });
@@ -1327,8 +1331,9 @@ async fn retry_row(
     })))
 }
 
-/// Retries `failed` rows. `unresolved` rows are excluded: each needs an
-/// operator decision through the single-row retry.
+/// Retries `failed` and `blocked` rows (a blocked row sent nothing and looks
+/// its parent up again, ADR 0009). `unresolved` rows are excluded: each
+/// needs an operator decision through the single-row retry.
 async fn retry_all_failed(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
@@ -1346,7 +1351,8 @@ async fn retry_all_failed(
     let target = retry_target(&state, claims.org, id).await?;
 
     let n: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM job_rows WHERE job_id = $1 AND status = 'failed'::row_status",
+        "SELECT COUNT(*) FROM job_rows WHERE job_id = $1
+           AND status IN ('failed'::row_status, 'blocked'::row_status)",
     )
     .bind(id)
     .fetch_one(&state.db)

@@ -674,6 +674,13 @@ fn render_value(
             if let Some(lit) = o.get("$literal") {
                 return Ok(lit.clone());
             }
+            if let Some(body) = o.get("$lookup") {
+                notes.insert(
+                    "$lookup parent records are read from the business-key map at dispatch"
+                        .to_string(),
+                );
+                return Ok(Value::String(lookup_marker(body)));
+            }
             if o.get("$py").is_some_and(Value::is_string) {
                 notes.insert(
                     "$py expressions are evaluated by the transform worker at dispatch".to_string(),
@@ -693,6 +700,12 @@ fn render_value(
             .map(Value::Array),
         other => Ok(other.clone()),
     }
+}
+
+/// The visible marker of a `{"$lookup"}` value in a correction preview.
+fn lookup_marker(body: &Value) -> String {
+    let entity = body.get("entity").and_then(Value::as_str).unwrap_or("");
+    format!("<parent {entity}: resolved at dispatch>")
 }
 
 fn coerce_to_string(v: &Value) -> String {
@@ -722,6 +735,13 @@ fn resolve_value_expr(
             }
             if let Some(lit) = o.get("$literal").and_then(Value::as_str) {
                 return Ok(Some(lit.to_string()));
+            }
+            if let Some(body) = o.get("$lookup") {
+                notes.insert(
+                    "$lookup parent records are read from the business-key map at dispatch"
+                        .to_string(),
+                );
+                return Ok(Some(lookup_marker(body)));
             }
             if let Some(step) = o.get("$fromResponse").and_then(Value::as_str) {
                 let path = o.get("path").and_then(Value::as_str).unwrap_or("");

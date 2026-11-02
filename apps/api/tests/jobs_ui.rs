@@ -151,7 +151,7 @@ async fn job_rows_page_with_counts_search_and_recent() {
     assert_eq!(p["total"], 25);
     let idx: Vec<i64> = p["items"].as_array().unwrap().iter().map(|r| r["row_index"].as_i64().unwrap()).collect();
     assert_eq!(idx, (10..20).collect::<Vec<_>>());
-    assert_eq!(p["counts"], json!({"all": 25, "succeeded": 18, "failed": 5, "unresolved": 1, "in_flight": 1, "skipped": 0}));
+    assert_eq!(p["counts"], json!({"all": 25, "succeeded": 18, "failed": 5, "unresolved": 1, "blocked": 0, "in_flight": 1, "skipped": 0}));
     assert_eq!(p["counts_exact"], true);
 
     let (_, f) = h.call(&h.a, "GET", &format!("/jobs/{j}/rows?status=failed&page=1&page_size=3"), None).await;

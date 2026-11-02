@@ -611,6 +611,7 @@ fn uses_runtime_values(v: &Value) -> bool {
             map.contains_key("$py")
                 || map.contains_key("$steps")
                 || map.contains_key("$fromResponse")
+                || map.contains_key("$lookup")
                 || map.values().any(uses_runtime_values)
         }
         Value::Array(items) => items.iter().any(uses_runtime_values),
@@ -1329,7 +1330,7 @@ pub fn template_items(bundle: &Value) -> Map<String, Value> {
 /* ------------------------------------------- static fixture rendering */
 
 // CI fixture checks render payloads statically: $from and $literal resolve,
-// while $py and $fromResponse become labelled placeholders. Real previews
+// while $py, $fromResponse and $lookup become labelled placeholders. Real previews
 // (Python evaluated, response fixtures) are routes::dry_run::run_preview.
 /// Normalize either template shape into (stepName, payloadMapping) pairs.
 fn extract_steps(template: &Value) -> Vec<(String, serde_json::Map<String, Value>)> {
@@ -1380,6 +1381,10 @@ fn resolve(template: &Value, row: &Value) -> Value {
         if let Some(step) = obj.get("$fromResponse").and_then(|v| v.as_str()) {
             let path = obj.get("path").and_then(|v| v.as_str()).unwrap_or("$");
             return Value::String(format!("<response of {step}: {path}>"));
+        }
+        if let Some(body) = obj.get("$lookup") {
+            let entity = body.get("entity").and_then(|v| v.as_str()).unwrap_or("");
+            return Value::String(format!("<parent {entity}: resolved at dispatch>"));
         }
         if let Some(lit) = obj.get("$literal") {
             return lit.clone();
