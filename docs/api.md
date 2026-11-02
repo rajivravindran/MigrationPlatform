@@ -1,8 +1,8 @@
 # API reference
 
 All endpoints are served by `apps/api` under the same base URL. The machine-
-readable spec lives at `GET /openapi.json`; Swagger UI at `GET /swagger-ui`.
-This page is a human-readable summary of the most important routes.
+readable description at `GET /openapi.json` is partial (the main routes
+only, hand-written); there is no Swagger UI. This page is the reference.
 
 ## Conventions
 
@@ -11,13 +11,18 @@ This page is a human-readable summary of the most important routes.
   (`mpk_…`, see [Service accounts and API keys](#service-accounts-and-api-keys-bl-009)).
 - JSON bodies; content type negotiation supports `application/json`.
 - Every response includes `X-Request-Id`; pass it back when filing issues.
-- Errors use RFC 7807 Problem Details with a platform extension `code`:
+- Errors are `{"error": {"code", "message", "details"?}}` with the HTTP
+  status: `code` is one of `bad_request`, `unauthorized`, `forbidden`,
+  `not_found`, `conflict`, `validation_failed` (`422`, with `details`),
+  `license_required` (`402`), `external_error` (`502`) and
+  `internal_error`:
   ```json
-  { "type":"/errors/invalid-request", "title":"Invalid request",
-    "status":400, "code":"template.invalid",
-    "detail":"$.mapping.payload.email: $from references unknown column" }
+  { "error": { "code": "bad_request",
+               "message": "state \"x\" is not one of pending, confirmed, ..." } }
   ```
-- SSE streams emit `event: progress`, `event: row`, `event: done` frames.
+- `GET /jobs/{id}/stream` (SSE) relays the job's Redis progress channel as
+  unnamed `data:` frames (each the published JSON), with a keep-alive every
+  15 s.
 
 ## Auth
 
@@ -27,7 +32,9 @@ This page is a human-readable summary of the most important routes.
 { "email":"admin@example.com", "password":"..." }
 ```
 
-Returns `{ "token":"<jwt>", "expires_at":"..." }`. JWT is RS256, 1h TTL.
+Returns `{ "token":"<jwt>", "role", "org_id", "user_id" }`. The JWT is
+RS256 and expires after 12 hours; sign in again then. Failed attempts are
+recorded in Activity (`auth login_failed`).
 
 ### `GET /auth/me`
 
@@ -109,7 +116,6 @@ account), or activated a release that carried it.
 | GET    | `/rule-templates`                 | viewer+      | List templates, one row per `template_key` (latest version). Filters: `?published=true` (the **active** version per key, DEF-016 — what new uploads use), `?template_key=...` (all versions of one key). |
 | POST   | `/rule-templates`                 | editor       | Create a new template (draft).           |
 | GET    | `/rule-templates/{id}`            | viewer+      | Fetch one.                               |
-| PUT    | `/rule-templates/{id}`            | editor       | Save a new version (bumps `version`).    |
 | POST   | `/rule-templates/{id}/publish`    | editor       | Publish version `N` — only published templates can be used in jobs/schedules. |
 | DELETE | `/rule-templates/{id}`            | admin        | Soft-delete (publishes are archived).    |
 
@@ -700,10 +706,12 @@ inference rules, and limits.
 | ------ | ------------------------ | ------- | ----- |
 | GET    | `/connectors`            | viewer+ | Returns config minus secrets. |
 | POST   | `/connectors`            | editor  | Secrets encrypted AES-GCM. |
-| PUT    | `/connectors/{id}`       | editor  | Patch semantics. |
-| DELETE | `/connectors/{id}`       | admin   | Soft-delete. |
-| POST   | `/connectors/{id}/oauth/salesforce/start` | editor | Returns Salesforce auth URL. |
-| GET    | `/connectors/{id}/oauth/salesforce/callback` | — | OAuth redirect target. |
+| GET    | `/connectors/{id}`       | viewer+ | One connector, config minus secrets. |
+| DELETE | `/connectors/{id}`       | admin   | Deletes the connector (hard delete). |
+| POST   | `/connectors/{id}/test`  | operator+ | Test connection. |
+| GET    | `/connectors/salesforce/oauth/callback` | — | Placeholder redirect target: logs the callback and returns instructions. There is no interactive OAuth flow; Salesforce uses client credentials stored with the connector. |
+
+There is no update route: to change a connector, create a new one.
 
 Watched connectors (`watched_prefix`, `watched_sftp`) accept intake
 priority settings in `config_json` (BL-007): `priority` (one band for
@@ -1171,4 +1179,4 @@ would read). Poll `GET /preflight/{id}`; `summary` is described in
   - `migration_notification_deliveries_total{kind,outcome}` (`outcome`: `delivered`, `retry`, `failed`)
   - `migration_notification_backlog` (deliveries pending or in flight)
 - `GET /healthz` — liveness.
-- `GET /readyz` — readiness (checks DB, Redis, Temporal, MinIO).
+- `GET /readyz` — readiness (checks the database with `SELECT 1`).

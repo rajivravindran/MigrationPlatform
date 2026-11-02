@@ -41,8 +41,8 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
-            - name: METRICS_BIND
-              value: "0.0.0.0:9464"
+            - name: METRICS_ADDR
+              value: ":9464"
           volumeMounts:
             - name: tmp
               mountPath: /tmp

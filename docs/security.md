@@ -13,13 +13,21 @@ and are used only inside the orchestrator (see
 
 ## Authentication
 
-- JWT RS256, 1h access token TTL. Refresh via re-login.
-- Passwords hashed with **Argon2id**: m=65_536, t=3, p=1.
-- Signing key stored in the cluster Secret `migration-platform`; rotated via
-  `migration-admin rotate-jwt`, with zero-downtime dual-kid publication at
-  `/.well-known/jwks.json`.
-- `/auth/login` is rate limited (10/min/IP) and logs failed attempts to the
-  audit log.
+- JWT RS256, 12h token lifetime (`apps/api/src/security/jwt.rs`). There is
+  no refresh token: sign in again.
+- Passwords hashed with **Argon2id** at the `argon2` crate's defaults
+  (m = 19 MiB, t = 2, p = 1).
+- The RSA signing keypair is read from `JWT_PRIVATE_KEY_PATH` /
+  `JWT_PUBLIC_KEY_PATH` (Helm: `secrets.jwtPrivateKey` /
+  `secrets.jwtPublicKey`, mounted at `/run/secrets/`; compose: `make keys`).
+  Without them the API generates a throwaway pair at boot and every token
+  dies on restart, so production must set them. To rotate, replace both
+  files and restart the API; tokens signed with the old key stop working at
+  once and everyone signs in again (there is no second key, no `kid` and no
+  JWKS endpoint).
+- Failed sign-ins are recorded in Activity (`auth login_failed`: the email
+  tried and the reason, never the password). The API does not rate-limit
+  `/auth/login`; put a limit on the ingress in front of it.
 - Machines (agents, the MCP server, CI) do not log in: they use a service
   account's API key as the bearer credential. See
   [Service accounts and API keys](#service-accounts-and-api-keys-bl-009).
@@ -41,8 +49,8 @@ bindings. In a `production` installation the approver must differ from the
 importer and must cite UAT evidence. Bundles never contain secret values: export
 refuses literal credentials and any decrypted secret value of the organization.
 
-Enforced by an `axum` middleware that inspects the JWT `role` claim and
-rejects with `403 forbidden.insufficient_role`.
+Enforced in each handler (`require_role` on the `role` claim of the JWT or
+API key), which rejects with `403` and error code `forbidden`.
 
 ### Service accounts and API keys (BL-009)
 
@@ -139,11 +147,17 @@ remote sources through the SSRF-guarded egress client.
 
 - User-provided secrets (Salesforce refresh tokens, custom API keys, etc.)
   are encrypted **before** hitting the database with **AES-GCM-256**.
-- Key material is read from `AES_MASTER_KEY` (32 bytes hex, required).
-- Ciphertext layout: `nonce (12B) || ct || tag (16B)`.
-- `AES_MASTER_KEY_PREV` supports rolling key rotation: reads attempt current
-  then previous; writes always use current. After `migration-admin rotate-secrets`
-  re-wraps all rows, remove the previous key from the Secret.
+- Key material is read from `MASTER_KEY` (required by the API and the
+  orchestrator): base64 of 32 random bytes (`openssl rand -base64 32`). Any
+  other string of at least 32 characters is accepted and SHA-256-hashed
+  into a key (convenient for development, weaker for production).
+- Stored as two columns: `ciphertext` (AES-GCM output, ending in the 16-byte
+  tag) and the 12-byte `nonce`.
+- `MASTER_KEY_PREV` supports rolling rotation: the API and the orchestrator
+  try `MASTER_KEY` first and then `MASTER_KEY_PREV` when reading; writes
+  always use `MASTER_KEY`. `migration-admin rotate-secrets` re-wraps every
+  stored value under `MASTER_KEY`; then remove `MASTER_KEY_PREV`
+  ([operations.md](operations.md#rotating-the-master-key)).
 - Connector secrets are encrypted at rest. Destination secrets
   (`PUT /secrets/{name}`) are write-only: list/get return metadata, never
   the value. `CallEndpoint` decrypts `auth.secretRef` at send time; the
@@ -165,7 +179,7 @@ remote sources through the SSRF-guarded egress client.
 ## Field-level data keys (`$crypto`, BL-005)
 
 **Threat model: two kinds of keys.** The platform master key
-(`MASTER_KEY` / `AES_MASTER_KEY`) protects the platform's *own* secrets at
+(`MASTER_KEY`) protects the platform's *own* secrets at
 rest: connector credentials, destination credentials, the LLM key, and the
 data keys themselves. It never touches customer field values. **Data keys**
 (DEKs) are organization-owned keys on the *data plane*: `$crypto` steps use
@@ -233,8 +247,8 @@ fails before sending, `CryptoKeyUnavailable`, non-retryable; material is
 kept, there is no un-revoke in P0). Every change is audited as
 `crypto_key` create / rotate / revoke with name, label and version only.
 A master-key change must re-wrap `crypto_key_versions.ciphertext` and
-`crypto_keys.lookup_ciphertext` along with the secrets; no admin command
-does that yet.
+`crypto_keys.lookup_ciphertext` along with the secrets;
+`migration-admin rotate-secrets` does all three.
 
 **Preview and dry-run** never run crypto: values show as labelled
 placeholders (`<encrypted with pii-field-key>`), and pipeline steps before
@@ -281,47 +295,58 @@ is a guard, not the isolation boundary; the child process and container are.
 
 ## Destination endpoints
 
-- HTTPS only. Outbound HTTP->HTTPS is rejected unless `destination.allow_http`
-  is explicitly set (emits a template-publish warning).
-- DNS pinning: the orchestrator resolves the destination host once per job
-  and re-uses the resolution; prevents `example.com` swapping to internal
-  addresses mid-job.
-- Private IPs (RFC1918, 169.254.*, 127.*) are rejected with
-  `destination.private_address_forbidden` unless the template is marked
-  `internal: true` (admin-only).
+- Destination URLs may be `http` or `https`; use `https`. OAuth2 token
+  URLs must be `https` (`http` only with `ALLOW_PRIVATE_DESTINATIONS`).
+- Private and internal addresses (loopback, RFC1918, link-local including
+  cloud metadata, CGNAT, unique-local IPv6) are refused when the
+  orchestrator dials, on the *resolved* IP of every connection and
+  redirect (at most 5), which also defeats DNS rebinding
+  (`internal/security/ssrf.go`). The only switch is
+  `ALLOW_PRIVATE_DESTINATIONS=true` on the orchestrator, for development.
 - Static request headers are allowed; values are template-rendered but not
   arbitrary code.
 
 ## Transport
 
 - API serves TLS in production (ingress-managed certs).
-- Strict HTTP headers via middleware:
+- HTTP headers set by the API middleware (`middleware/security_headers.rs`):
   - `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`
-  - `Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'`
-  - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`
-  - `Referrer-Policy: no-referrer`
-  - `Permissions-Policy: geolocation=(), microphone=(), camera=()`
-- CSRF: login/logout + mutating endpoints require a bearer token, not
-  cookies, which sidesteps CSRF; the `/api/files` browser-proxy endpoint
+  - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'`
+  - `X-Content-Type-Options: nosniff`
+  - `Referrer-Policy: strict-origin-when-cross-origin`
+  - `Permissions-Policy: geolocation=(), camera=(), microphone=()`
+- CSRF: mutating endpoints require a bearer token, not cookies, which
+  sidesteps CSRF; the `/api/files` browser-proxy endpoint
   is same-origin-only.
 - NetworkPolicies restrict which pods can talk to Postgres/Redis/Temporal.
 
 ## Audit log
 
-Every mutating API call writes to `audit_log`:
+Mutating API calls write to `audit_log` (shown as **Activity**): `org_id`,
+`ts`, `actor` and the actor's name, email and role, `ip`, `entity`,
+`entity_id`, `action`, `before_json` / `after_json`, a readable `summary`
+and `changes`, and the hash chain (`seq`, `prev_hash`, `hash`). The chain
+is per organization and tamper-evident: `GET /activity/verify` or
+`migration-admin audit-verify --org <id>` re-checks it.
 
-```
-audit_log(id, occurred_at, actor_user_id, actor_ip, request_id,
-          action, resource_type, resource_id, diff_json, outcome)
-```
-
-Retention: 180 days by default; export via `migration-admin audit export`.
+Retention: `AUDIT_RETENTION_DAYS` (default 2555, seven years); nothing is
+removed automatically. `migration-admin audit-prune --org <id> [--days n]`
+removes older entries and records that it did. Export:
+`GET /activity/export.csv` (Activity → Export CSV).
 
 ## Secure defaults checklist
 
-- Strong admin password enforced at `create-user`.
-- MinIO keys rotated on first boot (`scripts/seed.sh` warns if default).
-- Temporal connection uses TLS + server-name verification in prod values.
-- All Dockerfiles run as non-root (`uid=10001`).
-- Read-only root filesystem enforced in Helm `securityContext`.
-- No `:latest` tags anywhere; images are pinned + signed via cosign.
+- `create-user` does not check password strength, and `scripts/seed.sh`
+  creates `admin@example.com` / `admin123` for demos: set a strong password
+  for every real account.
+- Compose and the chart ship development MinIO credentials
+  (`minio` / `minio123`); change them (`minio.auth.*`) before production.
+- The chart does not configure TLS to Temporal; the bundled Temporal is
+  reached inside the cluster network (NetworkPolicy).
+- The API, license server, orchestrator and transform worker images run as
+  `uid=10001`; the MCP server image runs as `node`. The web image runs as
+  root in its container; the chart's `securityContext` (`runAsNonRoot`,
+  `runAsUser: 10001`, `readOnlyRootFilesystem`) applies to the API,
+  orchestrator and transform worker.
+- No `:latest` tags in compose or the chart; images are tagged. They are
+  not signed.

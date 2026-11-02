@@ -5,8 +5,14 @@ or for a DR exercise.
 
 ## Prereqs
 
-- Access to the MinIO/S3 bucket configured in `storage.backupsBucket`.
-- `kubectl` pointed at the target cluster/namespace.
+- Access to the MinIO/S3 bucket configured in the chart's `backup.bucket`
+  (dumps are `pg/migration-<UTC timestamp>.dump`, see
+  [operations.md](../operations.md#backups)).
+- `kubectl` pointed at the target cluster/namespace. The commands below
+  assume Helm release `migration`, so objects are named
+  `migration-migration-platform-<component>`.
+- An admin sign-in for every organization (schedules are paused through
+  the API, one organization at a time).
 - Appropriate approval captured in the incident channel.
 
 ## Steps
@@ -18,17 +24,25 @@ schedules and scaled app pods to 0. ETA <NN> min."
 
 ### 2. Pause schedules
 
+There is no bulk command; pause each enabled schedule through the API and
+keep the list, so step 8 resumes only those (schedules someone had paused
+stay paused). Per organization, with an admin token in `TOKEN`:
+
 ```bash
-kubectl -n migration exec deploy/migration-api -- \
-  migration-admin schedule pause --all
+API=https://api.example.com
+curl -fsS -H "Authorization: Bearer $TOKEN" "$API/schedules" \
+  | jq -r '.items[] | select(.enabled) | .id' > enabled-schedules-org-$ORG.txt
+while read -r id; do
+  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" "$API/schedules/$id/pause"
+done < enabled-schedules-org-$ORG.txt
 ```
 
 ### 3. Scale down application pods
 
 ```bash
-kubectl -n migration scale deploy migration-api --replicas=0
-kubectl -n migration scale deploy migration-orchestrator --replicas=0
-kubectl -n migration scale deploy migration-transform-worker --replicas=0
+kubectl -n migration scale deploy migration-migration-platform-api --replicas=0
+kubectl -n migration scale deploy migration-migration-platform-orchestrator --replicas=0
+kubectl -n migration scale deploy migration-migration-platform-transform-worker --replicas=0
 ```
 
 Leave Temporal, Redis, Postgres, and OTEL running.
@@ -40,7 +54,7 @@ kubectl -n migration run pg-restore --rm -it --image=postgres:16 --restart=Never
 # inside the ephemeral pod:
 apt-get update && apt-get install -y awscli
 aws --endpoint-url https://s3.internal \
-  s3 cp s3://migration-backups/2026-04-17/migration.dump /tmp/migration.dump
+  s3 cp s3://migration-backups/pg/migration-20260417T020000Z.dump /tmp/migration.dump
 ```
 
 ### 5. Restore
@@ -48,7 +62,8 @@ aws --endpoint-url https://s3.internal \
 Restore into a fresh database name first, then swap:
 
 ```bash
-export PGHOST=postgres.migration.svc PGUSER=migration PGDATABASE=postgres
+# bundled Postgres: <release>-postgresql; user/database from postgresql.auth.*
+export PGHOST=migration-postgresql PGUSER=migration PGDATABASE=postgres
 createdb migration_restore
 pg_restore --clean --if-exists --no-owner --jobs=4 \
   --dbname=migration_restore /tmp/migration.dump
@@ -65,12 +80,18 @@ psql -d postgres -c "ALTER DATABASE migration_restore RENAME TO migration;"
 
 ### 6. Re-run migrations
 
+The image's entrypoint is the API server, so name the admin binary
+explicitly; `migrate` needs `DATABASE_URL` and `MASTER_KEY`:
+
 ```bash
 kubectl -n migration run migrate --rm -it \
-  --image=ghcr.io/acme/migration-api:<tag> --restart=Never \
-  --env=DATABASE_URL=postgres://... \
-  -- migration-admin migrate
+  --image=<registry>/<repository>/api:<tag> --restart=Never \
+  --env=DATABASE_URL=postgres://... --env=MASTER_KEY=... \
+  --command -- /app/migration-admin migrate
 ```
+
+(`helm upgrade migration infra/k8s/helm --reuse-values` also works: its
+`pre-upgrade` hook runs the same command.)
 
 ### 7. Reset Temporal if necessary
 
@@ -87,11 +108,13 @@ For a full reset (rare, DR-only) recreate the Temporal namespace.
 ### 8. Scale up + resume
 
 ```bash
-kubectl -n migration scale deploy migration-api --replicas=2
-kubectl -n migration scale deploy migration-orchestrator --replicas=2
-kubectl -n migration scale deploy migration-transform-worker --replicas=2
-kubectl -n migration exec deploy/migration-api -- \
-  migration-admin schedule resume --all
+kubectl -n migration scale deploy migration-migration-platform-api --replicas=2
+kubectl -n migration scale deploy migration-migration-platform-orchestrator --replicas=2
+kubectl -n migration scale deploy migration-migration-platform-transform-worker --replicas=2
+# per organization, the list saved in step 2:
+while read -r id; do
+  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" "$API/schedules/$id/resume"
+done < enabled-schedules-org-$ORG.txt
 ```
 
 ### 9. Validate

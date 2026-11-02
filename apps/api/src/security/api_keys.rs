@@ -193,7 +193,7 @@ pub fn required_scope(method: &str, path: &str) -> Option<&'static str> {
     let first = seg.first().copied().unwrap_or("");
     let rw = |r: &'static str, w: &'static str| Some(if read { r } else { w });
     match first {
-        "healthz" | "readyz" | "openapi.json" | "docs" | "metrics" => None,
+        "healthz" | "readyz" | "openapi.json" | "metrics" => None,
         "auth" if seg.get(1) == Some(&"me") && read => None,
         "rule-templates" | "templates" | "fixtures" => rw("templates:read", "templates:write"),
         "python-modules" => rw("python:read", "python:write"),

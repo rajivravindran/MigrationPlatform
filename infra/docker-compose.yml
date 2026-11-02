@@ -267,7 +267,7 @@ services:
       ACTIVITY_CONCURRENCY: "64"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       MASTER_KEY: "dev-master-key-change-me-000000000000000000000000"
-      METRICS_BIND: 0.0.0.0:9464
+      METRICS_ADDR: ":9464"
       BRIDGE_ADDR: ":7070"
       BRIDGE_TOKEN: "dev-bridge-token-change-me"
       API_INTERNAL_URL: http://api:8080
@@ -291,7 +291,7 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_NAMESPACE: default
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      METRICS_ADDR: ":9464"
+      METRICS_PORT: "9464"
     ports: ["9466:9464"]
     depends_on:
       temporal: { condition: service_healthy }

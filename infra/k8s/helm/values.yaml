@@ -113,8 +113,8 @@ transformWorker:
     targetCPUUtilizationPercentage: 70
   seccompProfile: RuntimeDefault
   env:
-    SANDBOX_TIMEOUT_SECONDS: "5"
-    SANDBOX_MEMORY_MB: "256"
+    SANDBOX_TIMEOUT_S: "5"
+    SANDBOX_MEMORY_BYTES: "268435456"
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
