@@ -1255,6 +1255,76 @@ def check_mcp() -> dict:
                   mcp_jobs=jobs, report={k: v for k, v in report.items() if k != "runs"})
 
 
+# Demo data for screenshots (not a check): readable names, every job state,
+# a plan, users per role. Run after the checks above, which add the rest.
+
+DEMO_USERS = [("designer@example.com", "editor"), ("operator@example.com", "operator"),
+              ("viewer@example.com", "viewer")]
+
+
+@check("demo", "demo data for README screenshots: role users, CRS campaign, pipeline template, plan, "
+               "a running, a paused and a cancelled job (not a check; always passes)")
+def demo_data() -> dict:
+    c = Checks()
+    token = h.login("org-a")
+    for email, role in DEMO_USERS:
+        h.admin_cli("create-user", "--org", "1", "--email", email, "--role", role, "--password", "demo1234")
+    existing = api("GET", "/campaigns", token)
+    camp = next((x for x in (existing.get("items", existing) if isinstance(existing, dict) else existing)
+                 if x.get("name") == "CRS cutover wave 1"), None) \
+        or api("POST", "/campaigns", token, {"name": "CRS cutover wave 1"})
+    tenant = "crs-demo"
+    module = f"hotel_helpers_{uid()}"
+    api("POST", "/python-modules", token, {"name": module, "source": PY_MODULE, "version": "1.0.0",
+                                           "filename": "hotel_helpers.py", "description": "Phone and initials helpers"})
+    cols = ["external_id", "first_name", "last_name", "phone", "arrival_date"]
+    s = simple_schema(f"crs_guests_{uid()}", "guests", tenant, cols, independent=True, max_parallel=8)
+    s["mapping"] = {"payload": {
+        "external_id": {"$from": "external_id"},
+        "first_name": {"$from": "first_name", "$steps": [{"fn": "builtin.trim"}, {"fn": "builtin.title"}]},
+        "last_name": {"$from": "last_name", "$steps": [{"fn": "builtin.trim"}, {"fn": "builtin.uppercase"}]},
+        "phone": {"$from": "phone", "$steps": [{"fn": "builtin.trim"}, lib_step(module, "normalize_phone", default_country="PT")]},
+        "arrival": {"$from": "arrival_date", "$steps": [
+            {"fn": "builtin.date_format", "args": {"input": "%Y-%m-%d", "output": "%d/%m/%Y"}}]},
+        "initials": {"$from": ["first_name", "last_name"], "$steps": [
+            {"fn": "builtin.join", "args": {"separator": " "}}, {"fn": "python", "code": "result = ''.join(w[0] for w in value.split()).upper()"}]},
+    }}
+    guests = create_template(token, "CRS guests", s)
+    plain = simple_schema(f"crs_reservations_{uid()}", "reservations", tenant, ["external_id", "email", "name", "country"],
+                          independent=True, max_parallel=4)
+    plain["destination"]["quota"] = {"key": "crs-demo-slow", "requestsPerSecond": 1}
+    slow = create_template(token, "CRS reservations", plain)
+    rows = [[f"G-{i:05d}", f" guest{i} ", f"family{i} ", "0912345%03d" % (i % 1000), f"2026-12-{(i % 28) + 1:02d}"]
+            for i in range(200)]
+    up = upload_bytes(token, "crs_guests_wave1.csv", csv_bytes(cols, rows), "text/csv")
+    done = wait_job(token, start_job(token, guests["id"], up["source_ref"], campaign_id=camp["id"])["id"], 600)
+    res = ["external_id,email,name,country\n"] + [f"R-{i:06d},r{i}@crs.test,Reservation {i},PT\n" for i in range(100000)]
+    big = upload_bytes(token, "crs_reservations_full.csv", "".join(res).encode(), "text/csv")
+    running = start_job(token, slow["id"], big["source_ref"], campaign_id=camp["id"])
+    paused = start_job(token, slow["id"], big["source_ref"], campaign_id=camp["id"])
+    time.sleep(15)
+    api("POST", f"/jobs/{paused['id']}/pause", token, expect_ok=False)
+    cancelled = start_job(token, slow["id"], big["source_ref"], campaign_id=camp["id"])
+    time.sleep(5)
+    api("POST", f"/jobs/{cancelled['id']}/cancel", token, expect_ok=False)
+    created_plan = api("POST", "/plans", token, {
+        "name": "CRS cutover", "description": "Guests first, then reservations", "campaign_id": camp["id"],
+        "steps": [{"step_key": "guests", "label": "Guests", "default_template_key": guests["template_key"],
+                   "file_pattern": "guests*.csv"},
+                  {"step_key": "reservations", "label": "Reservations", "depends_on": ["guests"],
+                   "default_template_key": slow["template_key"], "file_pattern": "reservations*.csv"}]})
+    plan = created_plan.get("plan", created_plan)
+    st, pub = api("POST", f"/plans/{plan['id']}/publish", token, expect_ok=False)
+    up2 = upload_bytes(token, "guests_wave1.csv", csv_bytes(cols, rows[:20]), "text/csv")
+    st2, prun = api("POST", f"/plans/{plan['id']}/runs", token, {"source_ref": up2["source_ref"], "step_key": "guests"},
+                    expect_ok=False)
+    c.add("demo data created", True)
+    return result(c, campaign=camp["id"], templates={"guests": guests["id"], "reservations": slow["id"]},
+                  module=module, jobs={"succeeded": done["id"], "running": running["id"], "paused": paused["id"],
+                                       "cancelled": cancelled["id"]},
+                  plan={"id": plan["id"], "publish": st, "run": [st2, prun]}, users=[u for u, _ in DEMO_USERS])
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)

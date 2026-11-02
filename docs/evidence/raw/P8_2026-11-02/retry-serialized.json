@@ -1,0 +1,67 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "retry while the job is pending or running is refused (409)",
+      "passed": true,
+      "detail": {
+        "got": 409,
+        "want": 409
+      }
+    },
+    {
+      "check": "two concurrent retries: one accepted, one refused (409)",
+      "passed": true,
+      "detail": {
+        "got": [
+          200,
+          409
+        ],
+        "want": [
+          200,
+          409
+        ]
+      }
+    },
+    {
+      "check": "the accepted retry completed",
+      "passed": true,
+      "detail": {
+        "got": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "want": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+      }
+    },
+    {
+      "check": "exactly one retry workflow ran",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "A-CUS-0000: still rejected, no effect",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "A-CUS-0007: still rejected, no effect",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    }
+  ],
+  "job": {
+    "id": 167,
+    "temporal_workflow_id": "mig-1-9372d92b-28eb-4cd1-9521-1c30c16b652d"
+  },
+  "scenario": "retry-serialized",
+  "duration_s": 2.2,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

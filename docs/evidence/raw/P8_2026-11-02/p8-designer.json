@@ -1,0 +1,154 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "Python module imported (POST /python-modules)",
+      "passed": true,
+      "detail": {
+        "created_at": "2026-11-02T12:02:30.843410Z",
+        "created_by_email": "admin@example.com",
+        "filename": "p8_helpers_a661a7dd.py",
+        "functions": [
+          {
+            "doc": "Digits only, with an international prefix.",
+            "name": "normalize_phone",
+            "params": [
+              {
+                "default": "PT",
+                "name": "default_country"
+              }
+            ]
+          },
+          {
+            "doc": "First letter of each word, upper case.",
+            "name": "initials",
+            "params": []
+          }
+        ],
+        "imports": [],
+        "name": "p8_helpers_a661a7dd",
+        "sha256": "be83dfcd6ea7aab879d87edf27d613d5561f629a5cfe43125f88a6f5889c5fd8",
+        "source": "\"\"\"P8 hotel helpers: plug-and-play steps.\"\"\"\n\n\ndef normalize_phone(value, row, default_country=\"PT\"):\n    \"\"\"Digits only, with an international prefix.\"\"\"\n    digits = \"\".join(c for c in str(value) if c.isdigit())\n    prefixes = {\"PT\": \"351\", \"ES\": \"34\", \"GB\": \"44\"}\n    if str(value).strip().startswith(\"+\"):\n        return \"+\" + digits\n    if digits.startswith(\"00\"):\n        return \"+\" + digits[2:]\n    return \"+\" + prefixes.get(default_country, \"\") + digits.lstrip(\"0\")\n\n\ndef initials(value, row):\n    \"\"\"First letter of each word, upper case.\"\"\"\n    return \"\".join(w[0].upper() for w in str(value).split() if w)\n",
+        "unchanged": false,
+        "version": "1.0.0",
+        "warnings": [
+          "The transform worker could not be reached, so the module was checked by the API only; run a preview to confirm it before publishing a template that uses it."
+        ]
+      }
+    },
+    {
+      "check": "job succeeded",
+      "passed": true,
+      "detail": {
+        "status": "succeeded",
+        "totals": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 60,
+              "rowsDispatched": 60,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "workflow",
+            "rows": "sequential"
+          },
+          "expected": 60,
+          "failed": 0,
+          "processed": 60,
+          "total": 60,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "every record arrived exactly once",
+      "passed": true,
+      "detail": {
+        "receipts": 60,
+        "unique": 60,
+        "rows": 60
+      }
+    },
+    {
+      "check": "every value arrived TRANSFORMED (trim/title/upper/join/python/library/date_format)",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "sampling types phone as string (DEF-007)",
+      "passed": true,
+      "detail": {
+        "guest": "string",
+        "phone": "string",
+        "code": "string",
+        "adults": "integer"
+      }
+    },
+    {
+      "check": "sampling types zero-padded code as string",
+      "passed": true,
+      "detail": {
+        "guest": "string",
+        "phone": "string",
+        "code": "string",
+        "adults": "integer"
+      }
+    },
+    {
+      "check": "sampling keeps a small count integer",
+      "passed": true,
+      "detail": {
+        "guest": "string",
+        "phone": "string",
+        "code": "string",
+        "adults": "integer"
+      }
+    }
+  ],
+  "job": {
+    "id": 114,
+    "status": "succeeded",
+    "execution": {
+      "chunks": {
+        "active": 0,
+        "created": 1,
+        "done": 1,
+        "rows": 60,
+        "rowsDispatched": 60,
+        "total": 1
+      },
+      "ingestDone": true,
+      "maxActiveChunks": 1,
+      "maxParallelRows": 1,
+      "mode": "workflow",
+      "rows": "sequential"
+    }
+  },
+  "template_id": 81,
+  "module": "p8_helpers_a661a7dd",
+  "example_payload": {
+    "arrival": "02/11/2026",
+    "display": "Ana Maria1 Silva1",
+    "external_id": "G-a661a7dd-001",
+    "first_name": "Ana Maria1",
+    "initials": "AMS",
+    "last_name": "SILVA1",
+    "phone": "+351912345001",
+    "source": "crs"
+  },
+  "sample_types": {
+    "guest": "string",
+    "phone": "string",
+    "code": "string",
+    "adults": "integer"
+  },
+  "check": "designer",
+  "duration_s": 26.0,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

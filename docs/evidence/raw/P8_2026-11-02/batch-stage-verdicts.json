@@ -1,0 +1,277 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "operator cancel of the stage job accepted",
+      "passed": true,
+      "detail": {
+        "got": 200,
+        "want": 200
+      }
+    },
+    {
+      "check": "batch is partial (2 stages succeeded, 4 failed or skipped)",
+      "passed": true,
+      "detail": {
+        "got": "partial",
+        "want": "partial"
+      }
+    },
+    {
+      "check": "ok: stage succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "ok: job succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "empty: stage failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "empty: job failed (no rows read)",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "empty: stage reason is the persisted job verdict",
+      "passed": true,
+      "detail": "job failed: no source rows were read"
+    },
+    {
+      "check": "broken: stage failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "broken: job failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "broken: stage reason is an execution error",
+      "passed": true,
+      "detail": "execution error: child workflow execution error (type: MigrationWorkflow, workflowID: batch-stage-27-6b8f18ee49619ff4b82f6a07, runID: 847e9cf7-bf26-4288-a624-8be40330e412, initiatedEventID: 73, startedEventID: 74): ingest: activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@ecb057f30f92@): json source must be a top-level array of records or JSON Lines (one object per line) (type: wrapError, retryable: true): activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@ecb057f30f92@): json source must be a top-level array of records or JSON Lines (one object per line)"
+    },
+    {
+      "check": "broken: job records the ingest failure",
+      "passed": true,
+      "detail": "ingest: activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@ecb057f30f92@): json source must be a top-level array of records or JSON Lines (one object per line)"
+    },
+    {
+      "check": "cancel: stage failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "cancel: job cancelled",
+      "passed": true,
+      "detail": {
+        "got": "cancelled",
+        "want": "cancelled"
+      }
+    },
+    {
+      "check": "cancel: stage reason says cancelled",
+      "passed": true,
+      "detail": "execution error: child workflow execution error (type: MigrationWorkflow, workflowID: batch-stage-27-0eb901e4b0c4e9f31444cb52, runID: d04c9670-3f3b-4587-9bcd-904ee9c11e18, initiatedEventID: 90, startedEventID: 91): canceled"
+    },
+    {
+      "check": "dep (needs empty): stage failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "dep: skipped because its dependency failed",
+      "passed": true,
+      "detail": "skipped due to failed dependency"
+    },
+    {
+      "check": "dep: no job was created",
+      "passed": true,
+      "detail": {
+        "got": "0",
+        "want": "0"
+      }
+    },
+    {
+      "check": "dep_ok (needs ok): stage succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "ok: one receipt per record",
+      "passed": true,
+      "detail": {
+        "got": {
+          "A1O287ebd02-0000": 1,
+          "A1O287ebd02-0001": 1,
+          "A1O287ebd02-0002": 1,
+          "A1O287ebd02-0003": 1,
+          "A1O287ebd02-0004": 1
+        },
+        "want": {
+          "A1O287ebd02-0000": 1,
+          "A1O287ebd02-0001": 1,
+          "A1O287ebd02-0002": 1,
+          "A1O287ebd02-0003": 1,
+          "A1O287ebd02-0004": 1
+        }
+      }
+    },
+    {
+      "check": "dep_ok: one receipt per record",
+      "passed": true,
+      "detail": {
+        "got": {
+          "A1K287ebd02-0000": 1,
+          "A1K287ebd02-0001": 1,
+          "A1K287ebd02-0002": 1
+        },
+        "want": {
+          "A1K287ebd02-0000": 1,
+          "A1K287ebd02-0001": 1,
+          "A1K287ebd02-0002": 1
+        }
+      }
+    },
+    {
+      "check": "dep: no destination effects",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "cancel: held record A1C287ebd02-0001 has no effect",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "cancel: effects only for rows the job recorded as succeeded",
+      "passed": true,
+      "detail": {
+        "got": [
+          "A1C287ebd02-0000"
+        ],
+        "want": [
+          "A1C287ebd02-0000"
+        ]
+      }
+    }
+  ],
+  "batch": {
+    "id": 27,
+    "status": "partial",
+    "error_message": null,
+    "temporal_workflow_id": "batch-1-da8e00faedb843588699dddc7d2e3485"
+  },
+  "stages": {
+    "ok": {
+      "status": "succeeded",
+      "error": null,
+      "job_id": 199,
+      "job_status": "succeeded",
+      "job_last_error": null,
+      "template": [
+        145,
+        1
+      ]
+    },
+    "empty": {
+      "status": "failed",
+      "error": "job failed: no source rows were read",
+      "job_id": 200,
+      "job_status": "failed",
+      "job_last_error": null,
+      "template": [
+        145,
+        1
+      ]
+    },
+    "broken": {
+      "status": "failed",
+      "error": "execution error: child workflow execution error (type: MigrationWorkflow, workflowID: batch-stage-27-6b8f18ee49619ff4b82f6a07, runID: 847e9cf7-bf26-4288-a624-8be40330e412, initiatedEventID: 73, startedEventID: 74): ingest: activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@ecb057f30f92@): json source must be a top-level array of records or JSON Lines (one object per line) (type: wrapError, retryable: true): activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@ecb057f30f92@): json source must be a top-level array of records or JSON Lines (one object per line)",
+      "job_id": 201,
+      "job_status": "failed",
+      "job_last_error": "ingest: activity error (type: Ingest, scheduledEventID: 31, startedEventID: 38, identity: 1@ecb057f30f92@): json source must be a top-level array of records or JSON Lines (one object per line)",
+      "template": [
+        145,
+        1
+      ]
+    },
+    "cancel": {
+      "status": "failed",
+      "error": "execution error: child workflow execution error (type: MigrationWorkflow, workflowID: batch-stage-27-0eb901e4b0c4e9f31444cb52, runID: d04c9670-3f3b-4587-9bcd-904ee9c11e18, initiatedEventID: 90, startedEventID: 91): canceled",
+      "job_id": 202,
+      "job_status": "cancelled",
+      "job_last_error": null,
+      "template": [
+        145,
+        1
+      ]
+    },
+    "dep": {
+      "status": "failed",
+      "error": "skipped due to failed dependency",
+      "job_id": null,
+      "job_status": null,
+      "job_last_error": null,
+      "template": [
+        145,
+        1
+      ]
+    },
+    "dep_ok": {
+      "status": "succeeded",
+      "error": null,
+      "job_id": 203,
+      "job_status": "succeeded",
+      "job_last_error": null,
+      "template": [
+        145,
+        1
+      ]
+    }
+  },
+  "cancel_response": null,
+  "scenario": "batch-stage-verdicts",
+  "duration_s": 14.7,
+  "api": "http://localhost:8080",
+  "git_sha": "29be63dee21b3e100df722c97ac04457b3a2b2d2"
+}

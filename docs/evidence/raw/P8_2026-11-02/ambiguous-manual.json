@@ -1,0 +1,453 @@
+{
+  "passed": true,
+  "job": {
+    "id": 161,
+    "status": "failed",
+    "totals_json": {
+      "blocked": 0,
+      "execution": {
+        "chunks": {
+          "active": 0,
+          "created": 1,
+          "done": 1,
+          "rows": 40,
+          "rowsDispatched": 40,
+          "total": 1
+        },
+        "ingestDone": true,
+        "maxActiveChunks": 1,
+        "maxParallelRows": 1,
+        "mode": "chunked",
+        "rows": "sequential",
+        "workerNames": [
+          "fd76fb2fd147"
+        ],
+        "workers": 1
+      },
+      "expected": 40,
+      "failed": 0,
+      "processed": 38,
+      "total": 40,
+      "unresolved": 2
+    },
+    "temporal_workflow_id": "mig-1-672f6289-4b3c-4ca4-a402-969c54b9e235"
+  },
+  "template_id": 115,
+  "row_errors": [
+    "outcome unknown: Post \"http://destination-fixture:8099/v1/customers\": EOF; the destination has no deduplication or lookup policy, so it is not re-sent",
+    "outcome unknown: status 503: {\"error\":\"server error by fault rule 503-once\"}; the destination has no deduplication or lookup policy, so it is not re-sent"
+  ],
+  "source": {
+    "path": "tests/harness/data/org-a/customers.csv",
+    "records": 40,
+    "sha256": "85b49e5d4fa7d96d05630edc575e901dbf768bfe0ec755c53c56c20fbecdb3bb"
+  },
+  "faults": [
+    {
+      "id": "commit-drop-A-CUS-0005",
+      "tenant": "org-a",
+      "external_id": "A-CUS-0005",
+      "action": "commit_then_disconnect",
+      "times": 1
+    },
+    {
+      "id": "503-once",
+      "tenant": "org-a",
+      "external_id": "A-CUS-0011",
+      "action": "server_error",
+      "status": 503,
+      "times": 1
+    }
+  ],
+  "checks": [
+    {
+      "check": "every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 40,
+        "source": 40
+      }
+    },
+    {
+      "check": "dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "failed",
+        "expected": "failed"
+      }
+    },
+    {
+      "check": "job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 40,
+              "rowsDispatched": 40,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 40,
+          "failed": 0,
+          "processed": 38,
+          "total": 40,
+          "unresolved": 2
+        },
+        "rows_succeeded": 38,
+        "rows_failed": 0,
+        "rows_unresolved": 2,
+        "rows": 40,
+        "source": 40
+      }
+    },
+    {
+      "check": "A-CUS-0005: sent once, effect kept, never re-sent",
+      "passed": true,
+      "detail": {
+        "got": [
+          0
+        ],
+        "want": [
+          0
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0011: sent once and not re-sent",
+      "passed": true,
+      "detail": {
+        "got": [
+          503
+        ],
+        "want": [
+          503
+        ]
+      }
+    },
+    {
+      "check": "retrying an unresolved row without confirm_not_applied is refused (409)",
+      "passed": true,
+      "detail": {
+        "got": 409,
+        "want": 409
+      }
+    },
+    {
+      "check": "a confirmed retry is accepted",
+      "passed": true,
+      "detail": {
+        "got": 200,
+        "want": 200
+      }
+    },
+    {
+      "check": "the confirmed retry workflow completed",
+      "passed": true,
+      "detail": {
+        "got": "WORKFLOW_EXECUTION_STATUS_COMPLETED",
+        "want": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+      }
+    },
+    {
+      "check": "A-CUS-0011: confirmed retry sent it once more",
+      "passed": true,
+      "detail": {
+        "got": [
+          503,
+          201
+        ],
+        "want": [
+          503,
+          201
+        ]
+      }
+    },
+    {
+      "check": "A-CUS-0011: exactly one effect",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "A-CUS-0011: row succeeded after the confirmed retry",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "job stays failed while a row is unresolved",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "job totals count the remaining unresolved row",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "A-CUS-0005: still exactly one effect",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    }
+  ],
+  "dispositions": {
+    "A-CUS-0000": {
+      "row_index": 0,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0001": {
+      "row_index": 1,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0002": {
+      "row_index": 2,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0003": {
+      "row_index": 3,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0004": {
+      "row_index": 4,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0005": {
+      "row_index": 5,
+      "platform": "unresolved",
+      "receipts": 1
+    },
+    "A-CUS-0006": {
+      "row_index": 6,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0007": {
+      "row_index": 7,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0008": {
+      "row_index": 8,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0009": {
+      "row_index": 9,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0010": {
+      "row_index": 10,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0011": {
+      "row_index": 11,
+      "platform": "unresolved",
+      "receipts": 0
+    },
+    "A-CUS-0012": {
+      "row_index": 12,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0013": {
+      "row_index": 13,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0014": {
+      "row_index": 14,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0015": {
+      "row_index": 15,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0016": {
+      "row_index": 16,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0017": {
+      "row_index": 17,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0018": {
+      "row_index": 18,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0019": {
+      "row_index": 19,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0020": {
+      "row_index": 20,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0021": {
+      "row_index": 21,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0022": {
+      "row_index": 22,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0023": {
+      "row_index": 23,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0024": {
+      "row_index": 24,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0025": {
+      "row_index": 25,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0026": {
+      "row_index": 26,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0027": {
+      "row_index": 27,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0028": {
+      "row_index": 28,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0029": {
+      "row_index": 29,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0030": {
+      "row_index": 30,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0031": {
+      "row_index": 31,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0032": {
+      "row_index": 32,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0033": {
+      "row_index": 33,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0034": {
+      "row_index": 34,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0035": {
+      "row_index": 35,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0036": {
+      "row_index": 36,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0037": {
+      "row_index": 37,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0038": {
+      "row_index": 38,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0039": {
+      "row_index": 39,
+      "platform": "succeeded",
+      "receipts": 1
+    }
+  },
+  "destination_attempts": 41,
+  "destination_receipts": 39,
+  "scenario": "ambiguous-manual",
+  "duration_s": 3.3,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

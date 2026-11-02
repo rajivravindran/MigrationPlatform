@@ -300,9 +300,9 @@ Status: **in progress — local live-stack qualification done, P8 not complete.*
 | Jobs (upload + auto-match CSV/JSON/XML/package, live progress, Running now, capacity, exceptions by cause), designer pipelines + Python library with row chunks on (DEF-017), sampling (DEF-007), OAuth2 + designer save (DEF-013/014), activity/versions/Run again (DEF-015/016), Executive numbers (DEF-003/004/005), P4, R10, BL-005, BL-007, BL-009 MCP, notifications + evidence | **verified on the live stack** (after DEF-020, 022, 023, 024) |
 | Throughput: one 20,000-row job on 1/2/4 replicas | every row exactly once; ~140 rows/s regardless of replicas (DEF-031 open); scaling first needed DEF-025 and DEF-029 |
 | Upgrade `1cb02cf` → release candidate | pass: 31 migrations applied, old template/jobs/results intact and viewable, Run again on old data |
-| Fresh install per `docs/install.md` | see the record, section 4 |
+| Fresh install per `docs/install.md` | the quick start works but installs the 13 Aug 2026 Docker Hub build (DEF-037 open, needs an image push); the release candidate installs fresh from source |
 | Backup / restore per `docs/runbooks/restore.md` | pass on Compose after DEF-034 (runbook) |
-| Defects | DEF-018 to DEF-035: 13 fixed; open: DEF-029 (Helm sizing), DEF-030, DEF-031, DEF-032, DEF-035 |
+| Defects | DEF-018 to DEF-037: 14 fixed (DEF-029 for Compose); open: DEF-029 (Helm sizing), DEF-030, DEF-031, DEF-032, DEF-035, DEF-037 |
 
 Still needed for P8 (product owner): user acceptance on this same release candidate; a push, exact-commit CI on GitHub and the image promotion; a GitHub release-bundle round trip between installations; a supported-profile (Helm or released install pack) install, backup and restore; decisions on the open defects and a numerical throughput/SLO target; licensing, retention and the external integrations not exercised here (record, section 7).
 

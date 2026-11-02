@@ -1,0 +1,625 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "happy path: one token request served the whole job",
+      "passed": true,
+      "detail": {
+        "got": [
+          "issued"
+        ],
+        "want": [
+          "issued"
+        ]
+      }
+    },
+    {
+      "check": "happy path: client_secret_basic with the template's scope",
+      "passed": true,
+      "detail": {
+        "got": [
+          [
+            "basic",
+            "customers.write"
+          ]
+        ],
+        "want": [
+          [
+            "basic",
+            "customers.write"
+          ]
+        ]
+      }
+    },
+    {
+      "check": "expiry: tokens were refreshed during the job (more than one token request)",
+      "passed": true,
+      "detail": 4
+    },
+    {
+      "check": "expiry: each expired token cost exactly one refused request (refresh once, retry once)",
+      "passed": true,
+      "detail": {
+        "unauthorized": 4,
+        "token_requests": 4
+      }
+    },
+    {
+      "check": "test connection (oauth2): token request succeeded",
+      "passed": true,
+      "detail": {
+        "details": {
+          "expiresIn": 3600,
+          "host": "destination-fixture:8099",
+          "scope": "customers.write",
+          "tokenRequest": true,
+          "tokenType": "Bearer"
+        },
+        "message": "OAuth2 token request succeeded (status 200); token valid for 3600 s",
+        "ok": true,
+        "status": 200
+      }
+    },
+    {
+      "check": "test connection (bearer): accepted, then rejected by a destination wanting another token",
+      "passed": true,
+      "detail": {
+        "accepted": {
+          "details": {
+            "host": "destination-fixture:8099",
+            "method": "HEAD"
+          },
+          "message": "Reachable, credentials accepted (status 200)",
+          "ok": true,
+          "status": 200
+        },
+        "rejected": {
+          "details": {
+            "host": "destination-fixture:8099",
+            "method": "HEAD"
+          },
+          "message": "Credentials rejected (status 401)",
+          "ok": false,
+          "status": 401
+        }
+      }
+    },
+    {
+      "check": "test connection created nothing at the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "test connection reports invalid_client",
+      "passed": true,
+      "detail": {
+        "details": {
+          "error": "invalid_client",
+          "host": "destination-fixture:8099",
+          "tokenRequest": true
+        },
+        "message": "OAuth2 token request failed: 401 invalid_client (client authentication failed)",
+        "ok": false,
+        "status": 401
+      }
+    },
+    {
+      "check": "invalid client secret: rows say 'OAuth2 token request failed: 401 invalid_client'",
+      "passed": true,
+      "detail": [
+        "OAuth2 token request failed: 401 invalid_client (client authentication failed) (type: DestinationOAuthTokenFailed, retryable: false)"
+      ]
+    },
+    {
+      "check": "revoked secret: rows say the secret is unavailable",
+      "passed": true,
+      "detail": [
+        "secret \"hx_oauth_352855\" is not available to this job's organization (missing, revoked, or not a destination secret) (type: DestinationSecretUnavailable, retryable: false)"
+      ]
+    },
+    {
+      "check": "credentials list: revoked, used by the template, no value",
+      "passed": true,
+      "detail": {
+        "created_at": "2026-11-02T12:53:40.572509Z",
+        "kind": "destination",
+        "label": "harness OAuth2 client secret",
+        "name": "hx_oauth_352855",
+        "revoked_at": "2026-11-02T12:53:44.083496Z",
+        "updated_at": "2026-11-02T12:53:44.083496Z",
+        "updated_by_email": "admin@example.com",
+        "used_by": [
+          {
+            "name": "harness org-a customers 208ec4ed",
+            "template_id": 123,
+            "version": 1
+          }
+        ]
+      }
+    },
+    {
+      "check": "happy path: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "happy path: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "happy path: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "happy path: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "happy path: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "happy path: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "happy path: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "happy path: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 12,
+              "rowsDispatched": 12,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 12,
+          "failed": 0,
+          "processed": 12,
+          "total": 12,
+          "unresolved": 0
+        },
+        "rows_succeeded": 12,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "token expiry mid-job: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "token expiry mid-job: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "token expiry mid-job: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "token expiry mid-job: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "token expiry mid-job: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "token expiry mid-job: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "token expiry mid-job: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "token expiry mid-job: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 12,
+              "rowsDispatched": 12,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 12,
+          "failed": 0,
+          "processed": 12,
+          "total": 12,
+          "unresolved": 0
+        },
+        "rows_succeeded": 12,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "invalid client secret: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "invalid client secret: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "invalid client secret: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "invalid client secret: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "invalid client secret: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "invalid client secret: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "invalid client secret: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "failed",
+        "expected": "failed"
+      }
+    },
+    {
+      "check": "invalid client secret: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 12,
+              "rowsDispatched": 12,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 12,
+          "failed": 12,
+          "processed": 0,
+          "total": 12,
+          "unresolved": 0
+        },
+        "rows_succeeded": 0,
+        "rows_failed": 12,
+        "rows_unresolved": 0,
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "invalid client secret: nothing was sent to the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "revoked secret: every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked secret: no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked secret: platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "revoked secret: dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked secret: no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked secret: no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "revoked secret: job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "failed",
+        "expected": "failed"
+      }
+    },
+    {
+      "check": "revoked secret: job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 12,
+              "rowsDispatched": 12,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 12,
+          "failed": 12,
+          "processed": 0,
+          "total": 12,
+          "unresolved": 0
+        },
+        "rows_succeeded": 0,
+        "rows_failed": 12,
+        "rows_unresolved": 0,
+        "rows": 12,
+        "source": 12
+      }
+    },
+    {
+      "check": "revoked secret: nothing was sent to the destination",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "service logs were collected",
+      "passed": true,
+      "detail": 21163
+    },
+    {
+      "check": "client secrets and access tokens absent from workflow history, job rows, results and logs",
+      "passed": true,
+      "detail": {
+        "leaked": [],
+        "tokens_checked": 6,
+        "history_bytes": 207522,
+        "log_bytes": 21163
+      }
+    }
+  ],
+  "jobs": {
+    "happy path": {
+      "id": 171,
+      "status": "succeeded",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 12,
+            "rowsDispatched": 12,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 12,
+        "failed": 0,
+        "processed": 12,
+        "total": 12,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-907d6607-ace2-46d7-90f6-01e2d08e2518"
+    },
+    "token expiry mid-job": {
+      "id": 172,
+      "status": "succeeded",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 12,
+            "rowsDispatched": 12,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 12,
+        "failed": 0,
+        "processed": 12,
+        "total": 12,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-284d95df-d77b-443e-baa0-6f32a5ec7a27"
+    },
+    "invalid client secret": {
+      "id": 173,
+      "status": "failed",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 12,
+            "rowsDispatched": 12,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 12,
+        "failed": 12,
+        "processed": 0,
+        "total": 12,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-0f136ea6-7565-4f26-96bd-19b9f1685227"
+    },
+    "revoked secret": {
+      "id": 174,
+      "status": "failed",
+      "totals_json": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 12,
+            "rowsDispatched": 12,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "fd76fb2fd147"
+          ],
+          "workers": 1
+        },
+        "expected": 12,
+        "failed": 12,
+        "processed": 0,
+        "total": 12,
+        "unresolved": 0
+      },
+      "temporal_workflow_id": "mig-1-d0da6769-b430-42a1-81bb-1e7395ece550"
+    }
+  },
+  "scenario": "destination-oauth2",
+  "duration_s": 5.0,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

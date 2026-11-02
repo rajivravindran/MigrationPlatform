@@ -1,0 +1,536 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job on v1 succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 8,
+            "rowsDispatched": 8,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "chunked",
+          "rows": "sequential",
+          "workerNames": [
+            "1ae1eaedb451"
+          ],
+          "workers": 1
+        },
+        "expected": 8,
+        "failed": 0,
+        "processed": 8,
+        "total": 8,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "Versions lists v1 and v2 with v2 active and a readable change summary",
+      "passed": true,
+      "detail": {
+        "v2": {
+          "version": 2,
+          "published": true,
+          "active": true,
+          "summary": "1 mapping change",
+          "changes": [
+            {
+              "what": "name \u2192 name",
+              "before": "no transformation",
+              "after": "Upper case"
+            }
+          ],
+          "jobs_count": 0
+        }
+      }
+    },
+    {
+      "check": "template Activity shows who and the before/after of the change",
+      "passed": true,
+      "detail": [
+        {
+          "action": "publish",
+          "summary": "Published P8 CRM customers 6a03e0c6 v2 \u2014 1 mapping change since v1; now the active version",
+          "changes": [
+            {
+              "after": "Upper case",
+              "before": "no transformation",
+              "what": "name \u2192 name"
+            }
+          ],
+          "actor_email": null,
+          "actor_name": null,
+          "at": null,
+          "created_at": null
+        },
+        {
+          "action": "create_version",
+          "summary": "Saved P8 CRM customers 6a03e0c6 v2 (draft) \u2014 1 mapping change since v1",
+          "changes": [
+            {
+              "after": "Upper case",
+              "before": "no transformation",
+              "what": "name \u2192 name"
+            }
+          ],
+          "actor_email": null,
+          "actor_name": null,
+          "at": null,
+          "created_at": null
+        },
+        {
+          "action": "publish",
+          "summary": "Published P8 CRM customers 6a03e0c6 v1 \u2014 First version: 5 fields; now the active version",
+          "changes": [
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "country \u2192 country"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "crm_ref_6a03e0c6 \u2192 crm_ref_6a03e0c6"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "email \u2192 email"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "external_id \u2192 external_id"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "name \u2192 name"
+            },
+            {
+              "after": "POST http://destination-fixture:8099/v1/ver",
+              "before": null,
+              "what": "Destination"
+            },
+            {
+              "after": "3 attempts, fixed backoff",
+              "before": null,
+              "what": "Retries"
+            }
+          ],
+          "actor_email": null,
+          "actor_name": null,
+          "at": null,
+          "created_at": null
+        },
+        {
+          "action": "create",
+          "summary": "Created template P8 CRM customers 6a03e0c6 v1 \u2014 First version: 5 fields",
+          "changes": [
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "country \u2192 country"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "crm_ref_6a03e0c6 \u2192 crm_ref_6a03e0c6"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "email \u2192 email"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "external_id \u2192 external_id"
+            },
+            {
+              "after": "mapped",
+              "before": "not mapped",
+              "what": "name \u2192 name"
+            },
+            {
+              "after": "POST http://destination-fixture:8099/v1/ver",
+              "before": null,
+              "what": "Destination"
+            },
+            {
+              "after": "3 attempts, fixed backoff",
+              "before": null,
+              "what": "Retries"
+            }
+          ],
+          "actor_email": null,
+          "actor_name": null,
+          "at": null,
+          "created_at": null
+        }
+      ]
+    },
+    {
+      "check": "the published list (Upload's template choices) returns the active v1",
+      "passed": true,
+      "detail": {
+        "listed": 98,
+        "v1": 98,
+        "v2": 99
+      }
+    },
+    {
+      "check": "Upload auto-match picks the ACTIVE version (v1) after Make v1 active",
+      "passed": true,
+      "detail": {
+        "best_template_id": 98,
+        "v1": 98,
+        "v2": 99,
+        "candidates": [
+          {
+            "template_id": 98,
+            "version": 1,
+            "score": 1.0
+          },
+          {
+            "template_id": 50,
+            "version": 1,
+            "score": 0.94
+          },
+          {
+            "template_id": 20,
+            "version": 1,
+            "score": 0.94
+          },
+          {
+            "template_id": 87,
+            "version": 1,
+            "score": 0.94
+          }
+        ]
+      }
+    },
+    {
+      "check": "Run again on v2 reused the file without re-upload and succeeded",
+      "passed": true,
+      "detail": {
+        "rerun_response": {
+          "rerun_of": 135,
+          "warning": "Records already sent by job #135 will be sent again. Idempotency keys are per job, so the destination ignores the duplicates only if it de-duplicates on its own keys; a test run first is recommended."
+        },
+        "job": {
+          "id": 136,
+          "status": "succeeded",
+          "rule_template_id": 99
+        }
+      }
+    },
+    {
+      "check": "original job's Activity records the Run again",
+      "passed": true,
+      "detail": [
+        {
+          "action": "rerun",
+          "summary": "Ran job #135 again as job #136 with P8 CRM customers 6a03e0c6 v2 (full run)"
+        },
+        {
+          "action": "create",
+          "summary": "Started job #135"
+        }
+      ]
+    },
+    {
+      "check": "executive overview names what was migrated (template, file, destination, planned, status)",
+      "passed": true,
+      "detail": {
+        "object": {
+          "destination_host": "destination-fixture:8099",
+          "eta": {
+            "completes_at": null,
+            "status": "unavailable"
+          },
+          "failed": 0,
+          "finished_at": "2026-11-02T12:07:22.651898Z",
+          "jobs": 2,
+          "last_file": "crm-customers-6a03e0c6.csv",
+          "migrated": 16,
+          "migrated_pct": 100.0,
+          "name": "P8 CRM customers 6a03e0c6",
+          "next_run_at": null,
+          "planned": 16,
+          "planned_known": true,
+          "reconciled": 0,
+          "reconciled_pct": 0.0,
+          "running_jobs": 0,
+          "source_pattern": null,
+          "status": "complete",
+          "template_id": 99,
+          "template_key": "p8ver6a03e0c6",
+          "unresolved": 0,
+          "waiting_reason": null,
+          "waiting_runs": 0
+        },
+        "rows": {
+          "completed_clean": 16,
+          "failed": 0,
+          "jobs_without_known_size": 0,
+          "migrated": 16,
+          "migrated_pct": 100.0,
+          "needs_attention": 0,
+          "not_yet_reconciled": 16,
+          "planned": 16,
+          "processed": 16,
+          "read": 16,
+          "reconciled": 0,
+          "reconciled_pct": 0.0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "not reconciled yet: reconciled = 0 while migrated > 0",
+      "passed": true,
+      "detail": {
+        "completed_clean": 16,
+        "failed": 0,
+        "jobs_without_known_size": 0,
+        "migrated": 16,
+        "migrated_pct": 100.0,
+        "needs_attention": 0,
+        "not_yet_reconciled": 16,
+        "planned": 16,
+        "processed": 16,
+        "read": 16,
+        "reconciled": 0,
+        "reconciled_pct": 0.0,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "after a clean reconciliation of job 1, reconciled counts its 8 records",
+      "passed": true,
+      "detail": {
+        "rec": "clean",
+        "rows": {
+          "completed_clean": 16,
+          "failed": 0,
+          "jobs_without_known_size": 0,
+          "migrated": 16,
+          "migrated_pct": 100.0,
+          "needs_attention": 0,
+          "not_yet_reconciled": 8,
+          "planned": 16,
+          "processed": 16,
+          "read": 16,
+          "reconciled": 8,
+          "reconciled_pct": 50.0,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "committed rows per hour/day include the short jobs (DEF-005)",
+      "passed": true,
+      "detail": {
+        "committed_rows_per_sec": 0.0,
+        "daily_committed_rows": [
+          {
+            "day": "2026-10-31",
+            "rows": 0,
+            "today": false
+          },
+          {
+            "day": "2026-11-01",
+            "rows": 0,
+            "today": false
+          },
+          {
+            "day": "2026-11-02",
+            "rows": 16,
+            "today": true
+          }
+        ],
+        "hourly_committed_rows": [
+          {
+            "hour": "2026-11-02T12:00:00Z",
+            "rows": 16
+          }
+        ],
+        "measured_jobs": 0,
+        "running_jobs": 0,
+        "window_seconds": 300
+      }
+    }
+  ],
+  "campaign": 9,
+  "v1": 98,
+  "v2": 99,
+  "jobs": [
+    135,
+    136
+  ],
+  "executive": {
+    "attention": {
+      "destination_outages": null,
+      "failed_rows": 0,
+      "items": [],
+      "total": 0,
+      "unresolved_rows": 0
+    },
+    "eta": {
+      "reason": "no job is running",
+      "status": "unavailable"
+    },
+    "forecast": {
+      "completes_at": "2026-11-02T12:07:22.651898Z",
+      "status": "complete"
+    },
+    "generated_at": "2026-11-02T12:07:25.637962722Z",
+    "jobs": {
+      "active": 0,
+      "cancelled": 0,
+      "failed": 0,
+      "paused": 0,
+      "reconciled": 1,
+      "running": 0,
+      "succeeded": 2,
+      "total": 2
+    },
+    "notifications": {
+      "delivered_24h": 9,
+      "enabled_channels": 3,
+      "failed_24h": 0,
+      "pending": 24
+    },
+    "objects": {
+      "items": [
+        {
+          "destination_host": "destination-fixture:8099",
+          "eta": {
+            "completes_at": null,
+            "status": "unavailable"
+          },
+          "failed": 0,
+          "finished_at": "2026-11-02T12:07:22.651898Z",
+          "jobs": 2,
+          "last_file": "crm-customers-6a03e0c6.csv",
+          "migrated": 16,
+          "migrated_pct": 100.0,
+          "name": "P8 CRM customers 6a03e0c6",
+          "next_run_at": null,
+          "planned": 16,
+          "planned_known": true,
+          "reconciled": 8,
+          "reconciled_pct": 50.0,
+          "running_jobs": 0,
+          "source_pattern": null,
+          "status": "complete",
+          "template_id": 99,
+          "template_key": "p8ver6a03e0c6",
+          "unresolved": 0,
+          "waiting_reason": null,
+          "waiting_runs": 0
+        }
+      ],
+      "page": 1,
+      "page_size": 8,
+      "total": 1
+    },
+    "packages": {
+      "active": 0,
+      "blocked": 0
+    },
+    "plan_runs": {
+      "blocked": 0,
+      "failed": 0,
+      "waiting": 0
+    },
+    "risk": {
+      "jobs": [],
+      "sla": {
+        "at_risk": 0,
+        "breached": 0,
+        "on_track": 0,
+        "unknown": 0
+      },
+      "stalled_jobs": 0
+    },
+    "rows": {
+      "completed_clean": 16,
+      "failed": 0,
+      "jobs_without_known_size": 0,
+      "migrated": 16,
+      "migrated_pct": 100.0,
+      "needs_attention": 0,
+      "not_yet_reconciled": 8,
+      "planned": 16,
+      "processed": 16,
+      "read": 16,
+      "reconciled": 8,
+      "reconciled_pct": 50.0,
+      "unresolved": 0
+    },
+    "scope": "organization",
+    "throughput": {
+      "committed_rows_per_sec": 0.0,
+      "daily_committed_rows": [
+        {
+          "day": "2026-10-27",
+          "rows": 0,
+          "today": false
+        },
+        {
+          "day": "2026-10-28",
+          "rows": 0,
+          "today": false
+        },
+        {
+          "day": "2026-10-29",
+          "rows": 0,
+          "today": false
+        },
+        {
+          "day": "2026-10-30",
+          "rows": 0,
+          "today": false
+        },
+        {
+          "day": "2026-10-31",
+          "rows": 0,
+          "today": false
+        },
+        {
+          "day": "2026-11-01",
+          "rows": 0,
+          "today": false
+        },
+        {
+          "day": "2026-11-02",
+          "rows": 16,
+          "today": true
+        }
+      ],
+      "hourly_committed_rows": [
+        {
+          "hour": "2026-11-02T12:00:00Z",
+          "rows": 16
+        }
+      ],
+      "measured_jobs": 0,
+      "running_jobs": 0,
+      "window_seconds": 300
+    },
+    "time_zone": "UTC"
+  },
+  "check": "versions",
+  "duration_s": 6.6,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

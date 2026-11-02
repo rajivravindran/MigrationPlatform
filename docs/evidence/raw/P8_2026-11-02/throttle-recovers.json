@@ -1,0 +1,354 @@
+{
+  "passed": true,
+  "job": {
+    "id": 158,
+    "status": "succeeded",
+    "totals_json": {
+      "blocked": 0,
+      "execution": {
+        "chunks": {
+          "active": 0,
+          "created": 1,
+          "done": 1,
+          "rows": 40,
+          "rowsDispatched": 40,
+          "total": 1
+        },
+        "ingestDone": true,
+        "maxActiveChunks": 1,
+        "maxParallelRows": 1,
+        "mode": "chunked",
+        "rows": "sequential",
+        "workerNames": [
+          "fd76fb2fd147"
+        ],
+        "workers": 1
+      },
+      "expected": 40,
+      "failed": 0,
+      "processed": 40,
+      "total": 40,
+      "unresolved": 0
+    },
+    "temporal_workflow_id": "mig-1-a8620fe2-a1dc-4f70-897e-72409948af8a"
+  },
+  "template_id": 112,
+  "row_errors": [],
+  "source": {
+    "path": "tests/harness/data/org-a/customers.csv",
+    "records": 40,
+    "sha256": "85b49e5d4fa7d96d05630edc575e901dbf768bfe0ec755c53c56c20fbecdb3bb"
+  },
+  "faults": [
+    {
+      "id": "throttle-once",
+      "tenant": "org-a",
+      "external_id": "A-CUS-0003",
+      "action": "throttle",
+      "times": 2
+    }
+  ],
+  "checks": [
+    {
+      "check": "every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 40,
+        "source": 40
+      }
+    },
+    {
+      "check": "dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 40,
+              "rowsDispatched": 40,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "fd76fb2fd147"
+            ],
+            "workers": 1
+          },
+          "expected": 40,
+          "failed": 0,
+          "processed": 40,
+          "total": 40,
+          "unresolved": 0
+        },
+        "rows_succeeded": 40,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 40,
+        "source": 40
+      }
+    },
+    {
+      "check": "destination saw [429, 429, 201] for A-CUS-0003 under one idempotency key",
+      "passed": true,
+      "detail": {
+        "statuses": [
+          429,
+          429,
+          201
+        ],
+        "idempotency_keys": [
+          "41d3eef0aea0eba97be319741251e3ba"
+        ]
+      }
+    }
+  ],
+  "dispositions": {
+    "A-CUS-0000": {
+      "row_index": 0,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0001": {
+      "row_index": 1,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0002": {
+      "row_index": 2,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0003": {
+      "row_index": 3,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0004": {
+      "row_index": 4,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0005": {
+      "row_index": 5,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0006": {
+      "row_index": 6,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0007": {
+      "row_index": 7,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0008": {
+      "row_index": 8,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0009": {
+      "row_index": 9,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0010": {
+      "row_index": 10,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0011": {
+      "row_index": 11,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0012": {
+      "row_index": 12,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0013": {
+      "row_index": 13,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0014": {
+      "row_index": 14,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0015": {
+      "row_index": 15,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0016": {
+      "row_index": 16,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0017": {
+      "row_index": 17,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0018": {
+      "row_index": 18,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0019": {
+      "row_index": 19,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0020": {
+      "row_index": 20,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0021": {
+      "row_index": 21,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0022": {
+      "row_index": 22,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0023": {
+      "row_index": 23,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0024": {
+      "row_index": 24,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0025": {
+      "row_index": 25,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0026": {
+      "row_index": 26,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0027": {
+      "row_index": 27,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0028": {
+      "row_index": 28,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0029": {
+      "row_index": 29,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0030": {
+      "row_index": 30,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0031": {
+      "row_index": 31,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0032": {
+      "row_index": 32,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0033": {
+      "row_index": 33,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0034": {
+      "row_index": 34,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0035": {
+      "row_index": 35,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0036": {
+      "row_index": 36,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0037": {
+      "row_index": 37,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0038": {
+      "row_index": 38,
+      "platform": "succeeded",
+      "receipts": 1
+    },
+    "A-CUS-0039": {
+      "row_index": 39,
+      "platform": "succeeded",
+      "receipts": 1
+    }
+  },
+  "destination_attempts": 42,
+  "destination_receipts": 40,
+  "scenario": "throttle-recovers",
+  "duration_s": 4.2,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

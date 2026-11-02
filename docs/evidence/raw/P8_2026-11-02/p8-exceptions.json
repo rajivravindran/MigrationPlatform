@@ -1,0 +1,325 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job finished with failed and unresolved rows",
+      "passed": true,
+      "detail": {
+        "status": "failed",
+        "rows": {
+          "failed": 14,
+          "unresolved": 3,
+          "succeeded": 13
+        }
+      }
+    },
+    {
+      "check": "failures are grouped by cause (422, 409, 503 each its own group)",
+      "passed": true,
+      "detail": [
+        {
+          "key": "0b20af2f14bc302e",
+          "label": null,
+          "title": "422 \u00b7 rejected by fault rule rej-#",
+          "kind": "failed",
+          "count": 24,
+          "retryable": true
+        },
+        {
+          "key": "02eaa7eee03fef3d",
+          "label": null,
+          "title": "Outcome unknown \u00b7 503 \u00b7 server error by fault rule err-#",
+          "kind": "unresolved",
+          "count": 17,
+          "retryable": false
+        },
+        {
+          "key": "2085db592635d211",
+          "label": null,
+          "title": "409 \u00b7 rejected by fault rule cfl-#",
+          "kind": "failed",
+          "count": 8,
+          "retryable": true
+        },
+        {
+          "key": "9d35261e02a5534f",
+          "label": null,
+          "title": "422 \u00b7 rejected by fault rule all",
+          "kind": "failed",
+          "count": 6,
+          "retryable": true
+        },
+        {
+          "key": "ef68b1584e8c422d",
+          "label": null,
+          "title": "Outcome unknown \u00b7 outcome unknown: post <value>: context deadline exceeded (client.timeout exceeded while awaiting headers); the destination has no deduplication or lookup policy",
+          "kind": "unresolved",
+          "count": 3,
+          "retryable": false
+        },
+        {
+          "key": "68a2ab5c64632f4d",
+          "label": null,
+          "title": "422 \u00b7 body must be a json object with a string external_id",
+          "kind": "failed",
+          "count": 3,
+          "retryable": true
+        }
+      ]
+    },
+    {
+      "check": "bulk retry refuses unresolved (503) rows with the reason, sends nothing",
+      "passed": true,
+      "detail": {
+        "action": "retry",
+        "applied": 0,
+        "conflicts": [],
+        "queued": 0,
+        "request_id": "f13258fa-9da5-47d4-87df-0cb47d0094d9",
+        "requested": 17,
+        "skipped": [
+          {
+            "job_id": 34,
+            "reason": "unresolved: the destination may already have applied it; check it and retry the row from the job",
+            "row_index": 6
+          }
+        ],
+        "skipped_total": 17,
+        "started_jobs": []
+      }
+    },
+    {
+      "check": "bulk retry of the 409 cause succeeded every record of that cause",
+      "passed": true,
+      "detail": {
+        "bulk": {
+          "action": "retry",
+          "applied": 8,
+          "conflicts": [],
+          "queued": 8,
+          "request_id": "3e7ae95b-4796-4b98-918a-1fc950702e7a",
+          "requested": 8,
+          "skipped_total": 0,
+          "started_jobs": []
+        },
+        "statuses": {
+          "X-e45fd9ac-06": "succeeded",
+          "X-e45fd9ac-07": "succeeded",
+          "X-e45fd9ac-08": "succeeded",
+          "X-e45fd9ac-09": "succeeded",
+          "X-e45fd9ac-10": "succeeded",
+          "X-e45fd9ac-11": "succeeded",
+          "X-e45fd9ac-12": "succeeded",
+          "X-e45fd9ac-13": "succeeded"
+        }
+      }
+    },
+    {
+      "check": "422 records untouched by that bulk retry",
+      "passed": true,
+      "detail": {
+        "X-e45fd9ac-00": "failed",
+        "X-e45fd9ac-01": "failed",
+        "X-e45fd9ac-02": "failed",
+        "X-e45fd9ac-03": "failed",
+        "X-e45fd9ac-04": "failed",
+        "X-e45fd9ac-05": "failed"
+      }
+    },
+    {
+      "check": "503 records still unresolved",
+      "passed": true,
+      "detail": {
+        "X-e45fd9ac-14": "unresolved",
+        "X-e45fd9ac-15": "unresolved",
+        "X-e45fd9ac-16": "unresolved"
+      }
+    },
+    {
+      "check": "every succeeded record has exactly one receipt; failed ones none",
+      "passed": true,
+      "detail": {
+        "receipts": 21,
+        "dupes": []
+      }
+    }
+  ],
+  "job": 120,
+  "groups": [
+    {
+      "cause": "422 \u00b7 rejected by fault rule rej-#",
+      "count": 24,
+      "http_status": 422,
+      "job_count": 4,
+      "jobs": [
+        {
+          "id": 120,
+          "name": "P8 exceptions e45fd9ac",
+          "template_id": 86
+        },
+        {
+          "id": 36,
+          "name": "P8 exceptions 17e9eabc",
+          "template_id": 32
+        },
+        {
+          "id": 35,
+          "name": "P8 exceptions ff6fea96",
+          "template_id": 31
+        },
+        {
+          "id": 34,
+          "name": "P8 exceptions 8d5226bf",
+          "template_id": 30
+        }
+      ],
+      "key": "0b20af2f14bc302e",
+      "kind": "failed",
+      "latest_at": "2026-11-02T12:03:25.129563Z",
+      "primary_action": "open_template",
+      "retryable": true,
+      "suggested_fix": "The destination rejected the data. Fix the template's mapping or the source values, publish, then retry these records; or resolve them with a reason.",
+      "title": "422 \u00b7 rejected by fault rule rej-#"
+    },
+    {
+      "cause": "503 \u00b7 server error by fault rule err-#",
+      "count": 17,
+      "http_status": 503,
+      "job_count": 4,
+      "jobs": [
+        {
+          "id": 120,
+          "name": "P8 exceptions e45fd9ac",
+          "template_id": 86
+        },
+        {
+          "id": 36,
+          "name": "P8 exceptions 17e9eabc",
+          "template_id": 32
+        },
+        {
+          "id": 35,
+          "name": "P8 exceptions ff6fea96",
+          "template_id": 31
+        },
+        {
+          "id": 34,
+          "name": "P8 exceptions 8d5226bf",
+          "template_id": 30
+        }
+      ],
+      "key": "02eaa7eee03fef3d",
+      "kind": "unresolved",
+      "latest_at": "2026-11-02T12:03:25.230484Z",
+      "primary_action": "open_job",
+      "retryable": false,
+      "suggested_fix": "The call may have reached the destination and its answer is unknown. Check the destination for each record; bulk retry skips these so nothing is sent twice.",
+      "title": "Outcome unknown \u00b7 503 \u00b7 server error by fault rule err-#"
+    },
+    {
+      "cause": "409 \u00b7 rejected by fault rule cfl-#",
+      "count": 8,
+      "http_status": 409,
+      "job_count": 1,
+      "jobs": [
+        {
+          "id": 120,
+          "name": "P8 exceptions e45fd9ac",
+          "template_id": 86
+        }
+      ],
+      "key": "2085db592635d211",
+      "kind": "failed",
+      "latest_at": "2026-11-02T12:03:25.201261Z",
+      "primary_action": "open_template",
+      "retryable": true,
+      "suggested_fix": "The destination reports the record already exists. Add a lookup of the existing record to the template, then retry; or resolve them as duplicates.",
+      "title": "409 \u00b7 rejected by fault rule cfl-#"
+    },
+    {
+      "cause": "422 \u00b7 rejected by fault rule all",
+      "count": 6,
+      "http_status": 422,
+      "job_count": 2,
+      "jobs": [
+        {
+          "id": 70,
+          "name": "P8 notify 4d98f564",
+          "template_id": 58
+        },
+        {
+          "id": 68,
+          "name": "P8 notify 1ba7f396",
+          "template_id": 56
+        }
+      ],
+      "key": "9d35261e02a5534f",
+      "kind": "failed",
+      "latest_at": "2026-11-02T11:14:04.417944Z",
+      "primary_action": "open_template",
+      "retryable": true,
+      "suggested_fix": "The destination rejected the data. Fix the template's mapping or the source values, publish, then retry these records; or resolve them with a reason.",
+      "title": "422 \u00b7 rejected by fault rule all"
+    },
+    {
+      "cause": "outcome unknown: post <value>: context deadline exceeded (client.timeout exceeded while awaiting headers); the destination has no deduplication or lookup policy",
+      "count": 3,
+      "http_status": null,
+      "job_count": 3,
+      "jobs": [
+        {
+          "id": 108,
+          "name": "harness org-a customers 298d0f2f",
+          "template_id": 78
+        },
+        {
+          "id": 18,
+          "name": "harness org-a customers 32df0a09",
+          "template_id": 18
+        },
+        {
+          "id": 15,
+          "name": "harness org-a customers d03bccc2",
+          "template_id": 15
+        }
+      ],
+      "key": "ef68b1584e8c422d",
+      "kind": "unresolved",
+      "latest_at": "2026-11-02T12:02:04.044681Z",
+      "primary_action": "open_job",
+      "retryable": false,
+      "suggested_fix": "The call may have reached the destination and its answer is unknown. Check the destination for each record; bulk retry skips these so nothing is sent twice.",
+      "title": "Outcome unknown \u00b7 outcome unknown: post <value>: context deadline exceeded (client.timeout exceeded while awaiting headers); the destination has no deduplication or lookup policy"
+    },
+    {
+      "cause": "422 \u00b7 body must be a json object with a string external_id",
+      "count": 3,
+      "http_status": 422,
+      "job_count": 1,
+      "jobs": [
+        {
+          "id": 58,
+          "name": "P8 p8p4cust5e42ca05",
+          "template_id": 43
+        }
+      ],
+      "key": "68a2ab5c64632f4d",
+      "kind": "failed",
+      "latest_at": "2026-11-02T11:09:47.000474Z",
+      "primary_action": "open_template",
+      "retryable": true,
+      "suggested_fix": "The destination rejected the data. Fix the template's mapping or the source values, publish, then retry these records; or resolve them with a reason.",
+      "title": "422 \u00b7 body must be a json object with a string external_id"
+    }
+  ],
+  "numbers": {
+    "rows": {
+      "failed": 14,
+      "unresolved": 3,
+      "succeeded": 13
+    }
+  },
+  "check": "exceptions",
+  "duration_s": 11.2,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

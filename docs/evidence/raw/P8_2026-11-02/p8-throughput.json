@@ -1,0 +1,219 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "1 replica(s): job succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "expected": 20000,
+        "failed": 0,
+        "processed": 20000,
+        "total": 20000,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "1 replica(s): every row exactly once at the destination",
+      "passed": true,
+      "detail": {
+        "receipts": 20000,
+        "unique": 20000
+      }
+    },
+    {
+      "check": "2 replica(s): job succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "expected": 20000,
+        "failed": 0,
+        "processed": 20000,
+        "total": 20000,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "2 replica(s): every row exactly once at the destination",
+      "passed": true,
+      "detail": {
+        "receipts": 20000,
+        "unique": 20000
+      }
+    },
+    {
+      "check": "4 replica(s): job succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "expected": 20000,
+        "failed": 0,
+        "processed": 20000,
+        "total": 20000,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "4 replica(s): every row exactly once at the destination",
+      "passed": true,
+      "detail": {
+        "receipts": 20000,
+        "unique": 20000
+      }
+    }
+  ],
+  "numbers": {
+    "rows": 20000,
+    "quota_rps": 5000.0,
+    "runs": {
+      "1": {
+        "wall_s": 142.7,
+        "rows_per_s_wall": 140.2,
+        "rows_per_s_destination": 141.9,
+        "rows_per_s_after_first_row": 142.3,
+        "workers": 1
+      },
+      "2": {
+        "wall_s": 136.7,
+        "rows_per_s_wall": 146.3,
+        "rows_per_s_destination": 147.3,
+        "rows_per_s_after_first_row": 148.6,
+        "workers": 2
+      },
+      "4": {
+        "wall_s": 144.7,
+        "rows_per_s_wall": 138.2,
+        "rows_per_s_destination": 140.1,
+        "rows_per_s_after_first_row": 140.3,
+        "workers": 4
+      }
+    }
+  },
+  "runs": {
+    "1": {
+      "job_id": 152,
+      "status": "succeeded",
+      "totals": {
+        "blocked": 0,
+        "expected": 20000,
+        "failed": 0,
+        "processed": 20000,
+        "total": 20000,
+        "unresolved": 0
+      },
+      "wall_s": 142.7,
+      "rows_per_s_wall": 140.2,
+      "rows_per_s_destination": 141.9,
+      "rows_per_s_after_first_row": 142.3,
+      "receipts": 20000,
+      "unique_external_ids": 20000,
+      "workers": 1,
+      "worker_names": [
+        "fd76fb2fd147"
+      ],
+      "chunks": {
+        "active": 0,
+        "created": 40,
+        "done": 40,
+        "rows": 500,
+        "rowsDispatched": 20000,
+        "total": 40
+      },
+      "mode": "chunked",
+      "max_parallel_rows": 64,
+      "replicas_running": [
+        "mpp8-orchestrator-1"
+      ]
+    },
+    "2": {
+      "job_id": 153,
+      "status": "succeeded",
+      "totals": {
+        "blocked": 0,
+        "expected": 20000,
+        "failed": 0,
+        "processed": 20000,
+        "total": 20000,
+        "unresolved": 0
+      },
+      "wall_s": 136.7,
+      "rows_per_s_wall": 146.3,
+      "rows_per_s_destination": 147.3,
+      "rows_per_s_after_first_row": 148.6,
+      "receipts": 20000,
+      "unique_external_ids": 20000,
+      "workers": 2,
+      "worker_names": [
+        "e623017d64a6",
+        "fd76fb2fd147"
+      ],
+      "chunks": {
+        "active": 0,
+        "created": 40,
+        "done": 40,
+        "rows": 500,
+        "rowsDispatched": 20000,
+        "total": 40
+      },
+      "mode": "chunked",
+      "max_parallel_rows": 64,
+      "replicas_running": [
+        "mpp8-orchestrator-1",
+        "mpp8-orchestrator-2"
+      ]
+    },
+    "4": {
+      "job_id": 154,
+      "status": "succeeded",
+      "totals": {
+        "blocked": 0,
+        "expected": 20000,
+        "failed": 0,
+        "processed": 20000,
+        "total": 20000,
+        "unresolved": 0
+      },
+      "wall_s": 144.7,
+      "rows_per_s_wall": 138.2,
+      "rows_per_s_destination": 140.1,
+      "rows_per_s_after_first_row": 140.3,
+      "receipts": 20000,
+      "unique_external_ids": 20000,
+      "workers": 4,
+      "worker_names": [
+        "d33cd417c999",
+        "e623017d64a6",
+        "fd76fb2fd147",
+        "fdbf57ac5f7d"
+      ],
+      "chunks": {
+        "active": 0,
+        "created": 40,
+        "done": 40,
+        "rows": 500,
+        "rowsDispatched": 20000,
+        "total": 40
+      },
+      "mode": "chunked",
+      "max_parallel_rows": 64,
+      "replicas_running": [
+        "mpp8-orchestrator-1",
+        "mpp8-orchestrator-2",
+        "mpp8-orchestrator-3",
+        "mpp8-orchestrator-4"
+      ]
+    }
+  },
+  "source": {
+    "bucket": "migration",
+    "filename": "throughput-d2137f13-20000.csv",
+    "key": "uploads/1/e6/e612b6506edd41d848e4b14fc6cbc8e737f44ee0b546837458b3d4d50cfb2570",
+    "sha256": "e612b6506edd41d848e4b14fc6cbc8e737f44ee0b546837458b3d4d50cfb2570",
+    "size": 1037811,
+    "source_id": 187,
+    "type": "minio"
+  },
+  "check": "throughput",
+  "duration_s": 488.1,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}
