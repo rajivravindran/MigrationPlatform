@@ -703,17 +703,22 @@ function TrendBars({ points, label, empty }: { points: { key: string; value: num
           </span>
         ))}
       </div>
-      <table className="sr-only">
-        <caption>{label}</caption>
-        <tbody>
-          {points.map((p) => (
-            <tr key={p.key}>
-              <td>{p.axis}</td>
-              <td>{p.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* The screen-reader table sits in an sr-only div: on a <table> itself
+          Chromium does not clip the rows, which ended 4 px below the window
+          and made the Executive overview scroll at 1280x800 (DEF-027). */}
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <tbody>
+            {points.map((p) => (
+              <tr key={p.key}>
+                <td>{p.axis}</td>
+                <td>{p.value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
