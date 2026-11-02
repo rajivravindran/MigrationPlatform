@@ -98,8 +98,8 @@ key can call.
 | person only (no key) | `/service-accounts/**` (except `GET /service-accounts/scopes`), `/crypto-keys/**`, `/secrets/**`, `POST /dependencies/**` |
 
 Job and schedule `priority` (BL-007) is a field of `POST /jobs`,
-`POST /jobs/{id}/rerun` (`jobs:write`) and `POST`/`PUT /schedules`
-(`schedules:write`); it needs no scope of its own. Connector
+`POST /jobs/{id}/rerun` (`jobs:write`), `POST /schedules` and
+`PUT /schedules/{id}` (`schedules:write`); it needs no scope of its own. Connector
 `priority`/`priority_rules` are part of `/connectors` (`*`).
 
 **Live jobs from API keys.** `POST /jobs` and `POST /jobs/{id}/rerun` with
