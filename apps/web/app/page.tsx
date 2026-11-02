@@ -748,7 +748,8 @@ function CoordinatorHome() {
     <FitPage
       header={
         <Lead ws="coordinator">
-          <Link href="/plans"><Button variant="secondary">Dependency view</Button></Link>
+          <Link href="/dependencies"><Button variant="secondary">Dependency graph</Button></Link>
+          <Link href="/plans"><Button variant="secondary">Plans</Button></Link>
           {canPlan ? <Link href="/plans/new"><Button>Design a plan</Button></Link> : null}
         </Lead>
       }

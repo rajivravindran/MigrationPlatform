@@ -110,7 +110,15 @@ pub async fn ensure(db: &PgPool, configured: Option<&str>) -> Result<Installatio
             .await?
         }
     };
-    for table in ["jobs", "batches", "plans", "plan_runs", "plan_intakes"] {
+    for table in [
+        "jobs",
+        "batches",
+        "plans",
+        "plan_runs",
+        "plan_intakes",
+        "dependency_completions",
+        "dependency_claims",
+    ] {
         sqlx::query(&format!(
             "UPDATE {table} SET environment = $1 WHERE environment IS NULL"
         ))

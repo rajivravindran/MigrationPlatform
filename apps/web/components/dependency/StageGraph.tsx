@@ -1,7 +1,7 @@
 "use client";
 
 import { clsx } from "clsx";
-import { Ban, CheckCircle2, Clock, Hourglass, Loader2, Lock, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Clock, Hourglass, Loader2, Lock, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, {
@@ -39,6 +39,12 @@ export type GraphNode = {
   href?: string | null;
   /** Builder: mark a stage with a validation problem. */
   invalid?: boolean;
+  /** Status text when it differs from the state's default label. */
+  stateLabel?: string;
+  /** A warning shown with an icon, e.g. "2 affected". */
+  badge?: string | null;
+  /** Highlighted as the node whose details are open. */
+  focused?: boolean;
 };
 
 const STATE_ICON: Record<StageState, typeof Clock> = {
@@ -72,7 +78,7 @@ function StageNode({ data }: NodeProps<StageNodeData>) {
   const pct = p && p.total > 0 ? Math.min(100, Math.round(((p.processed + p.failed) / p.total) * 100)) : null;
   return (
     <div
-      className={clsx("stage-node", `stage-glow-${data.state}`, data.invalid && "stage-invalid")}
+      className={clsx("stage-node", `stage-glow-${data.state}`, data.invalid && "stage-invalid", data.focused && "ring-2 ring-brand-500")}
       title={data.note ?? undefined}
     >
       <Handle type="target" position={Position.Left} isConnectable={data.editable} className={clsx(!data.editable && "!opacity-0")} />
@@ -82,12 +88,18 @@ function StageNode({ data }: NodeProps<StageNodeData>) {
       </div>
       {data.detail ? <div className="mt-0.5 truncate text-[11.5px] text-slate-500">{data.detail}</div> : null}
       <div className="mt-2 flex items-center gap-2 text-[11.5px]">
-        <span className="stage-state-label font-semibold">{STATE_LABEL[data.state]}</span>
+        <span className="stage-state-label font-semibold">{data.stateLabel ?? STATE_LABEL[data.state]}</span>
         {p ? <span className="ml-auto text-slate-500">{p.processed.toLocaleString()}/{p.total.toLocaleString()} rows{p.failed ? ` · ${p.failed} failed` : ""}</span> : null}
       </div>
       {pct !== null ? (
         <div className="mt-1.5 h-1 overflow-hidden rounded bg-slate-200" aria-hidden>
           <div className="stage-bar h-full" style={{ width: `${pct}%` }} />
+        </div>
+      ) : null}
+      {data.badge ? (
+        <div className="mt-1 flex items-center gap-1 text-[11.5px] font-semibold text-amber-800">
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
+          {data.badge}
         </div>
       ) : null}
       {data.note && (data.state === "failed" || data.state === "cancelled") ? (
@@ -133,7 +145,8 @@ export function StageGraph({
   onMove,
   onResetLayout,
   showImplicit = true,
-  height = 360
+  height = 360,
+  onSelect
 }: {
   nodes: GraphNode[];
   editable?: boolean;
@@ -151,6 +164,8 @@ export function StageGraph({
   /** Draw the list-order edges a manifest without dependencies runs by. */
   showImplicit?: boolean;
   height?: number;
+  /** Selecting a node calls this instead of opening its link. */
+  onSelect?: (key: string) => void;
 }) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -260,6 +275,10 @@ export function StageGraph({
         onConnect={editable ? (c: Connection) => c.source && c.target && onConnect?.(c.source, c.target) : undefined}
         isValidConnection={(c) => c.source !== c.target}
         onNodeClick={(_, n) => {
+          if (onSelect) {
+            onSelect(n.id);
+            return;
+          }
           const href = byKey.get(n.id)?.href;
           if (!editable && href) router.push(href);
         }}

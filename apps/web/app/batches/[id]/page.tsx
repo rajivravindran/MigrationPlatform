@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { ClaimChip } from "@/components/dependency/NodePanel";
 import { StageGraph, StageLegend, type GraphNode } from "@/components/dependency/StageGraph";
 import { FitPage, Pager, Panel, usePageSize } from "@/components/layout";
 import { Tabs } from "@/components/ops";
@@ -12,6 +13,7 @@ import { Breadcrumbs, ErrorState, LoadingState, PageHeader, StatusBadge, formatD
 import { apiFetch } from "@/lib/api";
 import { stageState, type StageState } from "@/lib/package-graph";
 import { environmentLabel } from "@/lib/campaign";
+import { nodeHref, providerLabel, type Prerequisite } from "@/lib/dependencies";
 
 type Stage = {
   id: number;
@@ -28,6 +30,9 @@ type Stage = {
   sha256?: string | null;
   template_digest?: string | null;
   rule_template_version?: number | null;
+  /** Declared dependency keys (manifest v2). */
+  requires?: { key: string; version: string }[];
+  provides?: { key: string; version: string }[];
 };
 
 type BatchDetail = {
@@ -47,6 +52,8 @@ type BatchDetail = {
   manifest_version?: number | null;
   plan_id?: number | null;
   stages: Stage[];
+  /** The evidence each stage was dispatched on (P4). */
+  prerequisites?: Prerequisite[];
 };
 
 type StageJob = {
@@ -74,12 +81,13 @@ export default function BatchDetailPage() {
       refetchInterval: (q: { state: { data?: StageJob } }) => (q.state.data && TERMINAL.has(q.state.data.status) ? false : 4000)
     }))
   });
-  const [tab, setTab] = useState<"graph" | "stages">("graph");
+  const [tab, setTab] = useState<"graph" | "stages" | "prerequisites">("graph");
 
   if (isLoading) return <LoadingState label="Loading package" />;
   if (error || !data) return <ErrorState title="Package not found" error={error} />;
   const hasStages = (data.stages ?? []).length > 0;
-  const view = hasStages ? tab : "stages";
+  const requiring = (data.stages ?? []).filter((s) => (s.requires ?? []).length > 0);
+  const view = hasStages ? (tab === "prerequisites" && !requiring.length ? "graph" : tab) : "stages";
 
   return (
     <FitPage
@@ -131,18 +139,90 @@ export default function BatchDetailPage() {
               onChange={setTab}
               tabs={[
                 { id: "graph", label: "Dependency graph" },
-                { id: "stages", label: "Stages", count: data.stages.length }
+                { id: "stages", label: "Stages", count: data.stages.length },
+                ...(requiring.length ? [{ id: "prerequisites" as const, label: "Prerequisites", count: requiring.reduce((n, s) => n + (s.requires ?? []).length, 0) }] : [])
               ]}
             />
           </div>
         ) : null}
         {view === "graph" ? (
           <DependencyPanel batchId={data.id} stages={data.stages} jobs={stageJobs.map((q) => q.data)} />
+        ) : view === "prerequisites" ? (
+          <PrerequisitesTable stages={requiring} claims={data.prerequisites ?? []} />
         ) : (
           <StagesTable data={data} />
         )}
       </Panel>
     </FitPage>
+  );
+}
+
+/**
+ * What each stage requires and the evidence it was dispatched on: which
+ * completion (provider execution and evidence revision) satisfied it, and
+ * whether that evidence was withdrawn since (P4, ADR 0008).
+ */
+function PrerequisitesTable({ stages, claims }: { stages: Stage[]; claims: Prerequisite[] }) {
+  const rows = stages.flatMap((s) =>
+    (s.requires ?? []).map((r) => ({
+      stage: s,
+      ref: r,
+      claim: claims.find((c) => c.batch_stage_id === s.id && c.dependency_key === r.key && c.dependency_version === r.version)
+    }))
+  );
+  const { ref, size: fit } = usePageSize(57, 8);
+  const size = Math.max(3, fit - 1);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const current = Math.min(page, pages);
+  return (
+    <>
+      <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full min-w-[900px] table-fixed text-sm">
+          <caption className="sr-only">Prerequisites of each stage and the evidence it started on</caption>
+          <thead className="bg-slate-50 text-left text-slate-600">
+            <tr className="h-[37px]">
+              <th scope="col" className="w-[13%] px-3">Stage</th>
+              <th scope="col" className="w-[14%] px-3">Requires</th>
+              <th scope="col" className="w-[20%] px-3">State</th>
+              <th scope="col" className="w-[24%] px-3">Evidence</th>
+              <th scope="col" className="px-3">Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageOf(rows, current, size).map(({ stage, ref: r, claim }) => (
+              <tr key={`${stage.id}-${r.key}-${r.version}`} className="h-[57px] border-t border-slate-100">
+                <td className="truncate px-3 font-medium">{stage.stage_key}</td>
+                <td className="truncate px-3">
+                  <Link className="font-mono text-[13px] text-brand-700 hover:underline" href={nodeHref(r.key, r.version)}>{r.key}@{r.version}</Link>
+                </td>
+                <td className="px-3">
+                  {claim ? <ClaimChip state={claim.state} /> : <span className="text-[13px] text-slate-600">{stage.status === "pending" ? "Waiting to be satisfied" : "Not claimed (did not start)"}</span>}
+                </td>
+                <td className="px-3 text-[12.5px]">
+                  {claim ? (
+                    <>
+                      <span className="block truncate">{claim.source === "package" ? "this package: " : ""}{providerLabel(claim.provider_key)}</span>
+                      {claim.provider_job_id ? <Link className="text-brand-700 hover:underline" href={`/jobs/${claim.provider_job_id}`}>Job #{claim.provider_job_id}</Link> : null}
+                      {claim.provider_batch_id ? <> · <Link className="text-brand-700 hover:underline" href={`/batches/${claim.provider_batch_id}`}>Package #{claim.provider_batch_id}</Link></> : null}
+                      <span className="text-slate-500"> · revision {claim.evidence_revision}{claim.current_evidence_revision !== claim.evidence_revision ? ` (now ${claim.current_evidence_revision})` : ""}</span>
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+                <td className="px-3 text-[12.5px] text-slate-600">
+                  <span className="line-clamp-2" title={claim?.affected_reason ?? stage.error_message ?? undefined}>
+                    {claim?.acknowledgement ? `Investigated: ${claim.acknowledgement}` : claim?.affected_reason ?? (claim ? "—" : stage.error_message ?? "—")}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > size ? <Pager page={current} pageSize={size} total={rows.length} onPage={setPage} /> : null}
+    </>
   );
 }
 

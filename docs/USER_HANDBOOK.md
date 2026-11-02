@@ -203,7 +203,8 @@ shows Jobs, so a template you just published is one click from a run.
 
 | Workspace | Sidebar |
 |-----------|---------|
-| Operator, Coordinator | Overview · Plans · Jobs · Exceptions · Packages · Schedules |
+| Operator | Overview · Plans · Jobs · Exceptions · Packages · Schedules |
+| Coordinator | Overview · Dependencies · Plans · Packages · Jobs · Exceptions |
 | Designer | Overview · Templates · Python library · Jobs · Sources · Releases |
 | Executive (read-only) | Overview · Campaigns |
 | Administrator | Overview · Connections · Credentials · Templates · Jobs · Releases · Activity · Settings |
@@ -215,6 +216,7 @@ shows Jobs, so a template you just published is one click from a run.
 | **Jobs** | Running jobs first, then history; **Upload a file** starts one |
 | **Packages** | Multi-file archive runs (manifest + stages, `/batches`) |
 | **Plans** | Dependency trees designed up front; files run against their steps |
+| **Dependencies** | Coordinator: the campaign's dependency graph across packages and plans, what blocks what, and the history behind each dependency |
 | **Connections / Sources** | Salesforce / S3 prefix / SFTP / custom HTTP source connections |
 | **Schedules** | Cron + connection → recurring or watched-folder runs |
 | **Campaigns** | Executive: progress of each campaign; open one to see its overview |
@@ -1385,6 +1387,67 @@ organization's `orgs/<org id>/` namespace are refused.
 
 Bad archives go to `{prefix}/failed/yyyy/mm/dd/` and show as
 **quarantined** on **Packages**.
+
+### Prerequisites from earlier packages (manifest v2)
+
+A version 2 manifest can say what each file **provides** and **requires**
+as dependency keys at versions:
+
+```json
+{"id": "orders", "path": "orders.csv", "sha256": "…",
+ "template": {"key": "orders", "version": 2},
+ "requires": [{"key": "customers", "version": "1"}],
+ "provides": [{"key": "orders", "version": "1"}]}
+```
+
+When another file of the same package provides `customers@1`, the files run
+in that order. When none does, the requirement is satisfied by an **earlier
+package or plan run in the same campaign and environment** that completed
+`customers@1`:
+
+- Only a **qualified** completion counts: the execution succeeded with every
+  record succeeded, and no reconciliation of it found discrepancies. If the
+  manifest names a plan whose completion policy is *reconciled*, the
+  completion also needs a clean reconciliation. Failed, cancelled, partial
+  and unresolved executions never count. UAT completions never count in
+  Production (separate installations).
+- Re-running the same package file supersedes its earlier completion. If two
+  *different* packages completed `customers@1`, the file is **blocked** as
+  ambiguous until a coordinator reopens the one that must not count.
+- A file waiting for a prerequisite shows the reason on the package page
+  (Stages and **Prerequisites** tabs). It waits up to an hour, then fails
+  with the reason; resubmit the package once the prerequisite is complete.
+- The package page's **Prerequisites** tab shows, per file, which completion
+  (job and evidence revision) it started on.
+- The package is refused at upload when it requires a key the campaign
+  provides only at another version (`version mismatch`), or when its
+  requirements would form a loop with packages or plans still in progress
+  (`cross-package dependency cycle`).
+
+### Dependencies page (coordinator)
+
+**Dependencies** in the Coordinator workspace shows the selected campaign as
+a graph — one box per dependency (`customers@1`), arrows from what a file or
+plan step requires to what it provides — and the same list as a table for
+keyboard use. Every box says its state in words with an icon: *Satisfied*,
+*In progress*, *Waiting*, *Blocked*, *Not started*, plus *N affected* when
+work started on evidence that was later withdrawn. Search by key, package or
+plan; filter by state; tick **Only the path of …** to see what a dependency
+waits for and what waits for it.
+
+Selecting a dependency opens its panel:
+
+- **Summary** — required version, why it is (not) satisfied, the qualifying
+  completion with links to its job, package or plan run, its reconciliation,
+  other versions and errors.
+- **Attempts** — every execution that provided it, failed ones too, newest
+  first; each link opens that exact job, package or plan.
+- **Dependents** — what required it and the evidence each started on.
+  **Record investigation** closes an *affected* dependent with a note.
+- **Evidence** — each completion and whether it qualifies. **Reopen…**
+  (with a reason) stops a completion from counting: waiting work is blocked
+  and work that already started on it is marked affected. Nothing already
+  written to a destination is changed.
 
 ---
 

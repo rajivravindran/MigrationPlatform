@@ -10,6 +10,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/migration-platform/orchestrator/internal/activities"
+	"github.com/migration-platform/orchestrator/internal/batch"
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/lifecycle"
 )
@@ -431,6 +432,27 @@ type batchStub struct {
 	stagePersistErr map[string]error
 	// unpackInput records the UnpackAndStageArchive request.
 	unpackInput activities.UnpackAndStageArchiveInput
+	// gates scripts ClaimStagePrerequisites per stage key (the last answer
+	// repeats); gateCalls counts the calls per stage.
+	gates     map[string][]activities.ClaimStagePrerequisitesOutput
+	gateCalls map[string]int
+}
+
+func (s *batchStub) ClaimStagePrerequisites(_ context.Context, in activities.ClaimStagePrerequisitesInput) (activities.ClaimStagePrerequisitesOutput, error) {
+	key := s.stageKeys[in.StageRowID]
+	if s.gateCalls == nil {
+		s.gateCalls = map[string]int{}
+	}
+	i := s.gateCalls[key]
+	s.gateCalls[key]++
+	answers := s.gates[key]
+	if len(answers) == 0 {
+		return activities.ClaimStagePrerequisitesOutput{Ready: true}, nil
+	}
+	if i >= len(answers) {
+		i = len(answers) - 1
+	}
+	return answers[i], nil
 }
 
 func (s *batchStub) RequireLicensed(_ context.Context) error { return nil }
@@ -454,6 +476,8 @@ func (s *batchStub) MaterializeBatchStages(_ context.Context, in activities.Mate
 			TemplateKey: st.TemplateKey, RuleTemplateID: 1, RuleTemplateVersion: 1,
 			OnFailure: st.OnFailure, DependsOn: append([]string(nil), st.DependsOn...),
 			Bucket: st.Bucket, Key: st.Key, Filename: st.Filename, Size: st.Size,
+			Requires: append([]batch.DependencyRef(nil), st.Requires...),
+			Provides: append([]batch.DependencyRef(nil), st.Provides...),
 		})
 	}
 	return out, nil
@@ -548,6 +572,7 @@ func registerBatchStub(env *testsuite.TestWorkflowEnvironment, stub *batchStub) 
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	env.RegisterActivityWithOptions(stub.MaterializeBatchStages, activities.RegisterOptions("MaterializeBatchStages"))
 	env.RegisterActivityWithOptions(stub.StartBatchStageJob, activities.RegisterOptions("StartBatchStageJob"))
+	env.RegisterActivityWithOptions(stub.ClaimStagePrerequisites, activities.RegisterOptions("ClaimStagePrerequisites"))
 	env.RegisterActivityWithOptions(stub.MarkJobRunning, activities.RegisterOptions("MarkJobRunning"))
 	env.RegisterActivityWithOptions(stub.FinalizeBatchStage, activities.RegisterOptions("FinalizeBatchStage"))
 	env.RegisterActivityWithOptions(stub.FinalizeBatch, activities.RegisterOptions("FinalizeBatch"))

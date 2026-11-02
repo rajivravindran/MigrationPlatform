@@ -71,6 +71,7 @@ export type NavItem = {
     | "packages"
     | "campaigns"
     | "plans"
+    | "dependencies"
     | "templates"
     | "python"
     | "connectors"
@@ -90,8 +91,16 @@ export type NavItem = {
  */
 export function navFor(ws: Workspace): NavItem[] {
   switch (ws) {
-    case "operator":
     case "coordinator":
+      return [
+        { href: "/", label: "Overview", icon: "overview" },
+        { href: "/dependencies", label: "Dependencies", icon: "dependencies" },
+        { href: "/plans", label: "Plans", icon: "plans" },
+        { href: "/batches", label: "Packages", icon: "packages" },
+        { href: "/jobs", label: "Jobs", icon: "jobs" },
+        { href: "/exceptions", label: "Exceptions", icon: "exceptions" }
+      ];
+    case "operator":
       return [
         { href: "/", label: "Overview", icon: "overview" },
         { href: "/plans", label: "Plans", icon: "plans" },

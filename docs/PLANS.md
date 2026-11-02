@@ -12,7 +12,19 @@ A **plan** is a coordinator's dependency tree for a migration, designed before a
 | Plan run | One file bound to one step (`plan_runs`), always in the plan's campaign and the installation's environment: `waiting → running → completed | failed | cancelled`. A waiting run is **blocked** when a prerequisite's latest run failed its rule; it still starts automatically if that prerequisite later completes. |
 | Intake | An archive (`.tar.gz`/`.zip`) received for a plan (`plan_intakes`), unpacked and fanned out into runs. |
 
-A step is **completed** for a waiting run once some run of it met its rule **in the same campaign and environment, at the dependency version the waiting run's plan version requires** (any version of the plan counts as long as the step's dependency version matches). Later re-runs do not undo that. Bumping a step's dependency version in a revision means runs under the new version wait for a fresh completion; the waiting reason says, e.g., "waiting for accounts version 2 (completed only at version 1)". Production cannot inherit UAT completion: each installation has its own database and environment, and the gate filters on it as well.
+A step is **completed** for a waiting run once some run of it met its rule **in the same campaign and environment, at the dependency version the waiting run's plan version requires** (any version of the plan counts as long as the step's dependency version matches) **and that completion's evidence still qualifies** (P4, ADR 0008). Later re-runs do not undo that; a reconciliation that finds discrepancies in the run's job, or a coordinator reopening the completion on the Dependencies page, does — waiting runs become blocked and runs that already started on it are marked affected. Bumping a step's dependency version in a revision means runs under the new version wait for a fresh completion; the waiting reason says, e.g., "waiting for accounts version 2 (completed only at version 1)". Production cannot inherit UAT completion: each installation has its own database and environment, and the gate filters on it as well.
+
+## Prerequisites from other packages and plans (P4)
+
+A step may also **require** dependency keys that other packages or plans of the campaign provide (`requires: [{key, version}]`, "Requires from other packages or plans" in the editor), e.g. `customers@1` from a customer package. A file for the step starts only once each has a **qualified completion** in the same campaign and environment:
+
+- The plan's **completion policy** decides what qualifies: *a successful execution* (default) or *a successful execution with a clean reconciliation*. It applies to the plan's own step dependencies too, and to packages whose manifest v2 names the plan. It is fixed when the version is published.
+- Partial executions (a tolerance rule passed with failed or unresolved records), failed, cancelled and unresolved executions never satisfy another package or plan.
+- Re-runs of one provider supersede each other (the latest counts). Two different providers of the same key and version are ambiguous: the run is blocked until a coordinator reopens the completions that must not count.
+- The run records which completion (job and evidence revision) it started on. If that evidence is later withdrawn, the run is marked **affected**; nothing at the destination is undone, a person investigates and records what they found.
+- Publishing refuses a version whose requirements form a loop with other published plans or in-flight packages.
+
+The **Dependencies** page (coordinator workspace) shows the whole campaign as a graph and a table; the plan page's **Prerequisites** tab shows this version's requirements and the evidence each run started on.
 
 ## How files arrive
 
@@ -40,7 +52,8 @@ Rule logic, gate decisions and pattern matching are pure functions in `apps/orch
 ## Not yet
 
 - A step completes on its first passing run; there is no "expect N files" rule.
-- Dependencies are between steps of one plan, not across plans or packages (P4). A plan cannot be reused in another campaign; copy it instead.
+- A plan cannot be reused in another campaign; copy it instead.
+- A package stage waits at most an hour for a prerequisite from another package before failing; resubmit it once the prerequisite is complete. (Plan runs wait indefinitely.)
 - Scheduled watched-folder runs record their plan's campaign; schedules themselves have no campaign.
 - JSON files must be an array of records or JSON Lines; records nested under a key (`{"data": [...]}`) are not yet supported. XML records are found by element name (`source.options.recordTag`, default `record`).
 - There is no reconciler for plan runs whose workflow was lost; the job reconciler still settles their jobs.

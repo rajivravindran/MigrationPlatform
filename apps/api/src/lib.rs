@@ -5,6 +5,7 @@ pub mod admission;
 pub mod archive;
 pub mod config;
 pub mod db;
+pub mod dependency_graph;
 pub mod error;
 pub mod installation;
 pub mod job_source;
@@ -57,6 +58,7 @@ pub fn build_router(state: state::AppState) -> axum::Router {
         .merge(routes::batches::router())
         .merge(routes::schedules::router())
         .merge(routes::plans::router())
+        .merge(routes::dependencies::router())
         .merge(routes::campaigns::router())
         .merge(routes::releases::router())
         .merge(routes::notifications::router())

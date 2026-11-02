@@ -504,7 +504,7 @@ watched executions currently record the default campaign.
 | ------ | ----------------- | -------- | ----- |
 | GET    | `/batches`        | viewer+  | Filters: `status`, `campaign_id`. |
 | POST   | `/batches`        | operator | `{ source_ref, connector_id?, campaign_id?, stages? }` for a `.tar.gz`/`.tgz`/`.zip` with a root `manifest.json`. `stages` (`[{ path, template_id }]`, from the Upload dialog) names the files to run and the template for each, in order. When that is exactly what a v1 manifest says, the original archive runs; otherwise the API stores a rewritten `.zip` with a v1 manifest (manifest stage ids, dependencies between kept stages and failure policies preserved; a package without `manifest.json` gets ids from the file names) and runs that. A path not in the package, a duplicate path or an unpublished template is `400`. |
-| GET    | `/batches/{id}`   | viewer+  | Batch plus stages. P1 fields: `campaign_id`, `campaign_name`, `environment`, `manifest_version` (1 or 2; `null` before P1 or before admission), `plan_id` (a v2 plan reference), `binding_json` (the pinned form every file runs under: per file `sha256`, `template {key, id, version, digest}`, `requires`, `provides`, `dependsOn`, `onFailure`). Stages add `sha256`, `template_digest`, `requires`, `provides`. |
+| GET    | `/batches/{id}`   | viewer+  | Batch plus stages. P1 fields: `campaign_id`, `campaign_name`, `environment`, `manifest_version` (1 or 2; `null` before P1 or before admission), `plan_id` (a v2 plan reference), `binding_json` (the pinned form every file runs under: per file `sha256`, `template {key, id, version, digest}`, `requires`, `provides`, `dependsOn`, `onFailure`). Stages add `sha256`, `template_digest`, `requires`, `provides`. P4: `prerequisites[]` — per stage requirement, the evidence it was dispatched on (see [Dependencies](#dependencies-p4-adr-0008)). |
 
 `manifest.json` version 1 is unchanged (stages run in array order without
 `dependsOn`, as a DAG with it). Version 2:
@@ -533,11 +533,19 @@ quarantines the archive when: the version is not 1 or 2; a field is unknown
 or invalid; ids or paths repeat; a file is missing or its sha256 differs; an
 archive entry appears twice; a pinned template version is not published or
 its digest differs; two files provide the same key and version; a
-requirement matches only another version, its own file, or forms a cycle; a
-requirement is provided by no file in the package (prerequisites from earlier
-packages are not supported yet); or the plan reference is missing,
-unpublished or in another campaign. Without requires/provides edges files
-run in array order.
+requirement matches only another version, its own file, or forms a cycle;
+the plan reference is missing, unpublished or in another campaign; a
+requirement no file provides forms a loop with the campaign's in-flight
+packages or published plans (`cross-package dependency cycle: …`); or the
+campaign provides a required key only at other versions (`version mismatch:
+…`). Without requires/provides edges files run in array order.
+
+P4: a requirement no file in the package provides is satisfied at dispatch
+by a qualified completion of an earlier package or plan run in the same
+campaign and environment (ADR 0008). Each stage with `requires` claims its
+evidence before its job starts; while unsatisfied it waits (up to one hour
+by default) with the reason in the stage's `error_message`, then fails with
+that reason.
 
 ## Plans
 
@@ -549,6 +557,55 @@ accepts `?campaign_id=`; plans carry `campaign_id`, `campaign_name`,
 environment at the version this plan version requires, and
 `completed_versions` lists every version the step completed at.
 `POST /plans/{id}/runs` refuses a `campaign_id` other than the plan's.
+
+P4 additions (ADR 0008):
+
+- Plans carry `completion_policy`: `execution` (default) or `reconciled`
+  (a prerequisite also needs a clean published reconciliation). Set on
+  `POST /plans` and `PUT /plans/{id}` (drafts); copied by `revise`; frozen
+  once published.
+- Steps accept `requires: [{key, version}]` — keys another package or plan of
+  the campaign provides. A key that names a step of the same plan is `400`
+  (use `depends_on`).
+- `POST /plans/{id}/publish` is `400` with `cross-package dependency cycle:
+  …` when the version's requirements form a loop with other published plans
+  or in-flight packages of the campaign.
+- A published version's steps and policy cannot change (`409` from the API,
+  refused by the database too); revise to create the next version. Runs keep
+  the version they were submitted to.
+- `GET /plans/{id}` adds `requirements[]` (`step_key`, `key`, `version`,
+  `outcome`, `reason`, `completion_id`, `job_id`, resolved now under the
+  plan's policy) and `claims[]` (the evidence each run of the plan started
+  on, same shape as package `prerequisites`).
+- A waiting run counts a completed in-plan prerequisite only while its
+  completion evidence qualifies; reopened or contradicted evidence blocks it.
+
+## Dependencies (P4, ADR 0008)
+
+A dependency is a key at a version (`customers@1`) provided by package files
+(manifest v2 `provides`) and plan steps (the step key at its
+`dependency_version`). Its completions form an index scoped to campaign +
+installation environment; requirements resolve against it with the rule in
+ADR 0008 (latest qualified completion of a single provider; more than one
+provider is ambiguous and refused).
+
+| Method | Path | Role | Notes |
+| ------ | ---- | ---- | ----- |
+| GET | `/dependencies?campaign_id=` | viewer+ | The campaign graph (default campaign when omitted; another organization's campaign is `400`). `nodes[]`: `id` (`key@version`), `key`, `version`, `status` (`satisfied`, `in_progress`, `waiting`, `blocked`, `not_started`), `outcome` (`selected`, `ambiguous`, `invalidated`, `awaiting_reconciliation`, `version_mismatch`, `missing`; execution policy), `reason`, `selected_completion_id`, `selected_job_id`, `reconciled`, `providers[]`, `completions`, `required_by[]`, `provided_by[]`, `affected`, `in_flight`. `edges[]`: `{from, to, via[]}` — `via` names the package files / plan steps that require `from` and provide `to`. |
+| GET | `/dependencies/node?campaign_id=&key=&version=` | viewer+ | History drilldown: `resolution` (execution policy), `reconciled_resolution`, `selected` completion, `completions[]` (provider, job, package/plan run ids, `clean`, `execution_status`, `reconciliation_status`, `reconciliation_run_id`, `evidence_revision`, `qualifies`, `disqualification`, claim counts), `attempts[]` (every package stage and plan run that provides it, any status, newest first, with exact `job_id`, `batch_id`, `batch_stage_id`, `plan_id`, `plan_run_id`, status, reason, totals and `completion_id`), `dependents[]` (stages and runs that require it, with their claim: state, completion, provider job, evidence revision, affected reason, acknowledgement), `planned_dependents[]`, `other_versions[]`, `errors[]`. |
+| POST | `/dependencies/completions/{id}/reopen` | operator, editor, admin | `{reason}` (required). The completion stops satisfying requirements; dependents that started on it become `affected`. Audited. `409` when already reopened. Destination data is not changed. |
+| POST | `/dependencies/claims/{id}/acknowledge` | operator, editor, admin | `{note}` (required). Records the investigation of an `affected` dependent (`acknowledged`). `409` otherwise. Audited. |
+
+Claim states: `satisfied` (started on evidence that still qualifies),
+`affected` (the evidence was withdrawn after it started — investigate),
+`acknowledged`, `released` (withdrawn before its job was created; it did not
+start). Package `prerequisites[]` and plan `claims[]` items: `id`,
+`batch_stage_id` or `plan_run_id`, `dependency_key`, `dependency_version`,
+`source` (`package` — same package/plan; `history`), `completion_id`,
+`provider_key`, `provider_batch_id`, `provider_plan_run_id`,
+`provider_plan_id`, `provider_job_id`, `evidence_revision` (claimed),
+`current_evidence_revision`, `completion_policy`, `state`,
+`affected_reason`, `claimed_at`, `acknowledged_by`, `acknowledgement`.
 
 ## Files
 

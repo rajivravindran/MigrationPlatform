@@ -84,3 +84,5 @@ P3 release bundles define a portable release digest.
   have no campaign yet.
 - Not covered: cross-package prerequisite gating and completion evidence
   identity (P4), reconciliation-based completion (P6), release digests (P3).
+  P4 is now specified in [ADR 0008](0008-cross-package-dependencies.md):
+  requirements no file provides are admitted and satisfied at dispatch.

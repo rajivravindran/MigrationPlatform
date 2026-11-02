@@ -95,6 +95,10 @@ pub struct BatchDetail {
     #[serde(flatten)]
     pub batch: BatchRow,
     pub stages: Vec<BatchStageRow>,
+    /// The evidence each stage was dispatched on for its declared
+    /// requirements (P4, ADR 0008): which completion, provider execution
+    /// and evidence revision, and whether that evidence was withdrawn since.
+    pub prerequisites: Vec<crate::routes::dependencies::ClaimView>,
 }
 
 #[derive(Deserialize)]
@@ -154,8 +158,13 @@ async fn get_batch(
     .bind(id)
     .fetch_all(&state.db)
     .await?;
+    let prerequisites = crate::routes::dependencies::claims_of_batch(&state.db, id).await?;
 
-    Ok(Json(BatchDetail { batch, stages }))
+    Ok(Json(BatchDetail {
+        batch,
+        stages,
+        prerequisites,
+    }))
 }
 
 #[derive(Deserialize)]
