@@ -20,6 +20,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
 7. [Templates — the mapping contract](#7-templates--the-mapping-contract)
 8. [Preprocess builtins and `$py`](#8-preprocess-builtins-and-py)
     - 8a. [Field pipelines and the Python library](#8a-field-pipelines-and-the-python-library)
+    - 8b. [Protecting field values with data keys](#8b-protecting-field-values-with-data-keys)
 9. [Destinations, auth, retries, idempotency](#9-destinations-auth-retries-idempotency)
 10. [Multi-step chains](#10-multi-step-chains)
 11. [Jobs — watch, pause, retry, export](#11-jobs--watch-pause-retry-export)
@@ -638,6 +639,65 @@ In JSON a pipeline is:
 leading `+` or `0`, or ten or more digits (phone numbers, zero-padded codes,
 account numbers) are `string`, never `integer`. The Field panel shows the
 guess and lets you change it.
+
+## 8b. Protecting field values with data keys
+
+Some values must not travel or be stored in the clear: an Aadhaar or
+national id going to a downstream API, or an encrypted account id that one
+system returns and the next needs in plaintext. A **Protect** step does
+this with a **data key** of your organization. The platform generates and
+stores the key; nobody, not even an administrator, can read it.
+
+**Create a key (admins).** **Settings → Data keys**
+(`/settings/data-keys`) → **Create key**: a name such as `pii-field-key`
+and an optional label. The list shows each key's current version, when it
+last changed and by whom, which templates use it and whether it is
+active. Editors can see the list but not change it.
+
+- **Rotate** makes a new version current. New values use it; values
+  protected with earlier versions still decrypt, because every ciphertext
+  and token remembers its version.
+- **Revoke** stops every use of the key: calls that need it fail with
+  "data key … is revoked" and nothing is sent. A revoked name cannot be
+  reused. Revoking cannot be undone from the page.
+
+**Add a Protect step.** In the designer click **+ Step** on a body field
+and pick one of **Protect · data keys**:
+
+| Step | Use it to | Sends |
+|---|---|---|
+| **Encrypt** | send a source value encrypted | `mpenc1:2:…` |
+| **Tokenize** | send a stable stand-in for a value (the same value always gets the same token for a key) | `tok1_…` |
+| **Decrypt** | turn a ciphertext from an earlier call's response back into the value | the value |
+| **Detokenize** | turn a token back into the value | the value |
+
+Choose the key in the **Step** panel. The Protect step is always the
+last step of the field (other steps you add go before it). For **Decrypt**
+or **Detokenize** the value usually comes from an earlier call: in the
+**Field** panel choose *The response of an earlier call* and the JSONPath.
+For a path parameter, query parameter or header, open the value and use
+**Protect with a data key** in the Field panel.
+
+**What you see.** The preview never runs a Protect step: the field shows
+`<encrypted with pii-field-key>` (or *tokenized*, *decrypted*,
+*detokenized*), and steps before it still show their values. Job records
+(the request, the payload and the response) show the same placeholders.
+A decrypted value is also removed from the recorded response and from
+error messages; tick **Keep in records** on a Decrypt or Detokenize step
+only if you need the destination's response exactly as it came.
+
+**Good to know.**
+
+- The key is used only inside the orchestrator at the moment the call is
+  sent. It never reaches the browser, the Python sandbox or the job
+  history.
+- The source record kept for retries (`job_rows.row_json`) still holds the
+  source value as read, just like your uploaded file.
+- A value that is not a ciphertext or token of the chosen key, or a key
+  that is missing or revoked, fails the row before anything is sent.
+- In JSON the steps are `{"$crypto": {"op": "encrypt", "keyRef": "pii-field-key", "$from": "aadhaar"}}`;
+  see [url-templating.md](url-templating.md#crypto-values-bl-005) and
+  [security.md](security.md#field-level-data-keys-crypto-bl-005).
 
 ---
 

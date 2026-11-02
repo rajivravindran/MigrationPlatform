@@ -584,6 +584,60 @@ strings or `{"$literal": …}`; per-row values are skipped. Response:
 - Audited as `destination` / `test_connection` with the scheme, host and
   path (no query), the auth type, the credential name and the verdict.
 
+## Data keys (BL-005)
+
+Organization data keys that `$crypto` steps name in `keyRef` (see
+[url-templating.md](url-templating.md#crypto-values-bl-005) and
+[security.md](security.md#field-level-data-keys-crypto-bl-005)). The
+platform generates the key material, wraps it with the master key and
+never returns it; responses carry metadata and version numbers only.
+
+| Method | Path | Role | Notes |
+| ------ | ---- | ---- | ----- |
+| GET    | `/crypto-keys` | admin, editor | List. Optional `limit` (1–200; omitted = all), `offset`, `q` (substring of name or label), `include_revoked` (default `true`). |
+| GET    | `/crypto-keys/{name}` | admin, editor | One key's metadata. |
+| POST   | `/crypto-keys` | admin | Create: `{name, label?}` → version 1. `409` if the name exists in the organization (also when revoked: names are never reused). `400` for a bad name (`^[A-Za-z0-9_.-]{1,128}$`) or a label over 120 characters. |
+| POST   | `/crypto-keys/{name}/rotate` | admin | New current version. Earlier versions stay, so older ciphertexts and tokens still decrypt. `409` when revoked. |
+| DELETE | `/crypto-keys/{name}` | admin | Revoke. Every `$crypto` use of the key fails before anything is sent. `404` if already revoked. |
+
+`GET /crypto-keys` →
+
+```json
+{
+  "items": [{
+    "name": "pii-field-key",
+    "label": "Aadhaar numbers",
+    "current_version": 2,
+    "versions": [
+      {"version": 2, "created_at": "2026-11-02T09:00:00Z", "created_by_email": "ops@example.com"},
+      {"version": 1, "created_at": "2026-10-30T09:12:00Z", "created_by_email": "admin@example.com"}
+    ],
+    "token_count": 0,
+    "created_at": "2026-10-30T09:12:00Z",
+    "updated_at": "2026-11-02T09:00:00Z",
+    "updated_by_email": "ops@example.com",
+    "revoked_at": null,
+    "used_by": [{"template_id": 42, "name": "Patients", "version": 3}]
+  }],
+  "total": 1
+}
+```
+
+- `used_by` lists, per template, the newest version with a `"keyRef"` that
+  names the key anywhere in the template.
+- `token_count` is the number of tokens in the key's vault.
+- Audited as `crypto_key` / `create`, `rotate`, `revoke` with name, label
+  and version; never key material.
+- Saving a template validates every `$crypto` node: `op`, `keyRef`,
+  `alg` (`aes-gcm`), `format` (`token`), `persistDecrypted` (boolean),
+  exactly one input when standalone, none as a pipeline step, a pipeline
+  step only last, and no `$crypto` in `delivery.lookup` or
+  `reconciliation.verify` (`422`).
+- When a job runs, a missing, revoked or other-organization key fails the
+  row with `CryptoKeyUnavailable`; an input that is not a ciphertext or
+  token of the key fails it with `CryptoFailed`. Neither is retried and
+  nothing is sent.
+
 ## Schedules
 
 | Method | Path                              | Role     | Notes |
@@ -872,6 +926,11 @@ output. The response:
                                "mismatches": [{"path": "$.score", "expected": 4, "actual": 3}]}]}
 }
 ```
+
+`$crypto` values (BL-005) never run in a dry-run: the payload, URL or
+header shows a labelled placeholder such as `<encrypted with pii-field-key>`
+and `placeholders` lists it (`step` and `path` empty). Pipeline steps before
+a Protect step still run and appear in `traces`.
 
 `engine` is `local-placeholder` only when the API runs without an
 orchestrator bridge (isolated development); Python and responses are then
