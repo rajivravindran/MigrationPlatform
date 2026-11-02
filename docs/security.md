@@ -86,6 +86,14 @@ including routes added later. Missing scope: `403`.
 - Manage service accounts or keys (create, change, issue, revoke): those
   routes require a signed-in administrator, so a leaked key cannot mint a
   longer-lived one or re-enable itself.
+- Manage data keys or destination credentials: every `/crypto-keys` and
+  `/secrets` route (reads included) refuses API keys, so a key can neither
+  rotate, revoke or create a data key nor replace a credential with one it
+  controls.
+- Reopen a dependency completion or acknowledge an affected dependent
+  (`POST /dependencies/...`): both record a person's judgement. The
+  dependency graph itself is readable with `batches:read`, business-key
+  relationships with `jobs:read`.
 - Start a live (`standard`) job — `POST /jobs` or `POST /jobs/{id}/rerun` —
   on a template version that no person published, made active, or
   activated in a release. They may run `test` executions and publish drafts

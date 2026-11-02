@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
-use crate::middleware::auth::{require_role, AuthUser};
+use crate::middleware::auth::{require_person, require_role, AuthUser};
 use crate::security::audit::record_audit;
 use crate::state::AppState;
 
@@ -161,6 +161,7 @@ async fn list_keys(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
     require_role(&claims, &["admin", "editor"])?;
+    require_person(&claims)?;
     let limit = q.limit.map(|l| l.clamp(1, MAX_PAGE));
     let offset = q.offset.unwrap_or(0).max(0);
     let pattern =
@@ -210,6 +211,7 @@ async fn get_key(
     Path(name): Path<String>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin", "editor"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     fetch_meta(&state.db, claims.org, &name)
         .await?
@@ -225,6 +227,7 @@ async fn create_key(
     Json(req): Json<CreateKey>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     let name = req.name.trim().to_string();
     validate_name(&name)?;
     let label = normalize_label(req.label)?;
@@ -299,6 +302,7 @@ async fn rotate_key(
     Path(name): Path<String>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     let dek = random_key();
     let (dek_ct, dek_nonce) = state.master_key.encrypt(&dek)?;
@@ -374,6 +378,7 @@ async fn revoke_key(
     Path(name): Path<String>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     let revoked = sqlx::query(
         "UPDATE crypto_keys SET revoked_at = now(), updated_at = now(), updated_by = $3

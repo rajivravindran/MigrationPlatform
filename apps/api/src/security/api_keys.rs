@@ -50,7 +50,7 @@ pub const SCOPES: &[(&str, &str)] = &[
     ("preflight:write", "Start preflight runs"),
     (
         "jobs:read",
-        "List jobs, rows, progress, results, reconciliations and the live view",
+        "List jobs, rows, progress, results, reconciliations, the live view and business-key relationships",
     ),
     (
         "jobs:write",
@@ -58,7 +58,10 @@ pub const SCOPES: &[(&str, &str)] = &[
     ),
     ("exceptions:read", "List exceptions and exception groups"),
     ("exceptions:write", "Assign, resolve and reopen exceptions"),
-    ("batches:read", "List packages (batches) and plans"),
+    (
+        "batches:read",
+        "List packages (batches), plans and the cross-package dependency graph",
+    ),
     ("batches:write", "Create packages and plans"),
     ("schedules:read", "List schedules and their runs"),
     ("schedules:trigger", "Trigger, pause and resume schedules"),
@@ -163,10 +166,27 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
         == 0
 }
 
+/// Routes an API key may never call, whatever its role and scopes (`403`
+/// before the handler runs; the handlers check again):
+/// - key and credential management: data keys (`/crypto-keys`, BL-005) and
+///   destination credentials (`/secrets`), reads included. Service accounts
+///   and API keys are refused by their handlers (`require_person`);
+/// - the dependency actions that record a person's judgement (P4): reopening
+///   a completion and acknowledging an affected claim.
+pub fn person_only(method: &str, path: &str) -> bool {
+    let read = method == "GET" || method == "HEAD";
+    let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match seg.first().copied().unwrap_or("") {
+        "crypto-keys" | "secrets" => true,
+        "dependencies" => !read,
+        _ => false,
+    }
+}
+
 /// The scope a request needs, from its method and path. `None` means the
 /// route is open to any key (health, the caller's own identity, the spec).
 /// Routes not listed need the `*` scope: a key gets nothing it was not
-/// explicitly given.
+/// explicitly given. [`person_only`] routes are refused before this applies.
 pub fn required_scope(method: &str, path: &str) -> Option<&'static str> {
     let read = method == "GET" || method == "HEAD";
     let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -185,6 +205,10 @@ pub fn required_scope(method: &str, path: &str) -> Option<&'static str> {
         }
         "exceptions" => rw("exceptions:read", "exceptions:write"),
         "batches" | "plans" | "plan-runs" => rw("batches:read", "batches:write"),
+        // The campaign dependency graph and a node's history (P4).
+        "dependencies" if read => Some("batches:read"),
+        // Business-key relationships recorded by jobs (R10).
+        "business-keys" if read => Some("jobs:read"),
         "schedules" => match seg.get(2).copied() {
             Some("trigger" | "pause" | "resume") if !read => Some("schedules:trigger"),
             _ => rw("schedules:read", "schedules:write"),
@@ -263,6 +287,11 @@ pub async fn authenticate(db: &PgPool, clear: &str, method: &str, path: &str) ->
         || row.user_disabled
     {
         return Err(ApiError::Unauthorized);
+    }
+    if person_only(method, path) {
+        return Err(ApiError::ForbiddenBecause(
+            "this action needs a signed-in person, not an API key".into(),
+        ));
     }
     if let Some(needed) = required_scope(method, path) {
         if !scope_allows(&row.scopes, needed) {
@@ -386,6 +415,51 @@ mod tests {
         assert_eq!(required_scope("GET", "/healthz"), None);
         assert_eq!(required_scope("POST", "/service-accounts"), Some("*"));
         assert_eq!(required_scope("PUT", "/secrets/x"), Some("*"));
+        // Merged after BL-009: read views get a read scope.
+        assert_eq!(required_scope("GET", "/dependencies"), Some("batches:read"));
+        assert_eq!(
+            required_scope("GET", "/dependencies/node"),
+            Some("batches:read")
+        );
+        assert_eq!(required_scope("GET", "/business-keys"), Some("jobs:read"));
+        assert_eq!(
+            required_scope("GET", "/business-keys/entities"),
+            Some("jobs:read")
+        );
+        // BL-007 priority fields ride on the routes that carry them.
+        assert_eq!(required_scope("POST", "/jobs"), Some("jobs:write"));
+        assert_eq!(required_scope("POST", "/jobs/3/rerun"), Some("jobs:write"));
+        assert_eq!(
+            required_scope("PUT", "/schedules/3"),
+            Some("schedules:write")
+        );
+    }
+
+    #[test]
+    fn key_and_credential_management_is_person_only() {
+        for (m, p) in [
+            ("GET", "/crypto-keys"),
+            ("POST", "/crypto-keys"),
+            ("GET", "/crypto-keys/pii"),
+            ("POST", "/crypto-keys/pii/rotate"),
+            ("DELETE", "/crypto-keys/pii"),
+            ("GET", "/secrets"),
+            ("PUT", "/secrets/crm.key"),
+            ("DELETE", "/secrets/crm.key/"),
+            ("POST", "/dependencies/completions/4/reopen"),
+            ("POST", "/dependencies/claims/4/acknowledge"),
+        ] {
+            assert!(person_only(m, p), "{m} {p}");
+        }
+        for (m, p) in [
+            ("GET", "/dependencies"),
+            ("GET", "/dependencies/node"),
+            ("GET", "/business-keys"),
+            ("POST", "/jobs"),
+            ("GET", "/service-accounts/scopes"),
+        ] {
+            assert!(!person_only(m, p), "{m} {p}");
+        }
     }
 
     #[test]
