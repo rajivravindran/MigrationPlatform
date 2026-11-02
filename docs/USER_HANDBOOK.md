@@ -22,6 +22,7 @@ architecture. Limits are called out in [§14](#14-what-this-is-not).
     - 8a. [Field pipelines and the Python library](#8a-field-pipelines-and-the-python-library)
 9. [Destinations, auth, retries, idempotency](#9-destinations-auth-retries-idempotency)
 10. [Multi-step chains](#10-multi-step-chains)
+    - 10a. [Relationships between records (parents and children)](#10a-relationships-between-records-parents-and-children)
 11. [Jobs — watch, pause, retry, export](#11-jobs--watch-pause-retry-export)
     - 11a. [Reconciliation, evidence and exceptions](#11a-reconciliation-evidence-and-exceptions)
     - 11b. [Activity (audit trail)](#11b-activity-audit-trail)
@@ -447,7 +448,8 @@ preflight checks it; a job does not reject rows for it.
 | `{ "$from": "email" }` | Value from the (preprocessed) row |
 | `{ "$literal": "walk-in" }` | Constant |
 | `{ "$py": "row['country'][:2]" }` | Python, row in scope |
-| `{ "$fromResponse": "createGuest", "path": "$.id" }` | JSONPath into a **previous step** response |
+| `{ "$fromResponse": "createGuest", "path": "$.id" }` | JSONPath into a **previous step** response of the same record |
+| `{ "$lookup": { "entity": "customer", "key": { "$from": "customer_number" } } }` | The destination id of a **parent record** another row or job migrated, see §10a |
 | `{ "$from": "phone", "$steps": [ … ] }` | A **field pipeline**: the value after each transformation step, see §8a |
 | `"plain string"` | Literal (URLs/headers) |
 
@@ -883,6 +885,86 @@ step (dangerous if step 1 is a non-idempotent create).
 
 ---
 
+## 10a. Relationships between records (parents and children)
+
+`$fromResponse` (above) passes a value between the calls of **one** record.
+When a record must point at a record created by **another** row — a
+subscription at its customer, an invoice at its subscription — whether in
+the same file, another file of the package or an earlier job, use a record
+identity on the parent template and `$lookup` on the child.
+
+**1. Parent template: declare the record identity.** In the designer,
+**Settings → Record identity → + Record identity**: the entity name
+(`customer`), the business-key field(s) (`customer_number`), the call whose
+response carries the new id (default: the last call) and the JSONPath of
+that id (`$.id`). In JSON:
+
+```json
+"identity": { "entity": "customer", "key": { "$from": "customer_number" }, "idPath": "$.id" }
+```
+
+A record is mapped **only after the destination confirmed it** — the call
+succeeded and its response was recorded. Rejected or unknown calls never
+map a key.
+
+**2. Child template: read the parent.** Select the field (or path
+parameter, query value or header), then **Value comes from → A migrated
+parent record ($lookup)**: the parent entity, the field(s) of this file
+holding the parent's business key, and whether you want the parent's id or
+a value from its confirmed response. Tick *A record may have no parent*
+when the key can be empty (the top of a hierarchy). In JSON:
+
+```json
+"customerId": { "$lookup": { "entity": "customer", "key": { "$from": "customer_number" } } }
+```
+
+**What happens when the parent is not there.** The child is **blocked**:
+nothing is sent, its status is *Blocked*, and its error says which parent
+and why (`parent customer "C-7" has not been migrated in this campaign
+(absent)`, `… is failed: status 422: …`, `… is unresolved`). Blocked
+records count as not done: the job finishes *failed* until they are
+retried. They are retried
+
+- automatically at the end of the job, when their parent was confirmed
+  meanwhile (for example a manager later in the same file, or a parent job
+  running in parallel);
+- with **Retry** on the row, **Retry failed rows** on the job, or
+  **Retry** on the *Waiting for a parent record* cause in **Exceptions**.
+
+Order the work so parents come first — put the customers file in an earlier
+stage of the package or plan — and children rarely block. If the order is
+wrong, a file is re-run or a worker restarts, the links still come out
+right: a child is only ever sent with its parent's confirmed id.
+
+**Scope.** Lookups read only parents migrated in the **same organization
+and campaign**. Development, UAT and Production are separate installations,
+so their keys never mix. Start a new campaign for a fresh migration of the
+same data.
+
+**The same key twice** (`identity.onDuplicate`, *Same key twice* in the
+designer):
+
+| Setting | A second record with an already migrated key |
+|---|---|
+| Refuse (default, `fail`) | Not sent; the row fails with `duplicate business key: …` naming the first record. |
+| Skip (`first_wins`) | Not sent; the row is *skipped* and the first record stands for it. Use it to re-run a file into the same campaign. |
+| Send (`latest_wins`) | Sent; its record replaces the mapping. Children written earlier keep the old link, and reconciliation reports them (below). |
+
+**Checking the links.** Each record keeps the parent ids it was written
+with. A reconciliation flags a record whose parent link no longer matches
+the confirmed parent as **mismatched** (basis *Parent link*). With a
+read-back, add `{"path": "$.customerId", "expect": {"$lookup": {…}}}` to
+`verify.compare` to compare the parent id the destination actually holds.
+
+**Inspect the map.** `GET /business-keys?entity=customer&key=C-7` shows a
+key's state, destination id and reason; `GET /business-keys/entities`
+counts entries per entity (see the API reference).
+
+Previews and preflight do not read the map: a `$lookup` shows as
+`<placeholder: destination id of the migrated customer record>`.
+
+---
+
 ## 11. Jobs — watch, pause, retry, export
 
 **Jobs** (`/jobs`) opens with **Running now**: every running, starting or
@@ -1076,8 +1158,9 @@ when rows changed after it ran.
 
 **Exceptions** (operator and coordinator workspaces, `/exceptions`) lists,
 across jobs, every record that needs a decision: `failed`, `unresolved`,
-and the `missing`, `mismatched` and `unverifiable` records of each job's
-current reconciliation. Records are **grouped by cause** — the kind of
+`blocked` (waiting for a parent record, §10a), and the `missing`,
+`mismatched` and `unverifiable` records of each job's current
+reconciliation. Records are **grouped by cause** — the kind of
 exception plus the destination's message with identifiers, e-mail addresses
 and numbers replaced, so "422 · email <email> already registered" is one
 cause however many records hit it. The causes are on the left, largest
@@ -1088,8 +1171,9 @@ it. Scopes: **Open**, **Assigned to me**, **Resolved**. From a job page,
 
 - A record's name opens it in the job's row inspector (request, response,
   source and attempts). Correct and retry the record there.
-- **Retry all / Retry selected** (failed records only) sends the records
-  again with their idempotency keys. When every failed row of a job is
+- **Retry all / Retry selected** (failed and blocked records) sends the
+  records again with their idempotency keys; a blocked record looks its
+  parent up again and stays blocked if the parent is still missing. When every failed row of a job is
   selected, the job retries them in one run; otherwise they are queued and
   sent one row per job at a time. Unresolved records are skipped: check the
   destination and use "Not applied — retry" in the row inspector.

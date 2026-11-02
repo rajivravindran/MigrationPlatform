@@ -154,10 +154,10 @@ sources to the transform worker, scoped by organization (previews) or job.
 | POST   | `/jobs/{id}/pause`                         | operator | Signal Temporal to pause. |
 | POST   | `/jobs/{id}/resume`                        | operator | Resume a paused job. |
 | POST   | `/jobs/{id}/cancel`                        | operator | Cancel; rows in-flight finish. |
-| GET    | `/jobs/{id}/rows`                          | viewer+  | Paginated; `?status=` (a row status, `in_flight` = pending + running, or `all`) `&cursor=...` by row index. With `page`/`page_size` (≤ 200), `q` (row number, or text in the record or its error) or `sort=recent` (latest outcome first) the response is a page: `items`, `total`, `page`, `page_size`, `counts` by status (`all`, `succeeded`, `failed`, `unresolved`, `in_flight`, `skipped`) and `counts_exact` (false above 200,000 rows, when the counts come from the job's running totals). Includes `payload_json`, `response_json`, `last_error` (single-call request/response). |
+| GET    | `/jobs/{id}/rows`                          | viewer+  | Paginated; `?status=` (a row status, `in_flight` = pending + running, or `all`) `&cursor=...` by row index. With `page`/`page_size` (≤ 200), `q` (row number, or text in the record or its error) or `sort=recent` (latest outcome first) the response is a page: `items`, `total`, `page`, `page_size`, `counts` by status (`all`, `succeeded`, `failed`, `unresolved`, `blocked`, `in_flight`, `skipped`) and `counts_exact` (false above 200,000 rows, when the counts come from the job's running totals). Includes `payload_json`, `response_json`, `last_error` (single-call request/response). |
 | GET    | `/jobs/{id}/rows/{row_index}/steps`        | viewer+  | Per-step trail for multi-step templates: request/response JSON, HTTP status, error. |
 | POST   | `/jobs/{id}/rows/{row_index}/retry`        | operator | Retry a single row. Body `{ "from_start": true }` re-runs succeeded steps too. |
-| POST   | `/jobs/{id}/retry-failed`                  | operator | Enqueue retries for all failed rows. |
+| POST   | `/jobs/{id}/retry-failed`                  | operator | Enqueue retries for all failed and blocked rows (a blocked row sent nothing and looks its parent up again, R10). `unresolved` rows are excluded. |
 | GET    | `/jobs/{id}/results`                       | viewer+  | Download results CSV (`?failed=true` for failed rows only). Prefers the MinIO object written at finalize; falls back to a live DB export of ops columns. |
 | GET    | `/jobs/{id}/stream`                        | viewer+  | SSE: live counters + row events. |
 | GET    | `/jobs/{id}/progress`                      | viewer+  | The job page's live view (DEF-008): everything a `/jobs/running` item has plus `series` (records per second between consecutive progress samples over `window_seconds`) and `capacity` (the destinations this job writes to, with every running job's share; see `/destinations/capacity`). |
@@ -346,7 +346,9 @@ Response headers: `X-Reconciliation-Revision`, `X-Evidence-SHA256`,
 
 ## Exception queue (R12, ADR 0006)
 
-An exception is a `failed` or `unresolved` row, or a `missing`, `mismatched`
+An exception is a `failed`, `unresolved` or `blocked` row (R10: a record whose
+`$lookup` parent is absent, failed or unresolved; its `last_error` names the
+parent and why), or a `missing`, `mismatched`
 or `unverifiable` row in the job's current reconciliation. A row appears once,
 under its row status when it failed or is unresolved. Resolving records a
 decision; it never retries the row, confirms an unknown outcome, or calls the
@@ -357,7 +359,7 @@ later attempt on the row, or a different kind of exception, reopens it.
 | ------ | ---- | ---- | ------- |
 | GET | `/exceptions` | viewer+ | Across the organization's jobs. Filters: `kind`, `state` (`open` default, `resolved`, `all`), `job_id`, `assignee` (`me`, `unassigned`, user id), `limit` (≤ 500), `cursor` (`job_id:row_index`). Returns `items`, `next_cursor`, `counts.{open,resolved}.{kind}`. With `group` (a key from `/exceptions/groups`) or `page`, the list is one page by offset instead: `scope` (`open` default, `mine`, `resolved`, `all`), `job_id`, `page`, `page_size` (≤ 200) → `items`, `total`, `page`, `page_size`, newest job first. |
 | GET | `/exceptions/groups` | viewer+ | Exceptions grouped by cause (DEF-010): the exception kind plus the normalised error (SQL `exception_cause`: the HTTP status when the error names one, and the destination's message with quoted values, identifiers, e-mail addresses and numbers replaced, so one cause covers many records). `scope` (`open` default, `mine`, `resolved`, `all`), `job_id`. Each item: `key`, `kind`, `cause`, `title`, `http_status`, `count`, `job_count`, `jobs` (up to 10 newest: `id`, `name`, `template_id`), `latest_at`, `suggested_fix`, `primary_action` (`retry`, `open_template`, `open_job`, `resolve`), `retryable` (failed rows only). Plus `counts.{open,mine,resolved}`. Largest first, ≤ 500 groups. |
-| POST | `/exceptions/bulk` | operator, editor, admin | One action on a cause or a selection: `{ action: "retry" \| "assign" \| "resolve", group?, scope?, items?: [{ job_id, row_index, version? }], assignee_id?, reason? }` (`group` or `items`, ≤ 50,000 records). Same rules as the single-row calls: an `items` `version` that is no longer current is reported under `conflicts`; `resolve` needs a reason; already resolved rows are skipped. `retry` covers `failed` rows only (`unresolved` rows are skipped: whether the call was applied needs a per-row decision) and skips jobs still pending, running or paused; a job whose failed rows are all selected gets one `RetryFailedRowsWorkflow`, any other selection is queued (`row_retry_queue`, migration 0022) and sent one row per job at a time through `RetryRowWorkflow` by the API's retry drainer, skipping rows that changed after they were queued. Returns `request_id`, `requested`, `applied`, `started_jobs`, `queued`, `skipped_total`, `skipped` (first 200 with reasons), `conflicts`. Audited per job (`job` / `exceptions_bulk_<action>`, listing the rows). |
+| POST | `/exceptions/bulk` | operator, editor, admin | One action on a cause or a selection: `{ action: "retry" \| "assign" \| "resolve", group?, scope?, items?: [{ job_id, row_index, version? }], assignee_id?, reason? }` (`group` or `items`, ≤ 50,000 records). Same rules as the single-row calls: an `items` `version` that is no longer current is reported under `conflicts`; `resolve` needs a reason; already resolved rows are skipped. `retry` covers `failed` and `blocked` rows (`unresolved` rows are skipped: whether the call was applied needs a per-row decision) and skips jobs still pending, running or paused; a job whose failed rows are all selected gets one `RetryFailedRowsWorkflow`, any other selection is queued (`row_retry_queue`, migration 0022) and sent one row per job at a time through `RetryRowWorkflow` by the API's retry drainer, skipping rows that changed after they were queued. Returns `request_id`, `requested`, `applied`, `started_jobs`, `queued`, `skipped_total`, `skipped` (first 200 with reasons), `conflicts`. Audited per job (`job` / `exceptions_bulk_<action>`, listing the rows). |
 | GET | `/exceptions/{job_id}/{row_index}` | viewer+ | One exception; `409` when the row has none. |
 | GET | `/exceptions/assignees` | viewer+ | Active admins, editors and operators of the organization. |
 | POST | `/exceptions/{job_id}/{row_index}/assign` | operator, editor, admin | `{ "assignee_id": 12 \| null, "version": 3 }`. |
@@ -366,6 +368,37 @@ later attempt on the row, or a different kind of exception, reopens it.
 
 Each action is written to `audit_log` (`entity = job_row_exception`) in the
 same transaction, with the previous state as `before_json`.
+
+Blocked records group by their parent's cause (the parent's error is part of
+the reason) under the title *Waiting for a parent record*, with
+`primary_action: "retry"` and `retryable: true`.
+
+## Business keys (R10, ADR 0009)
+
+The business-key map links `(entity, source business key)` to the confirmed
+destination record, per organization and campaign. The orchestrator writes
+it: a `confirmed` entry only from the operation ledger's receipt transaction,
+`pending` while the identity call is in flight, and `failed`, `unresolved`
+or `blocked` claims with their reason. These endpoints are read-only.
+
+| Method | Path | Role | Purpose |
+| ------ | ---- | ---- | ------- |
+| GET | `/business-keys` | viewer+ | Entries of one campaign: `campaign_id` (default: the organization's default campaign; another organization's campaign is `404`), `entity`, `key` (exact; composite keys joined with `\|`), `state` (`pending`, `confirmed`, `failed`, `unresolved`, `blocked`; else `400`), `limit` (≤ 500), `cursor` (last `business_key`, with `entity`). Each item: `entity`, `business_key`, `state`, `destination_id`, `reason`, `job_id`, `row_index`, `step_name`, `environment`, `confirmed_at`, `updated_at`. Returns `campaign_id`, `items`, `next_cursor`. |
+| GET | `/business-keys/entities` | viewer+ | Per entity of the campaign: `total`, `confirmed`, `pending`, `failed`, `unresolved`, `blocked`, `updated_at` (the designer offers these names for `$lookup`). |
+
+Templates declare `identity` (`entity`, `key`, `step?`, `idPath?`,
+`onDuplicate?`) and read parents with `{"$lookup": {entity, key, field?,
+path?, optional?}}`; `POST /rule-templates` and new versions are refused with
+`422` when the identity names no real step, has no id path (its own or
+`reconciliation.idPath`), or a `$lookup`/key is malformed (keys come from
+source fields and literals only). See [url-templating.md](url-templating.md).
+
+Row status `blocked` appears in `/jobs/{id}/rows` (filter and counts),
+`totals_json.blocked`, the results export of failed rows, and the job
+verdict: a job with blocked rows is `failed` until they are retried.
+Reconciliation adds basis `relationship`: a record whose parent link no
+longer matches the confirmed parent is `mismatched`; a `first_wins`
+duplicate that was skipped is `matched`.
 
 ### `source_ref`
 
