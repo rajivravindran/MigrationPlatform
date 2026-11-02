@@ -307,3 +307,21 @@ services:
     ports: ["3000:3000"]
     depends_on: [api]
     networks: [migration]
+
+  # Optional MCP server for agents (BL-009, docs/agents.md). Opt in with
+  #   docker compose -f infra/docker-compose.yml --profile mcp up -d mcp
+  # Callers send their own service-account key (Authorization: Bearer mpk_...);
+  # set MIGRATION_API_KEY + MIGRATION_MCP_HTTP_TOKEN to share one key instead.
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: ..
+      dockerfile: apps/mcp-server/Dockerfile
+    environment:
+      MIGRATION_API_URL: http://api:8080
+      MIGRATION_API_KEY: "${MIGRATION_API_KEY:-}"
+      MIGRATION_MCP_HTTP_TOKEN: "${MIGRATION_MCP_HTTP_TOKEN:-}"
+      MIGRATION_MCP_ALLOW_LIVE: "${MIGRATION_MCP_ALLOW_LIVE:-true}"
+    ports: ["127.0.0.1:8765:8765"]
+    depends_on: [api]
+    networks: [migration]
