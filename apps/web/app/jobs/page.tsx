@@ -14,9 +14,23 @@ import { apiFetch } from "@/lib/api";
 import { useCampaign, withFilter } from "@/lib/campaign";
 import { useCan } from "@/lib/can";
 import { sourceListLabel, type JobSource } from "@/lib/job-source";
-import { etaText, fmt, modeLabel, percent, progressText, rateText, shortDuration, type Capacity, type LiveJob } from "@/lib/progress";
+import {
+  PRIORITY_SOURCE_LABEL,
+  etaText,
+  fairShareText,
+  fmt,
+  modeLabel,
+  percent,
+  progressText,
+  rateText,
+  shortDuration,
+  type Capacity,
+  type IntakeFields,
+  type LiveJob,
+  type QueueInfo
+} from "@/lib/progress";
 
-import { FilterChip, JobStatusChip, ProgressBar, SearchBox, SHARE_COLORS } from "./_components/bits";
+import { FilterChip, JobStatusChip, PriorityBadge, ProgressBar, SearchBox, SHARE_COLORS, displayStatus } from "./_components/bits";
 import { UploadDialog } from "./_components/UploadDialog";
 
 type Job = {
@@ -35,7 +49,9 @@ type Job = {
   source?: JobSource;
   source_ref?: JobSource;
   execution_mode?: "standard" | "test";
-};
+} & IntakeFields;
+
+type Running = { items: LiveJob[]; combined_rps: number; sample_seconds?: number; queue?: QueueInfo };
 
 type JobsPage = {
   items: Job[];
@@ -57,6 +73,8 @@ type Filter = (typeof FILTERS)[number][0];
 
 /** Rows of the Running now table shown at once; more are paged. */
 const RUNNING_ROWS = 3;
+/** Rows of the Waiting to start table shown at once; more are paged. */
+const QUEUE_ROWS = 3;
 /** Height of one All jobs row, for sizing the page to the panel. */
 const ROW_PX = 37;
 
@@ -69,7 +87,73 @@ function duration(job: Job): string {
   return job.finished_at ? text : `${text} so far`;
 }
 
-function RunningNow({ running, capacity }: { running?: { items: LiveJob[]; combined_rps: number; sample_seconds?: number }; capacity?: Capacity[] }) {
+function Paging({ page, pages, total, rows, label, onPage }: { page: number; pages: number; total: number; rows: number; label: string; onPage: (p: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <span className="flex items-center gap-1 text-[12px] text-slate-600">
+      <button type="button" aria-label={`Previous ${label}`} disabled={page === 0} onClick={() => onPage(page - 1)} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-40">
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+      {page * rows + 1}–{Math.min(total, (page + 1) * rows)} of {total}
+      <button type="button" aria-label={`Next ${label}`} disabled={page >= pages - 1} onClick={() => onPage(page + 1)} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-40">
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </span>
+  );
+}
+
+/** Jobs waiting for a running-job slot (BL-007), in the order they start. */
+function WaitingToStart({ queue }: { queue: QueueInfo }) {
+  const [page, setPage] = useState(0);
+  const items = queue.items ?? [];
+  const pages = Math.max(1, Math.ceil(items.length / QUEUE_ROWS));
+  const p = Math.min(page, pages - 1);
+  const shown = items.slice(p * QUEUE_ROWS, (p + 1) * QUEUE_ROWS);
+  return (
+    <div className="border-t border-slate-200" data-testid="queue">
+      <div className="flex items-center gap-3 px-4 py-1.5 text-[12px]">
+        <span className="font-semibold text-slate-800">Waiting to start · {items.length}</span>
+        <span className="hidden min-w-0 truncate text-slate-500 md:inline" title={fairShareText(queue)}>
+          {queue.capped ? `at most ${queue.max_running} job${queue.max_running === 1 ? "" : "s"} run at once` : "no running-job limit set"} · {fairShareText(queue)}
+        </span>
+        <span className="ml-auto">
+          <Paging page={p} pages={pages} total={items.length} rows={QUEUE_ROWS} label="queued jobs" onPage={setPage} />
+        </span>
+      </div>
+      <table className="w-full table-fixed border-collapse text-[13px]">
+        <thead>
+          <tr className="bg-slate-50 text-left text-[12px] text-slate-500">
+            <th className="w-[7%] px-4 py-1.5 font-semibold">Place</th>
+            <th className="px-3 py-1.5 font-semibold">Job</th>
+            <th className="w-[20%] px-3 py-1.5 font-semibold">Priority</th>
+            <th className="w-[30%] px-3 py-1.5 font-semibold">Why</th>
+            <th className="w-[12%] px-4 py-1.5 font-semibold">Waiting</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((j) => (
+            <tr key={j.id} className="border-t border-slate-100" data-testid={`queued-${j.id}`}>
+              <td className="tnum px-4 py-1.5 font-semibold text-slate-800">{j.queue_position ? `No. ${j.queue_position}` : "—"}</td>
+              <td className="truncate px-3 py-1.5">
+                <Link href={`/jobs/${j.id}`} className="font-semibold text-brand-700 hover:underline">
+                  #{j.id} · {j.template_name ?? `Template #${j.template_id}`}
+                </Link>
+                <span className="text-[12px] text-slate-500"> · {j.file}</span>
+              </td>
+              <td className="truncate px-3 py-1.5 text-[12px] text-slate-600">
+                <PriorityBadge band={j.priority} /> {PRIORITY_SOURCE_LABEL[j.priority_source ?? "default"] ?? j.priority_source}
+              </td>
+              <td className="truncate px-3 py-1.5 text-[12px] text-slate-600" title={j.priority_reason ?? undefined}>{j.priority_reason ?? "—"}</td>
+              <td className="tnum truncate px-4 py-1.5 text-slate-700">{shortDuration(j.queue_wait_seconds)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RunningNow({ running, capacity }: { running?: Running; capacity?: Capacity[] }) {
   const [page, setPage] = useState(0);
   const items = running?.items ?? [];
   const pages = Math.max(1, Math.ceil(items.length / RUNNING_ROWS));
@@ -78,6 +162,7 @@ function RunningNow({ running, capacity }: { running?: { items: LiveJob[]; combi
   const parallel = items.filter((j) => j.status === "running").length;
   const caps = [...(capacity ?? [])].sort((a, b) => b.used_rps - a.used_rps);
   const shownCaps = caps.slice(0, 2);
+  const queued = running?.queue?.items?.length ?? 0;
 
   return (
     <Panel
@@ -85,6 +170,7 @@ function RunningNow({ running, capacity }: { running?: { items: LiveJob[]; combi
       title={
         <span>
           Running now{items.length ? <span className="font-normal text-slate-500"> · {parallel} in parallel</span> : null}
+          {queued ? <span className="font-normal text-slate-500"> · {queued} waiting</span> : null}
         </span>
       }
       actions={
@@ -92,17 +178,7 @@ function RunningNow({ running, capacity }: { running?: { items: LiveJob[]; combi
           <span className="hidden text-[12px] text-slate-500 sm:inline">
             {items.length ? `combined ${rateText(running?.combined_rps)} · ` : ""}updates every 5 s
           </span>
-          {pages > 1 ? (
-            <span className="flex items-center gap-1 text-[12px] text-slate-600">
-              <button type="button" aria-label="Previous running jobs" disabled={p === 0} onClick={() => setPage(p - 1)} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-40">
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              {p * RUNNING_ROWS + 1}–{Math.min(items.length, (p + 1) * RUNNING_ROWS)} of {items.length}
-              <button type="button" aria-label="Next running jobs" disabled={p >= pages - 1} onClick={() => setPage(p + 1)} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-40">
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </span>
-          ) : null}
+          <Paging page={p} pages={pages} total={items.length} rows={RUNNING_ROWS} label="running jobs" onPage={setPage} />
         </>
       }
     >
@@ -131,7 +207,8 @@ function RunningNow({ running, capacity }: { running?: { items: LiveJob[]; combi
                   <td className="truncate px-4 py-1.5">
                     <Link href={`/jobs/${j.id}`} className="font-semibold text-brand-700 hover:underline">
                       #{j.id} · {j.template_name ?? `Template #${j.template_id}`}
-                    </Link>
+                    </Link>{" "}
+                    <PriorityBadge band={j.priority} title={j.priority_reason ?? undefined} />
                     <div className="truncate text-[12px] text-slate-500">
                       {j.file} · {j.status === "paused" ? "paused" : j.status === "pending" ? "starting" : modeLabel(j.mode)}
                       {j.execution_mode === "test" ? " · test" : ""}
@@ -151,6 +228,7 @@ function RunningNow({ running, capacity }: { running?: { items: LiveJob[]; combi
           </tbody>
         </table>
       )}
+      {running?.queue && queued > 0 ? <WaitingToStart queue={running.queue} /> : null}
       {shownCaps.length ? (
         <div className="grid gap-4 border-t border-slate-200 bg-slate-50 px-4 py-2 sm:grid-cols-2" data-testid="capacity">
           {shownCaps.map((c) => {
@@ -217,7 +295,7 @@ function JobsPageInner() {
 
   const running = useQuery({
     queryKey: ["jobs-running"],
-    queryFn: () => apiFetch<{ items: LiveJob[]; combined_rps: number; sample_seconds?: number }>("/jobs/running"),
+    queryFn: () => apiFetch<Running>("/jobs/running"),
     refetchInterval: 5000
   });
   const capacity = useQuery({
@@ -312,7 +390,8 @@ function JobsPageInner() {
               <tr className="bg-slate-50 text-left text-[12px] text-slate-500">
                 <th className="w-[7%] px-4 py-1.5 font-semibold">Job</th>
                 <th className="px-3 py-1.5 font-semibold">Template</th>
-                <th className="w-[22%] px-3 py-1.5 font-semibold">Source file</th>
+                <th className="w-[18%] px-3 py-1.5 font-semibold">Source file</th>
+                <th className="w-[6%] px-3 py-1.5 font-semibold">Priority</th>
                 <th className="w-[10%] px-3 py-1.5 text-right font-semibold">Records</th>
                 <th className="w-[12%] px-3 py-1.5 font-semibold">Status</th>
                 <th className="w-[8%] px-3 py-1.5 text-right font-semibold">Failed</th>
@@ -335,8 +414,9 @@ function JobsPageInner() {
                       {j.execution_mode === "test" ? <span className="ml-1.5 text-[11px] font-normal uppercase text-brand-700">test</span> : null}
                     </td>
                     <td className="truncate px-3 text-slate-600" title={sourceListLabel(j)}>{sourceListLabel(j)}</td>
+                    <td className="px-3"><PriorityBadge band={j.priority} title={j.priority_reason ?? undefined} /></td>
                     <td className="tnum px-3 text-right">{fmt(records)}</td>
-                    <td className="px-3"><JobStatusChip status={j.status} /></td>
+                    <td className="px-3"><JobStatusChip status={displayStatus(j)} /></td>
                     <td className={clsx("tnum px-3 text-right", bad > 0 ? "text-rose-700" : "text-slate-500")}>{fmt(bad)}</td>
                     <td className="truncate px-3 text-slate-700" title={j.started_at ?? undefined}>{relativeTime(j.started_at ?? j.created_at)}</td>
                     <td className="truncate px-4 text-slate-700">{duration(j)}</td>
