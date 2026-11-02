@@ -237,7 +237,7 @@ func (a *Activities) StartPlanRunJob(ctx context.Context, in StartPlanRunJobInpu
 	if err != nil {
 		return StartPlanRunJobOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var (
 		out         StartPlanRunJobOutput
@@ -570,7 +570,7 @@ func (a *Activities) CreatePlanIntakeRuns(ctx context.Context, in CreatePlanInta
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var planID int64
 	var scheduleID *int64
@@ -701,7 +701,7 @@ func (a *Activities) CreatePlanIntake(ctx context.Context, in CreatePlanIntakeIn
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	sourceID, err := registerSource(ctx, tx, newSource{
 		OrgID: in.OrgID, Bucket: in.Bucket, Key: in.Key, Filename: out.Filename,
 		ETag: in.ETag, Size: in.Size, Provenance: "watched",
@@ -754,7 +754,7 @@ func (a *Activities) RoutePlanFile(ctx context.Context, in RoutePlanFileInput) (
 	if err != nil {
 		return RoutePlanFileOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	steps, err := loadPlanSteps(ctx, tx, in.PlanID)
 	if err != nil {
 		return RoutePlanFileOutput{}, err

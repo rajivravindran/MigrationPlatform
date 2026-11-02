@@ -11,8 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: new stable releases add clippy lints and rustfmt changes, so
+      # an unpinned toolchain fails CI on code nobody touched. Bump on purpose
+      # (and fix what the new lints find) together with docs/development.md.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.92.0
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --manifest-path apps/api/Cargo.toml --all -- --check
@@ -71,6 +75,13 @@ jobs:
       - run: npm ci
       - run: npm run lint --if-present
       - run: npm run build
+      # The unit tests run TypeScript through Node's type stripping (22.18+);
+      # the image keeps building on Node 20 above.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm test
+      - run: npm run test:unit
 
   schema:
     runs-on: ubuntu-latest

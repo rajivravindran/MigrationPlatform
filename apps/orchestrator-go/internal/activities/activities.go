@@ -218,7 +218,7 @@ func (a *Activities) BootstrapScheduledJob(ctx context.Context, in BootstrapSche
 	if err != nil {
 		return BootstrapScheduledJobOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	source := map[string]any{"type": "connector", "connectorId": in.ConnectorID, "extra": in.ExtraSourceConfig}
 	srcJSON, _ := json.Marshal(source)

@@ -382,7 +382,7 @@ func (a *Activities) AdvanceConnectorCursor(ctx context.Context, in AdvanceConne
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var raw []byte
 	err = tx.QueryRow(ctx, `
@@ -492,7 +492,7 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 	if err != nil {
 		return StartWatchObjectJobOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if legacyID := WatchWorkflowID(in.OrgID, in.Bucket, in.Key, in.ETag); legacyID != workflowID {
 		var legacyJobID, legacySourceID, legacyTplID int64
