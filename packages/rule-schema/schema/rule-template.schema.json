@@ -122,19 +122,69 @@
       }
     },
     "payloadNode": {
-      "description": "A body value: a literal, a sigil ({\"$from\"}, {\"$literal\"}, {\"$fromResponse\",\"path\"}, {\"$py\"}), a field pipeline ({..., \"$steps\": [...]}) or a nested object/array of these. $literal values are data and are not inspected.",
+      "description": "A body value: a literal, a sigil ({\"$from\"}, {\"$literal\"}, {\"$fromResponse\",\"path\"}, {\"$py\"}, {\"$crypto\"}), a field pipeline ({..., \"$steps\": [...]}) or a nested object/array of these. $literal values are data and are not inspected.",
       "if": { "type": "object", "required": ["$steps"] },
       "then": { "$ref": "#/$defs/fieldPipeline" },
       "else": {
         "if": { "type": "object", "required": ["$literal"] },
         "then": {},
         "else": {
+         "if": { "type": "object", "required": ["$crypto"] },
+         "then": { "$ref": "#/$defs/cryptoNode" },
+         "else": {
           "if": { "type": "object" },
           "then": { "additionalProperties": { "$ref": "#/$defs/payloadNode" } },
           "else": {
             "if": { "type": "array" },
             "then": { "items": { "$ref": "#/$defs/payloadNode" } }
           }
+         }
+        }
+      }
+    },
+    "cryptoSpec": {
+      "description": "BL-005: a field-level crypto operation bound to an organization data key (keyRef, Settings → Data keys). It runs only in the orchestrator's trusted CallEndpoint activity, never in the Python sandbox; the key is resolved there by name and version and never enters workflow history. encrypt/decrypt use AES-256-GCM (alg aes-gcm, the only value); tokenize/detokenize use the key's token vault (format token, the only value). persistDecrypted (decrypt/detokenize, default false) keeps the plaintext in the recorded response instead of scrubbing it.",
+      "type": "object",
+      "required": ["op", "keyRef"],
+      "additionalProperties": false,
+      "properties": {
+        "op": { "enum": ["encrypt", "decrypt", "tokenize", "detokenize"] },
+        "keyRef": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
+        "alg": { "enum": ["aes-gcm"] },
+        "format": { "enum": ["token"] },
+        "persistDecrypted": { "type": "boolean" },
+        "$from": { "type": "string", "minLength": 1 },
+        "$fromResponse": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1, "pattern": "^\\$" }
+      },
+      "dependentRequired": { "$fromResponse": ["path"], "path": ["$fromResponse"] },
+      "not": { "required": ["$from", "$fromResponse"] }
+    },
+    "cryptoNode": {
+      "description": "A standalone $crypto value: the spec names its own input ($from a row field, or $fromResponse + path into an earlier step's response).",
+      "type": "object",
+      "required": ["$crypto"],
+      "additionalProperties": false,
+      "properties": {
+        "$crypto": {
+          "allOf": [
+            { "$ref": "#/$defs/cryptoSpec" },
+            { "anyOf": [ { "required": ["$from"] }, { "required": ["$fromResponse"] } ] }
+          ]
+        }
+      }
+    },
+    "cryptoStep": {
+      "description": "A $crypto pipeline step: takes the pipeline value, so $from / $fromResponse are not allowed. It must be the last step of the pipeline.",
+      "type": "object",
+      "required": ["$crypto"],
+      "additionalProperties": false,
+      "properties": {
+        "$crypto": {
+          "allOf": [
+            { "$ref": "#/$defs/cryptoSpec" },
+            { "not": { "anyOf": [ { "required": ["$from"] }, { "required": ["$fromResponse"] }, { "required": ["path"] } ] } }
+          ]
         }
       }
     },
@@ -158,6 +208,11 @@
       "not": { "required": ["$from", "$fromResponse"] }
     },
     "fieldStep": {
+      "if": { "type": "object", "required": ["$crypto"] },
+      "then": { "$ref": "#/$defs/cryptoStep" },
+      "else": { "$ref": "#/$defs/pythonFieldStep" }
+    },
+    "pythonFieldStep": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -334,9 +389,10 @@
       }
     },
     "valueExpr": {
-      "description": "A literal string, a row-field reference {\"$from\":\"name\"}, a literal wrapper {\"$literal\":\"...\"}, or a prior-step response reference {\"$fromResponse\":\"stepName\",\"path\":\"$.data.id\"} (JSONPath).",
+      "description": "A literal string, a row-field reference {\"$from\":\"name\"}, a literal wrapper {\"$literal\":\"...\"}, a prior-step response reference {\"$fromResponse\":\"stepName\",\"path\":\"$.data.id\"} (JSONPath), or a {\"$crypto\"} value (resolved inside the CallEndpoint activity; not in delivery.lookup or reconciliation.verify).",
       "anyOf": [
         { "type": "string" },
+        { "$ref": "#/$defs/cryptoNode" },
         {
           "type": "object",
           "required": ["$from"],

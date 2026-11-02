@@ -1,0 +1,54 @@
+{
+  "id": "rt_golden_crypto",
+  "version": 1,
+  "name": "Patients with field-level crypto (BL-005)",
+  "source": {
+    "type": "csv",
+    "schema": [
+      { "name": "id", "type": "string" },
+      { "name": "aadhaar", "type": "string" },
+      { "name": "mrn", "type": "string" }
+    ]
+  },
+  "preprocess": [],
+  "steps": [
+    {
+      "name": "register",
+      "mapping": {
+        "payload": {
+          "id": { "$from": "id" },
+          "aadhaar": { "$crypto": { "op": "encrypt", "keyRef": "pii-field-key", "alg": "aes-gcm", "$from": "aadhaar" } },
+          "mrn": { "$from": "mrn", "$steps": [
+            { "fn": "builtin.trim" },
+            { "$crypto": { "op": "tokenize", "keyRef": "mrn-vault", "format": "token" } }
+          ] }
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://registry.example.com/v1/patients",
+        "auth": { "type": "bearer", "secretRef": "registry_token" }
+      }
+    },
+    {
+      "name": "link",
+      "mapping": {
+        "payload": {
+          "mrn": { "$crypto": { "op": "detokenize", "keyRef": "mrn-vault", "$fromResponse": "register", "path": "$.mrnToken", "persistDecrypted": false } }
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "PUT",
+        "url": "https://partner.example.com/v1/accounts/{accountId}",
+        "pathParams": {
+          "accountId": { "$crypto": { "op": "decrypt", "keyRef": "partner-wrap", "$fromResponse": "register", "path": "$.encryptedId" } }
+        },
+        "headers": {
+          "X-Subject": { "$crypto": { "op": "tokenize", "keyRef": "mrn-vault", "$from": "mrn" } }
+        }
+      }
+    }
+  ]
+}

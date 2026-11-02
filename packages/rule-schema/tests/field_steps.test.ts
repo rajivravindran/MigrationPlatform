@@ -58,7 +58,8 @@ test("JSON Schema documents the pipeline and OAuth2 shapes", () => {
   const defs = jsonSchema.$defs;
   expect(defs.mapping.properties.payload.additionalProperties.$ref).toBe("#/$defs/payloadNode");
   expect(defs.fieldPipeline.required).toEqual(["$steps"]);
-  expect(Object.keys(defs.fieldStep.properties).sort()).toEqual(["args", "code", "fn", "lib"]);
+  expect(defs.fieldStep.else.$ref).toBe("#/$defs/pythonFieldStep");
+  expect(Object.keys(defs.pythonFieldStep.properties).sort()).toEqual(["args", "code", "fn", "lib"]);
   expect(Object.keys(defs.destination.properties.auth.properties).sort()).toEqual([
     "audience",
     "clientAuth",

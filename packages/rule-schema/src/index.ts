@@ -22,6 +22,61 @@ export const PreprocessStepSchema = z.object({
   code: z.string().optional()
 });
 
+export const CRYPTO_OPS = ["encrypt", "decrypt", "tokenize", "detokenize"] as const;
+export type CryptoOp = (typeof CRYPTO_OPS)[number];
+
+/**
+ * BL-005: a field-level crypto operation bound to an organization data key
+ * (`keyRef`, Settings → Data keys). It runs only in the orchestrator's
+ * trusted CallEndpoint activity, never in the Python sandbox; the key is
+ * resolved there by name and version and never enters workflow history.
+ * `persistDecrypted` (decrypt / detokenize, default false) keeps the
+ * plaintext in the recorded response instead of scrubbing it.
+ */
+export const CryptoSpecSchema = z
+  .object({
+    op: z.enum(CRYPTO_OPS),
+    keyRef: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/),
+    alg: z.literal("aes-gcm").optional(),
+    format: z.literal("token").optional(),
+    persistDecrypted: z.boolean().optional(),
+    $from: z.string().min(1).optional(),
+    $fromResponse: z.string().min(1).optional(),
+    path: z.string().min(1).regex(/^\$/, "JSONPath must start with $").optional()
+  })
+  .strict()
+  .superRefine((c, ctx) => {
+    if (c.$from !== undefined && c.$fromResponse !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "$crypto takes $from or $fromResponse, not both" });
+    }
+    if ((c.$fromResponse === undefined) !== (c.path === undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "$fromResponse and path go together" });
+    }
+  });
+export type CryptoSpec = z.infer<typeof CryptoSpecSchema>;
+
+/** A standalone `$crypto` value: the spec names its own input. */
+export const CryptoNodeSchema = z
+  .object({ $crypto: CryptoSpecSchema })
+  .strict()
+  .superRefine((n, ctx) => {
+    if (n.$crypto.$from === undefined && n.$crypto.$fromResponse === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["$crypto"], message: "$crypto needs $from or $fromResponse as its input" });
+    }
+  });
+export type CryptoNode = z.infer<typeof CryptoNodeSchema>;
+
+/** A `$crypto` pipeline step: takes the pipeline value; must be the last step. */
+export const CryptoStepSchema = z
+  .object({ $crypto: CryptoSpecSchema })
+  .strict()
+  .superRefine((n, ctx) => {
+    if (n.$crypto.$from !== undefined || n.$crypto.$fromResponse !== undefined || n.$crypto.path !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["$crypto"], message: "a $crypto pipeline step takes the pipeline value; drop $from / $fromResponse" });
+    }
+  });
+export type CryptoStep = z.infer<typeof CryptoStepSchema>;
+
 export const ValueExprSchema = z.union([
   z.string(),
   z.object({ $from: z.string().min(1) }).strict(),
@@ -31,7 +86,8 @@ export const ValueExprSchema = z.union([
       $fromResponse: z.string().min(1),
       path: z.string().min(1).regex(/^\$/, "JSONPath must start with $")
     })
-    .strict()
+    .strict(),
+  CryptoNodeSchema
 ]);
 export type ValueExpr = z.infer<typeof ValueExprSchema>;
 
@@ -126,7 +182,7 @@ export type LibraryRef = z.infer<typeof LibraryRefSchema>;
  * One transformation in a field pipeline: a built-in (`builtin.*`), inline
  * Python (`fn: "python"` with `code`) or a library function (`lib`).
  */
-export const FieldStepSchema = z
+export const PythonFieldStepSchema = z
   .object({
     fn: z
       .string()
@@ -146,7 +202,14 @@ export const FieldStepSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'code is only used with fn "python"' });
     }
   });
+
+/** A pipeline step: a built-in / Python / library step, or a trailing `$crypto` step. */
+export const FieldStepSchema = z.union([CryptoStepSchema, PythonFieldStepSchema]);
 export type FieldStep = z.infer<typeof FieldStepSchema>;
+
+export function isCryptoStep(step: unknown): step is CryptoStep {
+  return typeof step === "object" && step !== null && "$crypto" in step;
+}
 
 /** A mapping value transformed by ordered steps (DEF-006). */
 export const FieldPipelineSchema = z
@@ -164,6 +227,11 @@ export const FieldPipelineSchema = z
     if ((p.$fromResponse === undefined) !== (p.path === undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "$fromResponse and path go together" });
     }
+    p.$steps.forEach((s, i) => {
+      if (isCryptoStep(s) && i !== p.$steps.length - 1) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["$steps", i], message: "a $crypto step must be the last step of the pipeline" });
+      }
+    });
   });
 export type FieldPipeline = z.infer<typeof FieldPipelineSchema>;
 
@@ -180,6 +248,11 @@ function checkPipelines(node: unknown, path: (string | number)[], ctx: z.Refinem
     return;
   }
   if ("$literal" in obj) return;
+  if ("$crypto" in obj) {
+    const res = CryptoNodeSchema.safeParse(obj);
+    if (!res.success) res.error.issues.forEach((issue) => ctx.addIssue({ ...issue, path: [...path, ...issue.path] }));
+    return;
+  }
   Object.entries(obj).forEach(([k, v]) => checkPipelines(v, [...path, k], ctx));
 }
 

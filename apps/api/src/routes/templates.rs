@@ -56,7 +56,166 @@ pub(crate) fn validate_template(body: &Value) -> ApiResult<RuleTemplate> {
     validate_step_references(&tpl)?;
     validate_destinations(&tpl)?;
     validate_reconciliation(&tpl)?;
+    validate_crypto(&tpl)?;
     Ok(tpl)
+}
+
+/// `$crypto` steps (BL-005) the runtime can execute: a supported `op`, a
+/// `keyRef` shaped like a key name, only the documented `alg` / `format`,
+/// exactly one input when standalone (none when it is a pipeline step, which
+/// must be the pipeline's last step), and never inside a delivery lookup or
+/// reconciliation verify request, which the orchestrator renders without
+/// the crypto tier.
+fn validate_crypto(tpl: &RuleTemplate) -> ApiResult<()> {
+    for step in tpl.execution_steps() {
+        let fail = |msg: String| {
+            Err(ApiError::ValidationFailed(format!(
+                "step {:?}: {msg}",
+                step.name
+            )))
+        };
+        if let Some(mapping) = &step.mapping {
+            for (k, v) in &mapping.payload {
+                if let Err(msg) = check_crypto_nodes(v, &format!("payload.{k}")) {
+                    return fail(msg);
+                }
+            }
+        }
+        let d = &step.destination;
+        for (what, params) in [
+            ("pathParams", &d.path_params),
+            ("queryParams", &d.query_params),
+            ("headers", &d.headers),
+        ] {
+            if let Some(params) = params {
+                for (k, v) in params {
+                    if let Err(msg) = check_crypto_nodes(v, &format!("{what}.{k}")) {
+                        return fail(msg);
+                    }
+                }
+            }
+        }
+        if let Some(lookup) = d.delivery.as_ref().and_then(|dl| dl.lookup.as_ref()) {
+            if has_crypto(&serde_json::to_value(lookup)?) {
+                return fail("$crypto is not supported in delivery.lookup".into());
+            }
+        }
+    }
+    if let Some(verify) = tpl.reconciliation.as_ref().and_then(|r| r.verify.as_ref()) {
+        if has_crypto(&serde_json::to_value(verify)?) {
+            return Err(ApiError::ValidationFailed(
+                "reconciliation: $crypto is not supported in verify".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) const CRYPTO_OPS: [&str; 4] = ["encrypt", "decrypt", "tokenize", "detokenize"];
+
+/// One `$crypto` spec. `in_pipeline` says it is a `$steps` item (its input
+/// is the pipeline value, so `$from` / `$fromResponse` are refused).
+fn check_crypto_spec(spec: &Value, at: &str, in_pipeline: bool) -> Result<(), String> {
+    let Some(spec) = spec.as_object() else {
+        return Err(format!("{at}: $crypto must be an object"));
+    };
+    let op = spec.get("op").and_then(Value::as_str).unwrap_or("");
+    if !CRYPTO_OPS.contains(&op) {
+        return Err(format!(
+            "{at}: $crypto op must be one of encrypt, decrypt, tokenize, detokenize"
+        ));
+    }
+    let key_ref = spec.get("keyRef").and_then(Value::as_str).unwrap_or("");
+    if super::crypto_keys::validate_name(key_ref).is_err() {
+        return Err(format!("{at}: $crypto requires keyRef naming a data key"));
+    }
+    if let Some(alg) = spec.get("alg") {
+        if alg.as_str() != Some("aes-gcm") {
+            return Err(format!("{at}: $crypto alg must be aes-gcm"));
+        }
+    }
+    if let Some(format) = spec.get("format") {
+        if format.as_str() != Some("token") {
+            return Err(format!("{at}: $crypto format must be token"));
+        }
+    }
+    if let Some(p) = spec.get("persistDecrypted") {
+        if !p.is_boolean() {
+            return Err(format!("{at}: $crypto persistDecrypted must be true or false"));
+        }
+    }
+    let has_from = spec.contains_key("$from");
+    let has_resp = spec.contains_key("$fromResponse");
+    if in_pipeline {
+        if has_from || has_resp || spec.contains_key("path") {
+            return Err(format!(
+                "{at}: a $crypto pipeline step takes the pipeline value; drop $from / $fromResponse"
+            ));
+        }
+        return Ok(());
+    }
+    match (has_from, has_resp) {
+        (true, true) => Err(format!("{at}: $crypto takes $from or $fromResponse, not both")),
+        (false, false) => Err(format!("{at}: $crypto needs $from or $fromResponse as its input")),
+        (true, false) => {
+            if spec.get("$from").and_then(Value::as_str).unwrap_or("").is_empty() {
+                return Err(format!("{at}: $crypto $from must name a field"));
+            }
+            Ok(())
+        }
+        (false, true) => {
+            let path = spec.get("path").and_then(Value::as_str).unwrap_or("");
+            if !path.starts_with('$') {
+                return Err(format!("{at}: $crypto $fromResponse needs a JSONPath in path"));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Walk a payload node or value expression; `$literal` values are data.
+fn check_crypto_nodes(v: &Value, at: &str) -> Result<(), String> {
+    let Some(obj) = v.as_object() else {
+        if let Some(items) = v.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                check_crypto_nodes(item, &format!("{at}[{i}]"))?;
+            }
+        }
+        return Ok(());
+    };
+    if obj.contains_key("$literal") {
+        return Ok(());
+    }
+    if let Some(spec) = obj.get("$crypto") {
+        return check_crypto_spec(spec, at, false);
+    }
+    if let Some(steps) = obj.get("$steps").and_then(Value::as_array) {
+        for (i, s) in steps.iter().enumerate() {
+            if let Some(spec) = s.get("$crypto") {
+                if i + 1 != steps.len() {
+                    return Err(format!(
+                        "{at}: a $crypto step must be the last step of the pipeline (step {} of {})",
+                        i + 1,
+                        steps.len()
+                    ));
+                }
+                check_crypto_spec(spec, &format!("{at}.$steps[{i}]"), true)?;
+            }
+        }
+        return Ok(());
+    }
+    for (k, vv) in obj {
+        check_crypto_nodes(vv, &format!("{at}.{k}"))?;
+    }
+    Ok(())
+}
+
+fn has_crypto(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map.contains_key("$crypto") || map.values().any(has_crypto),
+        Value::Array(items) => items.iter().any(has_crypto),
+        _ => false,
+    }
 }
 
 /// The reconciliation block names real steps, and its verification call is
@@ -717,5 +876,39 @@ mod tests {
         );
         reject(json!({"verify": {"url": "https://x", "body": {}}}), "body");
         reject(json!({"idPath": "id"}), "idPath");
+    }
+
+    #[test]
+    fn accepts_crypto_steps() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../../../../packages/rule-schema/fixtures/golden_crypto.json"
+        ))
+        .unwrap();
+        let tpl = validate_template(&golden).expect("golden crypto fixture is valid");
+        let back = serde_json::to_value(&tpl).unwrap();
+        assert_eq!(back, golden, "crypto template must round-trip unchanged");
+        validate_template(&with_payload(json!({
+            "a": {"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id"}},
+            "b": {"x": [{"$crypto": {"op": "tokenize", "keyRef": "k.v-1", "format": "token", "$from": "id"}}]},
+            "c": {"$from": "id", "$steps": [{"fn": "builtin.trim"}, {"$crypto": {"op": "encrypt", "keyRef": "k"}}]},
+            "d": {"$literal": {"$crypto": "data, not a step"}}
+        })))
+        .expect("crypto nodes are valid");
+    }
+
+    #[test]
+    fn rejects_malformed_crypto_steps() {
+        for (node, needle) in [
+            (json!({"$crypto": {"op": "hash", "keyRef": "k", "$from": "id"}}), "payload"),
+            (json!({"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id", "extra": 1}}), "payload"),
+            (json!({"$crypto": {"op": "encrypt", "keyRef": "k", "$fromResponse": "main"}}), "payload"),
+            (json!({"$crypto": {"op": "encrypt", "keyRef": "k"}}), "payload"),
+            (json!({"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k"}}, {"fn": "builtin.trim"}]}), "last step"),
+            (json!({"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id"}}]}), "payload"),
+        ] {
+            let err = validate_template(&with_payload(json!({"x": node.clone()})))
+                .expect_err(&format!("{node} should be rejected"));
+            assert!(err.to_string().contains(needle), "{needle}: {err}");
+        }
     }
 }
