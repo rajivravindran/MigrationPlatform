@@ -32,6 +32,7 @@ func newDeliveryHarness(t *testing.T, tpl template.RuleTemplate, rows []connecto
 	h.env.SetTestTimeout(10 * time.Second)
 	stub := &stubActivities{tpl: tpl, rows: rows}
 	h.env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(h.env)
 	h.env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	h.env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	h.env.RegisterActivityWithOptions(stub.PublishProgress, activities.RegisterOptions("PublishProgress"))

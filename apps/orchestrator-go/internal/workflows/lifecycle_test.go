@@ -107,6 +107,7 @@ func lifecycleEnv(t *testing.T, ingest func(context.Context, activities.IngestIn
 		Destination: template.Destination{Type: "http", Method: "POST", URL: "http://x/y"},
 	}}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	env.RegisterActivityWithOptions(ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))

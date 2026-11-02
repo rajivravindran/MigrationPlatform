@@ -19,6 +19,7 @@ import (
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/lifecycle"
 	"github.com/migration-platform/orchestrator/internal/metrics"
+	"github.com/migration-platform/orchestrator/internal/priority"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 )
@@ -34,12 +35,19 @@ type StartBatchInput struct {
 	ETag          string    `json:"etag"`
 	Size          int64     `json:"size"`
 	ScheduledTime time.Time `json:"scheduledTime"`
+	// Priority is the package's band when the schedule, connector or
+	// filename rules decided it (BL-007); otherwise the archive's metadata
+	// or the default. Stage jobs inherit it. See StartWatchObjectJobInput.
+	Priority          *priority.Decision `json:"priority,omitempty"`
+	HasObjectMetadata bool               `json:"hasObjectMetadata,omitempty"`
 }
 
 type StartBatchOutput struct {
 	BatchID    int64  `json:"batchId"`
 	WorkflowID string `json:"workflowId"`
 	Created    bool   `json:"created"`
+	// Priority is the band the package was admitted with and why (BL-007).
+	Priority priority.Decision `json:"priority"`
 }
 
 // BatchWorkflowID is the legacy workflow id for an archive package, naming the
@@ -107,18 +115,30 @@ func (a *Activities) StartBatch(ctx context.Context, in StartBatchInput) (StartB
 		return StartBatchOutput{}, err
 	}
 
+	// The package's band is decided once, here (BL-007); stage jobs inherit it.
+	decision, err := decideIntakePriority(ctx, in.Priority, in.Bucket, in.Key, in.HasObjectMetadata)
+	if err != nil {
+		return StartBatchOutput{}, fmt.Errorf("decide priority: %w", err)
+	}
+
 	var batchID int64
 	existed := false
 	err = tx.QueryRow(ctx, `
-		INSERT INTO batches (org_id, schedule_id, connector_id, source_ref, status, temporal_workflow_id, started_at)
-		VALUES ($1, $2, $3, $4, 'pending'::batch_status, $5, now())
+		INSERT INTO batches (org_id, schedule_id, connector_id, source_ref, status, temporal_workflow_id, started_at,
+		                     priority, priority_source, priority_reason)
+		VALUES ($1, $2, $3, $4, 'pending'::batch_status, $5, now(), $6, $7, $8)
 		ON CONFLICT (temporal_workflow_id) DO NOTHING
 		RETURNING id`,
 		in.OrgID, nullIfZero(in.ScheduleID), nullIfZero(in.ConnectorID), srcJSON, workflowID,
+		int16(decision.Band), decision.Source, decision.Reason,
 	).Scan(&batchID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existed = true
-		err = tx.QueryRow(ctx, `SELECT id FROM batches WHERE temporal_workflow_id = $1`, workflowID).Scan(&batchID)
+		var band int16
+		var src, reason *string
+		err = tx.QueryRow(ctx, `SELECT id, priority, priority_source, priority_reason FROM batches WHERE temporal_workflow_id = $1`, workflowID).
+			Scan(&batchID, &band, &src, &reason)
+		decision = priority.Decision{Band: priority.Band(band), Source: deref(src), Reason: deref(reason)}
 	}
 	if err != nil {
 		return StartBatchOutput{}, fmt.Errorf("insert batch: %w", err)
@@ -136,7 +156,7 @@ func (a *Activities) StartBatch(ctx context.Context, in StartBatchInput) (StartB
 	if err = tx.Commit(ctx); err != nil {
 		return StartBatchOutput{}, err
 	}
-	return StartBatchOutput{BatchID: batchID, WorkflowID: workflowID, Created: !existed}, nil
+	return StartBatchOutput{BatchID: batchID, WorkflowID: workflowID, Created: !existed, Priority: decision}, nil
 }
 
 func nullIfZero(v int64) any {
@@ -817,9 +837,13 @@ func (a *Activities) StartBatchStageJob(ctx context.Context, in StartBatchStageJ
 	defer tx.Rollback(ctx)
 
 	var batchOrg int64
-	if err := tx.QueryRow(ctx, `SELECT org_id FROM batches WHERE id = $1`, in.BatchID).Scan(&batchOrg); err != nil {
+	var batchBand int16
+	if err := tx.QueryRow(ctx, `SELECT org_id, priority FROM batches WHERE id = $1`, in.BatchID).Scan(&batchOrg, &batchBand); err != nil {
 		return StartBatchStageJobOutput{}, fmt.Errorf("load batch %d: %w", in.BatchID, err)
 	}
+	// A stage runs at its package's band (BL-007).
+	decision := priority.Decision{Band: priority.Band(batchBand), Source: priority.SourcePackage,
+		Reason: fmt.Sprintf("inherited from package #%d (%s)", in.BatchID, priority.Band(batchBand))}
 	if batchOrg != in.OrgID || !strings.HasPrefix(in.Key, fmt.Sprintf("batches/%d/stages/", in.BatchID)) {
 		return StartBatchStageJobOutput{}, notAuthorized("stage object %s is not part of batch %d for org %d", in.Key, in.BatchID, in.OrgID)
 	}
@@ -850,12 +874,14 @@ func (a *Activities) StartBatchStageJob(ctx context.Context, in StartBatchStageJ
 	err = tx.QueryRow(ctx, `
 		INSERT INTO jobs (
 			org_id, rule_template_id, rule_template_version, schedule_id,
-			source_ref, status, temporal_workflow_id, started_at, batch_id, batch_stage_id
-		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7, $8)
+			source_ref, status, temporal_workflow_id, started_at, batch_id, batch_stage_id,
+			priority, priority_source, priority_reason
+		) VALUES ($1, $2, $3, $4, $5, 'pending'::job_status, $6, now(), $7, $8, $9, $10, $11)
 		ON CONFLICT (temporal_workflow_id) DO NOTHING
 		RETURNING id`,
 		in.OrgID, in.RuleTemplateID, in.RuleTemplateVersion, nullIfZero(in.ScheduleID),
 		srcJSON, workflowID, in.BatchID, in.StageRowID,
+		int16(decision.Band), decision.Source, decision.Reason,
 	).Scan(&jobID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		existed = true

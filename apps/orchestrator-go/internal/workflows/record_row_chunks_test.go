@@ -124,6 +124,7 @@ func TestRecordRowChunksHistory(t *testing.T) {
 		mw := worker.New(c, queue, worker.Options{Identity: fmt.Sprintf("worker-%d", w), DisableEagerActivities: true})
 		mw.RegisterWorkflow(MigrationWorkflow)
 		mw.RegisterActivityWithOptions(s.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+		registerAdmitAlways(mw)
 		mw.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 		mw.RegisterActivityWithOptions(s.Ingest, activities.RegisterOptions("Ingest"))
 		mw.RegisterActivityWithOptions(s.PublishProgress, activities.RegisterOptions("PublishProgress"))

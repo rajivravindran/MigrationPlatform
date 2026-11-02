@@ -116,7 +116,13 @@ func main() {
 		ChunkRowSlots:    cfg.RowChunkRowSlots,
 
 		AllowPrivateDestinations: cfg.AllowPrivateDestinations,
+		Admission: &activities.AdmissionConfig{
+			MaxRunning: cfg.AdmissionMaxRunning, FairShareEvery: cfg.AdmissionFairShareEvery,
+			PollInterval: cfg.AdmissionPollInterval,
+		},
 	}
+	logger.Info("intake admission", "maxRunning", cfg.AdmissionMaxRunning, "fairShareEvery", cfg.AdmissionFairShareEvery,
+		"pollInterval", cfg.AdmissionPollInterval, "note", "maxRunning 0 admits every job at once")
 	if cfg.RowChunks {
 		deps.Chunking = &activities.RowChunking{Enabled: true, MaxActiveChunks: cfg.RowChunksMaxActive}
 	}
@@ -163,6 +169,8 @@ func main() {
 	w.RegisterActivityWithOptions(acts.StageSftpObject, activities.RegisterOptions("StageSftpObject"))
 	w.RegisterActivityWithOptions(acts.AdvanceConnectorCursor, activities.RegisterOptions("AdvanceConnectorCursor"))
 	w.RegisterActivityWithOptions(acts.StartWatchObjectJob, activities.RegisterOptions("StartWatchObjectJob"))
+	w.RegisterActivityWithOptions(acts.LoadIntakePolicy, activities.RegisterOptions("LoadIntakePolicy"))
+	w.RegisterActivityWithOptions(acts.AdmitJob, activities.RegisterOptions("AdmitJob"))
 	w.RegisterActivityWithOptions(acts.MarkJobRunning, activities.RegisterOptions("MarkJobRunning"))
 	w.RegisterActivityWithOptions(acts.StartBatch, activities.RegisterOptions("StartBatch"))
 	w.RegisterActivityWithOptions(acts.MarkBatchRunning, activities.RegisterOptions("MarkBatchRunning"))

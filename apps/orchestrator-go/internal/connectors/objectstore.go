@@ -258,3 +258,31 @@ func CopyObject(ctx context.Context, bucket, srcKey, dstKey string) error {
 	)
 	return err
 }
+
+// ObjectMetadata returns an object's user metadata (the `x-amz-meta-*`
+// headers, keys as the store reports them) and its tags (BL-007 intake
+// priority). A missing tag set is not an error; an object that cannot be
+// stat'ed is.
+func ObjectMetadata(ctx context.Context, bucket, key string) (metadata map[string]string, tags map[string]string, err error) {
+	if s3Client == nil {
+		return nil, nil, errors.New("object store not configured (set MINIO_ENDPOINT on the orchestrator)")
+	}
+	info, err := s3Client.StatObject(ctx, bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("stat %s/%s: %w", bucket, key, err)
+	}
+	metadata = map[string]string{}
+	for k, v := range info.UserMetadata {
+		metadata[k] = v
+	}
+	tags = map[string]string{}
+	for k, v := range info.UserTags {
+		tags[k] = v
+	}
+	if t, err := s3Client.GetObjectTagging(ctx, bucket, key, minio.GetObjectTaggingOptions{}); err == nil && t != nil {
+		for k, v := range t.ToMap() {
+			tags[k] = v
+		}
+	}
+	return metadata, tags, nil
+}

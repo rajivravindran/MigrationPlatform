@@ -163,6 +163,11 @@ func runMigration(ctx workflow.Context, in MigrationWorkflowInput) (*MigrationWo
 	if err := requireLicensed(ctx); err != nil {
 		return nil, err
 	}
+	// Intake admission (BL-007): wait for a running-job slot, highest
+	// priority band first. Work already running is never preempted.
+	if err := awaitAdmission(ctx, in); err != nil {
+		return nil, err
+	}
 
 	var tplOut activities.LoadTemplateOutput
 	if err := workflow.ExecuteActivity(ctx, "LoadTemplate", activities.LoadTemplateInput{

@@ -52,6 +52,7 @@ func TestRecordParallelRowsHistory(t *testing.T) {
 	w := worker.New(c, queue, worker.Options{})
 	w.RegisterWorkflow(MigrationWorkflow)
 	w.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(w)
 	w.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	w.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	w.RegisterActivityWithOptions(call, activities.RegisterOptions("CallEndpoint"))
