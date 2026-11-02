@@ -337,8 +337,13 @@ def throughput_run(token: str, template_id: int, source_ref: Any, rows: int, ten
     first_seen = next((t for t, n in samples if n > 0), t0)
     dest_span = None
     if created:
+        import re
         from datetime import datetime
-        f = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()  # noqa: E731
+
+        def f(s: str) -> float:
+            # The fixture writes nanoseconds; Python 3.10 parses at most microseconds.
+            s = re.sub(r"(\.\d{6})\d+", r"\1", s.replace("Z", "+00:00"))
+            return datetime.fromisoformat(s).timestamp()
         dest_span = f(created[-1]) - f(created[0])
     execution = (job.get("totals_json") or {}).get("execution") or {}
     return {
@@ -1022,13 +1027,14 @@ def check_versions() -> dict:
     token = h.login("org-a")
     run = uid()
     tenant = f"p8-ver-{run}"
-    cols = ["external_id", "email", "name", "country"]
+    # A column only this template has, so the file matches it and nothing else.
+    cols = ["external_id", "email", "name", "country", f"crm_ref_{run}"]
     camp = api("POST", "/campaigns", token, {"name": f"P8 versions {run}"})
     s1 = simple_schema(f"p8-ver-{run}", "ver", tenant, cols)
     v1 = api("POST", "/rule-templates", token, {"name": f"P8 CRM customers {run}", "schema_json": s1,
                                                "template_key": f"p8ver{run}"})
     api("POST", f"/rule-templates/{v1['id']}/publish", token)
-    data = csv_bytes(cols, [[f"V-{run}-{i}", f"v{i}@x.test", f"name {i}", "pt"] for i in range(8)])
+    data = csv_bytes(cols, [[f"V-{run}-{i}", f"v{i}@x.test", f"name {i}", "pt", f"R{i}"] for i in range(8)])
     up = upload_bytes(token, f"crm-customers-{run}.csv", data, "text/csv")
     h.dest_reset()
     j1 = wait_job(token, start_job(token, v1["id"], up["source_ref"], campaign_id=camp["id"])["id"], 300)
@@ -1055,7 +1061,7 @@ def check_versions() -> dict:
     lid = next((t["id"] for t in listed.get("items", []) if t.get("template_key") == v1["template_key"]), None)
     c.add("the published list (Upload's template choices) returns the active v1", lid == v1["id"], {"listed": lid, "v1": v1["id"], "v2": v2["id"]})
     up2 = upload_bytes(token, f"crm-customers-next-{run}.csv",
-                       csv_bytes(cols, [[f"W-{run}-{i}", f"w{i}@x.test", f"w {i}", "pt"] for i in range(3)]), "text/csv")
+                       csv_bytes(cols, [[f"W-{run}-{i}", f"w{i}@x.test", f"w {i}", "pt", f"S{i}"] for i in range(3)]), "text/csv")
     match = api("POST", "/templates/match", token, {"source_ref": up2["source_ref"]})
     c.add("Upload auto-match picks the ACTIVE version (v1) after Make v1 active", match.get("best_template_id") == v1["id"],
           {"best_template_id": match.get("best_template_id"), "v1": v1["id"], "v2": v2["id"],
