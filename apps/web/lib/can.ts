@@ -26,6 +26,7 @@ export type Action =
   | "delete_connectors"
   | "manage_schedules"
   | "manage_settings"
+  | "manage_service_accounts"
   | "set_sla_targets"
   | "retry_notifications";
 
@@ -46,6 +47,7 @@ const ROLES: Record<Action, Me["role"][]> = {
   delete_connectors: ["admin"],
   manage_schedules: ["admin", "editor", "operator"],
   manage_settings: ["admin"],
+  manage_service_accounts: ["admin"],
   set_sla_targets: ["admin", "editor"],
   retry_notifications: ["admin", "operator"]
 };

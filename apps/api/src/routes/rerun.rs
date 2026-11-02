@@ -112,6 +112,13 @@ async fn rerun_job(
     }
     let binding =
         crate::admission::admit_template(&state.db, claims.org, template_id, None).await?;
+    crate::service_accounts::require_human_approval_for_live(
+        &state.db,
+        &claims,
+        template_id,
+        execution_mode,
+    )
+    .await?;
     let campaign =
         crate::routes::campaigns::admit_campaign(&state.db, claims.org, Some(original.campaign_id))
             .await?;

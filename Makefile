@@ -5,7 +5,7 @@ PROJECT := migration-platform
 HUB_IMAGE_PREFIX ?= rajivravindran
 IMAGE_TAG ?= demo
 
-.PHONY: harness-up harness-setup harness harness-ci harness-unit help up hub-up hub-pull hub-push demo-pack down logs ps build rebuild seed smoke test test-rust test-go test-py test-web test-schema lint fmt clean keys
+.PHONY: harness-up harness-setup harness harness-ci harness-unit help up hub-up hub-pull hub-push demo-pack down logs ps build rebuild seed smoke test test-rust test-go test-py test-web test-schema test-mcp test-rust-service-accounts lint fmt clean keys
 
 help:
 	@echo "Migration Platform — laptop developer targets"
@@ -120,7 +120,7 @@ smoke:
 	ROWS=$${ROWS:-100000} BASE_URL=$${BASE_URL:-http://localhost:8080} \
 	  k6 run tests/load/smoke-compose.js
 
-test: test-rust test-go test-py test-web test-schema
+test: test-rust test-go test-py test-web test-schema test-mcp
 
 test-rust:
 	cargo test --manifest-path apps/api/Cargo.toml
@@ -136,6 +136,15 @@ test-web:
 
 test-schema:
 	cd packages/rule-schema && npm ci && npm test && npm run build
+
+# MCP server (BL-009): typecheck, schema unit tests, and integration against a
+# stubbed API over in-memory, streamable HTTP and stdio transports.
+test-mcp:
+	cd apps/mcp-server && npm ci && npm run typecheck && npm test
+
+# Service-account / API-key route tests need Docker (testcontainers).
+test-rust-service-accounts:
+	cargo test --manifest-path apps/api/Cargo.toml --test service_accounts -- --ignored
 
 HARNESS_COMPOSE := docker compose -f infra/docker-compose.yml -f infra/docker-compose.harness.yml
 

@@ -190,6 +190,13 @@ async fn create_job(
         crate::admission::admit_template(&state.db, claims.org, req.rule_template_id, None)
             .await?
             .version;
+    crate::service_accounts::require_human_approval_for_live(
+        &state.db,
+        &claims,
+        req.rule_template_id,
+        execution_mode,
+    )
+    .await?;
     let campaign =
         crate::routes::campaigns::admit_campaign(&state.db, claims.org, req.campaign_id).await?;
 

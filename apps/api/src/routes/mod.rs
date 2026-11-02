@@ -28,6 +28,7 @@ pub mod rerun;
 pub mod row_corrections;
 pub mod schedules;
 pub mod secrets;
+pub mod service_accounts;
 pub mod specs;
 pub mod template_match;
 pub mod template_versions;

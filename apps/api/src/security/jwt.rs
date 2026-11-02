@@ -26,6 +26,17 @@ pub struct Claims {
     pub aud: String,
     pub iat: i64,
     pub exp: i64,
+    /// Set when the request was authenticated by a service-account API key
+    /// (BL-009): the key's id. Never present in a signed JWT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_id: Option<i64>,
+}
+
+impl Claims {
+    /// True when the caller is a signed-in person (a JWT), not an API key.
+    pub fn is_person(&self) -> bool {
+        self.api_key_id.is_none()
+    }
 }
 
 #[derive(Clone)]
@@ -67,6 +78,7 @@ impl JwtKeys {
             aud: self.audience.clone(),
             iat: now.timestamp(),
             exp: (now + Duration::hours(12)).timestamp(),
+            api_key_id: None,
         };
         encode(&Header::new(Algorithm::RS256), &claims, &self.encoding)
             .map_err(|e| ApiError::Internal(anyhow::anyhow!("jwt encode: {e}")))
