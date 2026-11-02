@@ -50,16 +50,13 @@ pub const SCOPES: &[(&str, &str)] = &[
     ("preflight:write", "Start preflight runs"),
     (
         "jobs:read",
-        "List jobs, rows, progress, results and the live view",
+        "List jobs, rows, progress, results, reconciliations and the live view",
     ),
     (
         "jobs:write",
         "Start, pause, resume, cancel, retry and re-run jobs",
     ),
-    (
-        "exceptions:read",
-        "List exceptions and reconciliation results",
-    ),
+    ("exceptions:read", "List exceptions and exception groups"),
     ("exceptions:write", "Assign, resolve and reopen exceptions"),
     ("batches:read", "List packages (batches) and plans"),
     ("batches:write", "Create packages and plans"),
@@ -186,16 +183,23 @@ pub fn required_scope(method: &str, path: &str) -> Option<&'static str> {
         "jobs" | "destinations" if first == "jobs" || seg.get(1) == Some(&"capacity") => {
             rw("jobs:read", "jobs:write")
         }
-        "exceptions" | "reconciliation" | "reconciliations" => {
-            rw("exceptions:read", "exceptions:write")
-        }
-        "batches" | "plans" => rw("batches:read", "batches:write"),
+        "exceptions" => rw("exceptions:read", "exceptions:write"),
+        "batches" | "plans" | "plan-runs" => rw("batches:read", "batches:write"),
         "schedules" => match seg.get(2).copied() {
             Some("trigger" | "pause" | "resume") if !read => Some("schedules:trigger"),
             _ => rw("schedules:read", "schedules:write"),
         },
         "mapping-suggestions" => Some("mapping_suggestions"),
-        "reports" | "activity" | "notifications" | "campaigns" if read => Some("reports:read"),
+        "reports"
+        | "activity"
+        | "notifications"
+        | "notification-events"
+        | "notification-deliveries"
+        | "campaigns"
+            if read =>
+        {
+            Some("reports:read")
+        }
         _ => Some("*"),
     }
 }
@@ -361,6 +365,19 @@ mod tests {
             Some("exceptions:read")
         );
         assert_eq!(required_scope("GET", "/batches"), Some("batches:read"));
+        assert_eq!(
+            required_scope("POST", "/plan-runs/4/cancel"),
+            Some("batches:write")
+        );
+        assert_eq!(
+            required_scope("GET", "/jobs/4/reconciliation"),
+            Some("jobs:read")
+        );
+        assert_eq!(
+            required_scope("GET", "/notification-events"),
+            Some("reports:read")
+        );
+        assert_eq!(required_scope("POST", "/notifications/x"), Some("*"));
         assert_eq!(
             required_scope("POST", "/mapping-suggestions"),
             Some("mapping_suggestions")

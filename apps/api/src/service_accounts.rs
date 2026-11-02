@@ -495,6 +495,55 @@ pub async fn revoke_key(
     Ok(key)
 }
 
+/// True when a person (not a service account) approved this template
+/// version for use: they published it or made it the active version
+/// (`rule_template publish` / `activate` in Activity), or activated a
+/// release that carried it (`release_activations`).
+pub async fn human_approved(db: &PgPool, org: i64, template_id: i64) -> ApiResult<bool> {
+    let approved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM audit_log a
+              JOIN users u ON u.id = CASE WHEN a.actor ~ '^[0-9]{1,18}$' THEN a.actor::bigint END
+             WHERE a.org_id = $1 AND a.entity = 'rule_template' AND a.entity_id = $2::text
+               AND a.action IN ('publish', 'activate') AND u.account_kind = 'person'
+         ) OR EXISTS (
+            SELECT 1 FROM release_activations ra
+              JOIN releases r ON r.id = ra.release_id
+              JOIN users u ON u.id = ra.activated_by
+             WHERE r.org_id = $1 AND u.account_kind = 'person'
+               AND ra.items->'templates' @> jsonb_build_array(jsonb_build_object('id', $2))
+         )",
+    )
+    .bind(org)
+    .bind(template_id)
+    .fetch_one(db)
+    .await?;
+    Ok(approved)
+}
+
+/// The agent rule (BL-009, docs/agents.md): a request authenticated by an
+/// API key may start a live (`standard`) execution only on a template
+/// version a person approved. Test executions are always allowed. People
+/// are not affected.
+pub async fn require_human_approval_for_live(
+    db: &PgPool,
+    claims: &crate::security::Claims,
+    template_id: i64,
+    execution_mode: &str,
+) -> ApiResult<()> {
+    if claims.is_person() || execution_mode != crate::row_corrections::EXECUTION_STANDARD {
+        return Ok(());
+    }
+    if human_approved(db, claims.org, template_id).await? {
+        return Ok(());
+    }
+    Err(ApiError::ForbiddenBecause(format!(
+        "an API key may start a live (standard) job only on a template version a person \
+         published or activated; template {template_id} was not. Run it with \
+         execution_mode \"test\", or ask a person to publish it"
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

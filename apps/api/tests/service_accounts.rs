@@ -488,3 +488,174 @@ async fn organizations_and_roles_are_isolated() {
         .iter()
         .any(|s| s["scope"] == "*"));
 }
+
+fn valid_template(key: &str) -> Value {
+    json!({
+        "id": key, "version": 1, "name": "Customers",
+        "source": {"type": "csv", "schema": [{"name": "email", "type": "string"}, {"name": "name", "type": "string"}]},
+        "preprocess": [],
+        "mapping": {"payload": {"email": {"$from": "email"}}},
+        "destination": {"type": "http", "method": "POST", "url": "https://example.test/v1/customers"}
+    })
+}
+
+#[tokio::test]
+#[ignore = "needs Docker (testcontainers) or TEST_DATABASE_URL"]
+async fn api_keys_start_live_jobs_only_on_human_approved_versions() {
+    let h = setup().await;
+    let account = create_account(&h, &h.a, "runner", "editor").await;
+    let issued = issue_key(
+        &h,
+        &h.a,
+        account["id"].as_i64().unwrap(),
+        &["files:write", "jobs:write", "templates:write"],
+        None,
+    )
+    .await;
+    // The key acts through the same harness helpers as a person.
+    let bot = Org {
+        id: h.a.id,
+        token: issued["key"].as_str().unwrap().to_string(),
+        template_id: h.a.template_id,
+    };
+    let up = h.upload(&bot, "customers.csv").await;
+    let source = json!({"source_id": up["source_id"]});
+
+    // The seeded version was published without a person's publish record.
+    let (status, body) = h
+        .call(
+            &bot,
+            "POST",
+            "/jobs",
+            Some(h.job_body(&bot, source.clone())),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("execution_mode"));
+    assert_eq!(h.job_count(&h.a).await, 0, "nothing was created");
+
+    // A test execution is allowed.
+    let mut test_body = h.job_body(&bot, source.clone());
+    test_body["execution_mode"] = json!("test");
+    let (status, job) = h.call(&bot, "POST", "/jobs", Some(test_body)).await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(job["execution_mode"], "test");
+
+    // A version the service account published itself is still not approved.
+    let (status, v2) = h
+        .call(
+            &bot,
+            "POST",
+            &format!("/rule-templates/{}/versions", h.a.template_id),
+            Some(json!({"name": "Customers", "schema_json": valid_template("rt_customers")})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v2}");
+    let v2_id = v2["id"].as_i64().unwrap();
+    let (status, _) = h
+        .call(
+            &bot,
+            "POST",
+            &format!("/rule-templates/{v2_id}/publish"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let live = json!({"rule_template_id": v2_id, "source_ref": source});
+    let (status, _) = h.call(&bot, "POST", "/jobs", Some(live.clone())).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "self-published is not human-approved"
+    );
+
+    // Once a person publishes it (again), the key may run it live.
+    let (status, _) = h
+        .call(
+            &h.a,
+            "POST",
+            &format!("/rule-templates/{v2_id}/publish"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, job) = h.call(&bot, "POST", "/jobs", Some(live)).await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    assert_eq!(job["execution_mode"], "standard");
+
+    // Re-running as live follows the same rule: the seeded version is refused.
+    assert_eq!(h.job_count(&h.a).await, 2);
+    let first: i64 = sqlx::query_scalar("SELECT min(id) FROM jobs WHERE org_id = $1")
+        .bind(h.a.id)
+        .fetch_one(&h.db)
+        .await
+        .unwrap();
+    let (status, body) = h
+        .call(
+            &bot,
+            "POST",
+            &format!("/jobs/{first}/rerun"),
+            Some(json!({"execution_mode": "standard"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // A person making a key-published version the active one approves it.
+    let mut v3_json = valid_template("rt_customers");
+    v3_json["name"] = json!("Customers v3");
+    let (status, v3) = h
+        .call(
+            &bot,
+            "POST",
+            &format!("/rule-templates/{}/versions", h.a.template_id),
+            Some(json!({"name": "Customers v3", "schema_json": v3_json})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v3}");
+    let v3_id = v3["id"].as_i64().unwrap();
+    let (status, _) = h
+        .call(
+            &bot,
+            "POST",
+            &format!("/rule-templates/{v3_id}/publish"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let live_v3 = json!({"rule_template_id": v3_id, "source_ref": {"source_id": up["source_id"]}});
+    let (status, _) = h.call(&bot, "POST", "/jobs", Some(live_v3.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Publishing the newest version made v3 active automatically, which is
+    // not a person's approval. A person rolls back to v2, then makes v3
+    // active again after reviewing it.
+    for (id, reason) in [
+        (v2_id, "roll back while reviewing v3"),
+        (v3_id, "reviewed the agent's test run"),
+    ] {
+        let (status, body) = h
+            .call(
+                &h.a,
+                "POST",
+                &format!("/rule-templates/{id}/activate"),
+                Some(json!({ "reason": reason })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, job) = h.call(&bot, "POST", "/jobs", Some(live_v3)).await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+
+    // People are not affected by the rule.
+    let (status, _) = h
+        .call(
+            &h.a,
+            "POST",
+            "/jobs",
+            Some(h.job_body(&h.a, json!({"source_id": up["source_id"]}))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
