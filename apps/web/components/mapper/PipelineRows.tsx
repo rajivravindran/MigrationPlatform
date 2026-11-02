@@ -8,6 +8,7 @@ import { Pager, usePageSize } from "@/components/layout";
 
 import { builtinFor } from "./builtins";
 import {
+  cryptoPlaceholder,
   display,
   missingSourceFields,
   sampleInput,
@@ -138,24 +139,32 @@ export function PipelineRows({ tpl, call, rows, record, previewRow, selection, c
                 {row.steps.map((s, j) => {
                   const v = stepValues(trace, j);
                   const kind = stepKind(s);
+                  // Crypto never runs in a preview: show what records will show.
+                  const shown = s.$crypto ? cryptoPlaceholder(s.$crypto) : null;
                   return (
                     <Fragment key={j}>
                       <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
                       <button
                         type="button"
-                        onClick={() => onSelectStep(row, j)}
+                        onClick={() => (row.kind === "body" ? onSelectStep(row, j) : onSelectRow(row))}
                         className={clsx(stepSurface(kind, selected && selection?.step === j), "w-[126px] shrink-0 px-2 py-1 min-[1400px]:w-[150px]")}
                       >
                         <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                           <StepTag kind={kind} />
                           <span className="truncate">{stepName(s, builtinName)}</span>
                         </span>
-                        <span
-                          className={clsx("block truncate font-mono text-[11px]", v.error ? "text-rose-700" : v.ran ? "text-emerald-700" : "text-slate-400")}
-                          title={v.error ? v.error : v.ran ? display(v.after) : undefined}
-                        >
-                          {v.error ? `error: ${v.error}` : v.ran ? display(v.after) : trace?.error ? "not run" : "…"}
-                        </span>
+                        {shown ? (
+                          <span className="block truncate font-mono text-[11px] text-amber-800" title="Runs only when the job sends the call">
+                            {shown}
+                          </span>
+                        ) : (
+                          <span
+                            className={clsx("block truncate font-mono text-[11px]", v.error ? "text-rose-700" : v.ran ? "text-emerald-700" : "text-slate-400")}
+                            title={v.error ? v.error : v.ran ? display(v.after) : undefined}
+                          >
+                            {v.error ? `error: ${v.error}` : v.ran ? display(v.after) : trace?.error ? "not run" : "…"}
+                          </span>
+                        )}
                       </button>
                     </Fragment>
                   );
@@ -201,6 +210,7 @@ export function PipelineRows({ tpl, call, rows, record, previewRow, selection, c
         ) : null}
         <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm border border-brand-200 bg-brand-50" aria-hidden />Built-in</span>
         <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm border border-violet-300 bg-violet-50" aria-hidden />Python</span>
+        <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-50" aria-hidden />Protect</span>
         <span className="ml-auto min-w-0 truncate text-right">{status}</span>
       </div>
     </>
