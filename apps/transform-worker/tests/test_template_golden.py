@@ -40,7 +40,8 @@ def test_golden_relationships_roundtrip():
     assert template.identity.entity == "subscription" and template.identity.onDuplicate == "fail"
     pipeline = template.steps[0].mapping.payload["billingCountry"]
     assert pipeline["$lookup"]["field"] == "receipt"
-    again = RuleTemplate.model_validate_json(template.model_dump_json(by_alias=True, exclude_none=True))
+    dumped = template.model_dump_json(by_alias=True, exclude_none=True)
+    again = RuleTemplate.model_validate_json(dumped)
     assert again == template
 
 
