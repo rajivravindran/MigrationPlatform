@@ -60,6 +60,10 @@ type CallEndpointInput struct {
 	// Quota is the destination's declared shared quota; nil uses the
 	// deployment default (see destination_quota.go).
 	Quota *QuotaRef `json:"quota,omitempty"`
+	// Crypto lists the request's $crypto values (BL-005): Payload, URL and
+	// Headers carry a marker for each; the activity resolves the key and
+	// computes the result (see crypto.go). Never a key or a decrypted value.
+	Crypto []template.CryptoSlot `json:"crypto,omitempty"`
 }
 
 // DestinationAuth references an organization secret; it never holds one.
@@ -127,6 +131,20 @@ func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (Ca
 // in the ledger: CallEndpoint uses its activity attempt, a row chunk
 // (chunk.go) one id per call attempt inside the chunk activity.
 func (a *Activities) callEndpoint(ctx context.Context, in CallEndpointInput, attemptID string) (CallEndpointOutput, error) {
+	// $crypto values are resolved before the ledger opens an attempt: a
+	// missing key or bad ciphertext fails the call with nothing sent.
+	send, scrub, err := a.applyCrypto(ctx, in)
+	if err != nil {
+		return CallEndpointOutput{Error: err.Error()}, err
+	}
+	out, err := a.callOperation(ctx, in, send, attemptID, scrub)
+	return scrub.output(out), scrub.err(err)
+}
+
+// callOperation is one attempt at one operation. in is the request as the
+// workflow rendered it (what the ledger identifies and hashes); send is the
+// request that goes on the wire (in with $crypto results substituted).
+func (a *Activities) callOperation(ctx context.Context, in, send CallEndpointInput, attemptID string, scrub *cryptoScrubber) (CallEndpointOutput, error) {
 	started := time.Now()
 	mode := in.DeliveryMode
 	if mode == "" {
@@ -165,6 +183,10 @@ func (a *Activities) callEndpoint(ctx context.Context, in CallEndpointInput, att
 	}
 	finish := func(f finishInput) error {
 		f.Op, f.AttemptID = op, attemptID
+		f.Error = scrub.text(f.Error)
+		if len(f.Receipt) > 0 {
+			f.Receipt = json.RawMessage(scrub.json(f.Receipt))
+		}
 		return a.finishWithRetry(ctx, f)
 	}
 
@@ -213,8 +235,9 @@ func (a *Activities) callEndpoint(ctx context.Context, in CallEndpointInput, att
 		}
 	}
 
-	res := a.send(ctx, in, authHeaders)
+	res := a.send(ctx, send, authHeaders)
 	res.scrub(authHeaders)
+	scrub.result(&res)
 	if res.err == nil && res.status == http.StatusUnauthorized && in.Auth.isOAuth2() {
 		// The token expired or was revoked early. A 401 is a refusal, so
 		// nothing was applied: refresh the token once and send once more.
@@ -238,8 +261,9 @@ func (a *Activities) callEndpoint(ctx context.Context, in CallEndpointInput, att
 			return out, err
 		}
 		authHeaders = fresh
-		res = a.send(ctx, in, authHeaders)
+		res = a.send(ctx, send, authHeaders)
 		res.scrub(authHeaders)
+		scrub.result(&res)
 	}
 	out := CallEndpointOutput{Status: res.status, Body: res.body, LatencyMs: time.Since(started).Milliseconds()}
 	switch {

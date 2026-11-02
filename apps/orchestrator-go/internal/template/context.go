@@ -19,6 +19,10 @@ type Context struct {
 	// steps for the Python tier. Off, a pipeline renders as its plain input,
 	// which is how workflows recorded before pipelines existed replay.
 	FieldSteps bool
+
+	// crypto collects the $crypto slots rendered for the current request
+	// (see crypto.go); TakeCrypto hands them over and clears them.
+	crypto []CryptoSlot
 }
 
 func NewContext(row map[string]any) *Context {

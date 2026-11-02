@@ -641,15 +641,29 @@ func executeStep(
 		return out, persistStep(status, requestURL, payload, respStatus, respBody, msg)
 	}
 
+	// $crypto values render as slots (BL-005): the request carries markers,
+	// CallEndpoint computes the results, and what is recorded here shows
+	// placeholders. Nothing below ever holds a key or a decrypted value.
+	rctx.TakeCrypto()
 	payload, err := renderStepPayload(ctx, jobID, step, rctx)
 	if err != nil {
+		rctx.TakeCrypto()
 		// Render failures are deterministic for the row: no retry budget spent.
 		return stop("failed", err.Error(), "", nil, 0, nil)
+	}
+	if err := rctx.SealCrypto(payload); err != nil {
+		return stop("failed", err.Error(), "", template.DisplayPayload(payload, rctx.TakeCrypto()), 0, nil)
 	}
 
 	rendered, err := template.RenderDestination(step.Destination, rctx)
 	if err != nil {
-		return stop("failed", err.Error(), "", payload, 0, nil)
+		return stop("failed", err.Error(), "", template.DisplayPayload(payload, rctx.TakeCrypto()), 0, nil)
+	}
+	slots := rctx.TakeCrypto()
+	recorded := template.DisplayPayload(payload, slots)
+	recordedURL := template.DisplayString(rendered.URL, slots)
+	if err := template.CheckCryptoMarkers(payload, rendered.URL, rendered.Headers, slots); err != nil {
+		return stop("failed", err.Error(), recordedURL, recorded, 0, nil)
 	}
 
 	in := activities.CallEndpointInput{
@@ -667,6 +681,7 @@ func executeStep(
 		DeliveryMode:      step.Destination.EffectiveDeliveryMode(),
 		Resend:            run.resend,
 		ConfirmNotApplied: run.confirmNotApplied,
+		Crypto:            slots,
 	}
 	if run.resend || run.confirmNotApplied {
 		in.DecisionGeneration = run.generation
@@ -676,7 +691,7 @@ func executeStep(
 		if d.Lookup != nil {
 			lookup, err := template.RenderLookup(*d.Lookup, rctx)
 			if err != nil {
-				return stop("failed", "delivery.lookup: "+err.Error(), rendered.URL, payload, 0, nil)
+				return stop("failed", "delivery.lookup: "+err.Error(), recordedURL, recorded, 0, nil)
 			}
 			in.Lookup = &activities.RenderedLookup{
 				Method: d.Lookup.Method, URL: lookup.URL, Headers: lookup.Headers, FoundPath: d.Lookup.FoundPath,
@@ -699,26 +714,26 @@ func executeStep(
 			msg = callErr.Error()
 		}
 		if effectMayExist(callErr) {
-			return stop("unresolved", msg, rendered.URL, payload, call.Status, call.Body)
+			return stop("unresolved", msg, recordedURL, recorded, call.Status, call.Body)
 		}
-		return stop("failed", msg, rendered.URL, payload, call.Status, call.Body)
+		return stop("failed", msg, recordedURL, recorded, call.Status, call.Body)
 	}
 	switch {
 	case call.Outcome == activities.CallUnresolved:
-		return stop("unresolved", call.Error, rendered.URL, payload, call.Status, call.Body)
+		return stop("unresolved", call.Error, recordedURL, recorded, call.Status, call.Body)
 	case !call.Succeeded:
 		msg := call.Error
 		if msg == "" {
 			msg = fmt.Sprintf("status %d", call.Status)
 		}
-		return stop("failed", msg, rendered.URL, payload, call.Status, call.Body)
+		return stop("failed", msg, recordedURL, recorded, call.Status, call.Body)
 	}
 
-	if err := persistStep("succeeded", rendered.URL, payload, call.Status, call.Body, ""); err != nil {
+	if err := persistStep("succeeded", recordedURL, recorded, call.Status, call.Body, ""); err != nil {
 		return out, err
 	}
 	rctx.AddResponse(step.Name, []byte(call.Body))
-	out.payload = payload
+	out.payload = recorded
 	out.response = call.Body
 	return out, nil
 }

@@ -62,7 +62,9 @@ type Activities struct {
 	sources   *sourceAuthorizer
 	ledger    operationLedger
 	secrets   secretResolver
-	jobOrgs   *jobOrgCache
+	// cryptoKeys reads organization data keys and the token vault ($crypto).
+	cryptoKeys cryptoKeyStore
+	jobOrgs    *jobOrgCache
 	// chunkFx overrides the side effects of ProcessRowChunk (tests).
 	chunkFx    chunkEffects
 	chunkSleep func(context.Context, time.Duration) error
@@ -75,12 +77,13 @@ type Activities struct {
 
 func NewActivities(d Deps) *Activities {
 	a := &Activities{
-		d:         d,
-		sftpSlots: make(chan struct{}, 8),
-		sources:   newSourceAuthorizer(d.DB, d.SecretsMasterKey),
-		ledger:    pgOperationLedger{db: d.DB},
-		secrets:   pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
-		jobOrgs:   newJobOrgCache(pgJobOrg(d.DB)),
+		d:          d,
+		sftpSlots:  make(chan struct{}, 8),
+		sources:    newSourceAuthorizer(d.DB, d.SecretsMasterKey),
+		ledger:     pgOperationLedger{db: d.DB},
+		secrets:    pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
+		cryptoKeys: pgCryptoStore{db: d.DB, masterKey: d.SecretsMasterKey},
+		jobOrgs:    newJobOrgCache(pgJobOrg(d.DB)),
 	}
 	if d.ChunkRowSlots > 0 {
 		a.rowSlots = make(chan struct{}, d.ChunkRowSlots)

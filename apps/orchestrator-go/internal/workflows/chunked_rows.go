@@ -87,10 +87,12 @@ func rowChunkPlan(ctx workflow.Context, tpl activities.LoadTemplateOutput, check
 }
 
 // chunkEligible reports whether every step of the template can be rendered
-// in Go (no $py payload expression).
+// in Go (no $py payload expression). Templates with $crypto values stay on
+// the per-row path, where every call is a CallEndpoint activity (BL-005);
+// none existed before $crypto, so no recorded run changes its plan.
 func chunkEligible(tpl template.RuleTemplate) bool {
 	for _, s := range tpl.ExecutionSteps() {
-		if containsPy(s.PayloadTemplate()) {
+		if containsPy(s.PayloadTemplate()) || template.StepHasCrypto(s) {
 			return false
 		}
 	}
