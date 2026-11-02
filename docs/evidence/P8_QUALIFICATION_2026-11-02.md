@@ -12,8 +12,9 @@ product owner").
 
 | Item | Value |
 |---|---|
-| Release candidate | branch `worktree-agent-a9501f627eaed5af8` = `plans-dependency-graph` at `b500545` (P8 hygiene merge) merged with this run's fixes; final checks on `2241651` + the evidence-only commits after it (no application code changed after `2241651`) |
+| Release candidate | branch `worktree-agent-a9501f627eaed5af8`: `plans-dependency-graph` at `b500545` (P8 hygiene merge) merged with this run's fixes in `2241651`, then three more fixes found on it: `fe81919` (DEF-029, orchestrator pool, Compose Postgres), `29be63d` (DEF-033, web CSS), `2b4a4da` (DEF-036, API upload limit). Application code is final at `2b4a4da`; later commits are evidence and docs only |
 | Started from | `80ea3c3` (integration commit); fixes committed as `401f486`, `8a8ce7d`, `7285506`, `e697fc5`, merged with `b500545` in `2241651` |
+| Which checks ran on which code | P8 checks a, b, d–k and `jobs-live` on `2241651`; throughput, harness CI (second run), P0 scenarios, continuations, k6 on `fe81919`; Playwright suite and the P8 UI spec on `29be63d`; backup/restore and the upgrade on `29be63d`; the DEF-036 upload and the demo data on `2b4a4da`. The later fixes touch only the pool size, `.sr-only` CSS and the upload body limit |
 | Machine | 12-core x86-64 laptop, 31 GiB RAM, Linux 5.15, Docker 27.3.1, Compose v2.29.7 |
 | Stack | `docker compose -f infra/docker-compose.yml -f infra/docker-compose.harness.yml`, project `mpp8` (`COMPOSE_PROJECT_NAME`, so the owner's own `migration-platform` volumes were not touched); images built from the tree above (`mpp8-api 7447437a6174`, `mpp8-orchestrator d000e17dee07`, `mpp8-web d50cdc44d3a1`, `mpp8-transform-worker 2b9e28fe426e`); Temporal `temporalio/auto-setup:1.25.2`, Postgres 16, MinIO `RELEASE.2024-10-13T13-34-11Z` |
 | Seed | `./scripts/seed.sh` then `python3 tests/harness/harness.py setup`, as the compose-smoke CI job |
