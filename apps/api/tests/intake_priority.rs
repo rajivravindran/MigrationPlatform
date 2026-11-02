@@ -373,3 +373,40 @@ async fn schedules_and_connectors_take_priority_settings() {
         .unwrap();
     assert_eq!(stored, None);
 }
+
+#[tokio::test]
+#[ignore] // requires docker
+async fn packages_report_their_band() {
+    let h = setup().await;
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO batches (org_id, source_ref, status, temporal_workflow_id, priority, priority_source, priority_reason)
+         VALUES ($1, '{}', 'running', 'batch-test', 0, 'connector', 'the connector sets P0 for everything it picks up')
+         RETURNING id",
+    )
+    .bind(h.a.id)
+    .fetch_one(&h.db)
+    .await
+    .unwrap();
+    let (s, b) = h.call(&h.a, "GET", &format!("/batches/{id}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let batch = if b.get("batch").is_some() {
+        &b["batch"]
+    } else {
+        &b
+    };
+    assert_eq!(batch["priority"], "P0");
+    assert_eq!(batch["priority_source"], "connector");
+    let (_, list) = h.call(&h.a, "GET", "/batches", None).await;
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items[0]["priority"], "P0");
+
+    let (s, err) = h
+        .call(
+            &h.a,
+            "POST",
+            "/batches",
+            Some(json!({"source_ref": {"source_id": 1}, "priority": "P9"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{err}");
+}
