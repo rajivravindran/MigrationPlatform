@@ -389,16 +389,20 @@ async fn get_version(
     ))
 }
 
+/// One stored module version, as `GET /python-modules/{name}/versions/{v}` shows it.
+#[derive(sqlx::FromRow)]
+struct VersionSourceRow {
+    source: String,
+    sha256: String,
+    functions: Value,
+    imports: Value,
+    filename: Option<String>,
+    created_at: DateTime<Utc>,
+    email: Option<String>,
+}
+
 async fn version_body(db: &PgPool, org: i64, name: &str, version: &str) -> ApiResult<Value> {
-    let row: Option<(
-        String,
-        String,
-        Value,
-        Value,
-        Option<String>,
-        DateTime<Utc>,
-        Option<String>,
-    )> = sqlx::query_as(
+    let row: Option<VersionSourceRow> = sqlx::query_as(
         "SELECT v.source, v.sha256, v.functions, v.imports, v.filename, v.created_at, u.email
                FROM python_module_versions v
                JOIN python_modules m ON m.id = v.module_id
@@ -410,7 +414,16 @@ async fn version_body(db: &PgPool, org: i64, name: &str, version: &str) -> ApiRe
     .bind(version)
     .fetch_optional(db)
     .await?;
-    let Some((source, sha256, functions, imports, filename, created_at, email)) = row else {
+    let Some(VersionSourceRow {
+        source,
+        sha256,
+        functions,
+        imports,
+        filename,
+        created_at,
+        email,
+    }) = row
+    else {
         return Err(ApiError::NotFound);
     };
     Ok(json!({

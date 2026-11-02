@@ -529,9 +529,9 @@ fn rank(
                 .filter(|t| !t.is_empty())
                 .unwrap_or("record")
                 .to_string();
-            if !xml_shapes.contains_key(&tag) {
-                let s = shape_with_tag(bytes, truncated, &tag);
-                xml_shapes.insert(tag, s);
+            if let std::collections::hash_map::Entry::Vacant(slot) = xml_shapes.entry(tag) {
+                let s = shape_with_tag(bytes, truncated, slot.key());
+                slot.insert(s);
             }
         }
     }

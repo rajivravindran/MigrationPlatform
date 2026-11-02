@@ -831,8 +831,8 @@ async fn match_ranks_templates_for_csv_json_xml_and_packages() {
         .workflow_starts()
         .await
         .into_iter()
-        .filter(|w| w["workflowType"] == "BatchWorkflow")
-        .last()
+        .rev()
+        .find(|w| w["workflowType"] == "BatchWorkflow")
         .unwrap();
     assert_eq!(start["input"]["filename"], "wave1.zip");
 

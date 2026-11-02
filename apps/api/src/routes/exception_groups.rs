@@ -728,7 +728,7 @@ async fn mark(
         _ => json!({"assignee_id": assignee}),
     };
     audit_bulk(
-        &mut *tx,
+        &mut tx,
         claims,
         action,
         &request_id.to_string(),
@@ -869,7 +869,7 @@ async fn retry(
         .await?;
         let keys: Vec<(i64, i64)> = queued.iter().map(|q| (q.0, q.1)).collect();
         audit_bulk(
-            &mut *tx,
+            &mut tx,
             claims,
             "retry",
             &request_id.to_string(),
