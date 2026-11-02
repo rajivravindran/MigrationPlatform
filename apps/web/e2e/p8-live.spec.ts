@@ -107,6 +107,12 @@ const ids: Record<string, number> = {};
 
 test.beforeAll(async () => {
   ctx = await apiCtx();
+  // Start from a plain fixture: an earlier harness scenario may have left
+  // OAuth2 or fault rules on (destination-oauth2 does).
+  const fixture = await request.newContext({ baseURL: process.env.HARNESS_DEST_ADMIN || "http://localhost:18099" });
+  await fixture.post("/_admin/reset");
+  await fixture.put("/_admin/config", { data: { idempotency: true, unique_business_key: false, idempotency_header: "Idempotency-Key" } });
+  await fixture.put("/_admin/faults", { data: [] });
   const csvCols = [`guest_${RUN}`, "email", "phone"];
   ids.csv = await publish(ctx, `p8ui_csv_${RUN}`, `P8 UI guests ${RUN}`, { type: "csv", schema: csvCols.map((n) => ({ name: n, type: "string" })), options: { header: true, delimiter: "," } }, csvCols, {
     mapping: { payload: { external_id: { $from: `guest_${RUN}` }, email: { $from: "email" }, phone: { $from: "phone" } } }
@@ -155,7 +161,7 @@ test("Upload a file: CSV, JSON and XML are matched to their template; a CSV job 
     .poll(async () => (await page.getByTestId("job-status").getAttribute("data-status"))?.trim(), { timeout: 180_000, intervals: [2000] })
     .toMatch(/succeeded/);
   // DEF-022: the band agrees with the final status without waiting for its next poll.
-  await expect(progress).toContainText(/400\s+of\s+400/, { timeout: 3_000 });
+  await expect(progress).toContainText(/400\s*of\s+400/, { timeout: 3_000 });
   await shot(page, "job-finished.png");
 });
 

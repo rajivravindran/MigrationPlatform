@@ -42,6 +42,11 @@ user.
 | DEF-026 | k6 smoke passes without running; `make smoke` runs a missing script; seed prints an unusable curl | S2 | fixed | 2026-11-02 |
 | DEF-027 | Executive overview scrolls 4 px at 1280×800 (screen-reader table not clipped) | S3 | fixed | 2026-11-02 |
 | DEF-028 | Playwright e2e suite fails on the current UI (ambiguous headings and links) | S2 | fixed | 2026-11-02 |
+| DEF-029 | Two orchestrator replicas exhaust Postgres connections; the job fails | S1 | fixed (Compose); open (Helm sizing) | 2026-11-02 |
+| DEF-030 | A transient database error marks rows failed and fails the whole job | S2 | open | 2026-11-02 |
+| DEF-031 | Adding orchestrator replicas does not make one job faster (~140 rows/s) | S2 | open | 2026-11-02 |
+| DEF-032 | Jobs status chip counts queued jobs as "Running" | S3 | open | 2026-11-02 |
+| DEF-033 | Settings → Notifications scrolls once there are several channels (screen-reader legend not clipped) | S3 | fixed | 2026-11-02 |
 
 ---
 
@@ -903,6 +908,15 @@ covered on the real ledger; acceptance 1 (100,000 rows on 1/2/4 pods up
 to the shared quota) and 4 (a 1,000,000-row history) have not been run on
 a live stack and remain for the P5 load test.
 
+**Live-stack measurement (P8, 2026-11-02).** One 20,000-row
+independent-rows job (quota 5,000/s, so the engine is the limit) on 1, 2
+and 4 Compose replicas: **140, 146 and 138 rows/s**; every row exactly
+once at the destination fixture; with 2 and 4 replicas the job's chunks ran
+on 2 and 4 workers. So one job now uses every backend instance and runs
+5–6× faster than the 25 rows/s found, but more instances do not make it
+faster: acceptance 1 is **not met** (DEF-031). Scaling first needed
+DEF-025 and DEF-029.
+
 ---
 
 ### DEF-013 — No UI to set destination authentication or store its token; OAuth2 not supported
@@ -1680,3 +1694,161 @@ schedule link.
 **Verification**
 
 `npx playwright test` on the live stack: every spec passes (P8 record).
+
+---
+
+### DEF-029 — Two orchestrator replicas exhaust Postgres connections; the job fails
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` for Compose; `open` for the Helm chart's bundled Postgres |
+| **Severity** | S1 (scaling out, the documented way to go faster, breaks a running job) |
+| **Found** | 2026-11-02, P8 check (c): `--scale orchestrator=2` and `=4` |
+| **Area** | `apps/orchestrator-go/internal/db/db.go`, `infra/docker-compose.yml`, `infra/k8s/helm/values.yaml` |
+
+**What happened**
+
+A 20,000-row job with 2 replicas failed after 14 s, and with 4 after 16 s:
+2,765 and 2,822 rows done, 24 and 12 rows failed ("open operation attempt:
+failed to connect … FATAL: sorry, too many clients already (SQLSTATE
+53300)"), 7 unresolved ("another attempt is sending this operation"), and
+the job failed with "persist row 3031 outcome: failed to connect …
+RowChunkFailed, retryable: false". The Compose Postgres (one server for the
+platform and Temporal, `max_connections` 100) had 41 platform and 42
+Temporal connections with one idle replica; each orchestrator replica opens
+up to 32 more (`db.NewPool` set `MaxConns = 32` unconditionally, ignoring
+`pool_max_conns` in `DATABASE_URL`). No records were sent twice (the rows
+that failed sent nothing).
+
+The Helm chart has the same arithmetic at its defaults (orchestrator 4 ×
+32 + API 3 × 16 = 176 > 100) and far more at the HPA maximums (40 and 20
+replicas).
+
+**Fix**
+
+- The orchestrator pool honours `pool_max_conns` in `DATABASE_URL`, then
+  `DB_MAX_CONNECTIONS` (1–1000), else 32 as before.
+- Compose runs Postgres with `max_connections=300` (room for
+  `--scale orchestrator=4`).
+- `docs/operations.md` "Database connections" gives the sizing rule; the
+  Helm values carry an OPEN note. The chart's Postgres is not changed here:
+  it needs sizing (or PgBouncer) tested on a cluster.
+
+**Verification**
+
+Go `TestPoolConfigSizesThePool`. Live stack: the same 20,000-row job on 1, 2
+and 4 replicas succeeded with every row exactly once (P8 check (c)).
+
+---
+
+### DEF-030 — A transient database error marks rows failed and fails the whole job
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (no duplicate or lost effect, but a short database outage fails a large job and leaves records to retry by hand) |
+| **Found** | 2026-11-02, P8 check (c), same runs as DEF-029 |
+| **Area** | `apps/orchestrator-go/internal/activities/chunk.go` (`runChunk`, `processChunkRow`), `call_endpoint.go` |
+
+**What happened**
+
+While Postgres refused new connections, a chunk row whose ledger attempt
+could not be opened was recorded as **failed** ("open operation attempt:
+failed to connect …"), although nothing had been sent and the cause was the
+platform's own database, not the record. When a row's outcome could not be
+written, the chunk returned a non-retryable `RowChunkFailed` and the whole
+20,000-row job failed after 2,800 rows. Rows whose attempt was in flight
+became unresolved (`OperationBusy`).
+
+**Expected**
+
+A database-unavailable error is retried (with backoff) like a destination
+outage, rows are not failed for it, and the job keeps running or pauses with
+a clear reason instead of failing.
+
+**Why open**
+
+Changing which chunk errors are retryable touches the ledger and the
+row-outcome contract (ADR 0003, `TestChunkStopsWhenAnOutcomeCannotBeRecorded`)
+and needs its own fault-injection tests. Mitigation: size connections
+(DEF-029); retry the failed rows (`retry-failed`).
+
+---
+
+### DEF-031 — Adding orchestrator replicas does not make one job faster
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S2 (DEF-012 acceptance 1 not met; one job is capped near 140 rows/s on this machine) |
+| **Found** | 2026-11-02, P8 check (c) |
+| **Area** | per-row outcome writes (`job_rows` trigger updating the job's `jobs` row, migration 0027), Postgres commit latency |
+
+**What happened**
+
+One 20,000-row independent-rows job, destination quota 5,000/s: **140.2,
+146.3 and 138.2 rows/s** (wall clock) on 1, 2 and 4 replicas; chunks ran on
+1, 2 and 4 workers. The DEF-009 evidence already named the cause: every
+row's outcome commit updates the job's single `jobs` row through the
+`job_rows` trigger (live totals), so commits of one job serialise however
+many workers send.
+
+**Why open**
+
+Removing that serialisation (batched or sharded live counters) changes the
+live-progress design (DEF-008) and the outcome-revision fence; it is the P5
+load-test work. Several jobs in parallel do use several replicas.
+
+---
+
+### DEF-032 — Jobs status chip counts queued jobs as "Running"
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S3 (wording; the queue itself is shown correctly) |
+| **Found** | 2026-11-02, P8 check (i), `jobs-waiting-to-start.png` |
+| **Area** | `apps/api/src/routes/jobs.rs` (status counts), `apps/web/app/jobs/page.tsx` |
+
+**What happened**
+
+With `ADMISSION_MAX_RUNNING=1`, one job running and six waiting, Running now
+said "1 in parallel · 6 waiting" but the All jobs chip said **Running 7**:
+the count adds `pending` jobs, and queued jobs are `pending`. The
+destination capacity bar likewise said "shared by 7 jobs".
+
+**Expected**
+
+A Queued chip (or Running excluding `queue_state = 'queued'`), and capacity
+shares only for jobs that run.
+
+---
+
+### DEF-033 — Settings → Notifications scrolls once there are several channels
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (product owner UI rule 3) |
+| **Found** | 2026-11-02, P8 layout check after the notifications check had added channels |
+| **Area** | `apps/web/app/globals.css` (all `sr-only` content) |
+
+**What happened**
+
+With four webhook channels the page was 973 px tall at 1440×900 and
+1280×800. The channel list scrolls inside its panel, but the last channel's
+`<legend className="sr-only">` (absolutely positioned, with no positioned
+ancestor inside the scrolling list) escaped the panel's clipping and
+lengthened the document — the same mechanism as DEF-027, which had been
+fixed only where it was seen.
+
+**Fix**
+
+`.sr-only` is `position: fixed` application-wide (fixed boxes never add to
+the document's scroll height; `focus:not-sr-only` still shows the skip link
+on focus). Covers the 24 `sr-only` uses, not only these two.
+
+**Verification**
+
+P8 layout spec on the live stack with the channels present: every page of
+every workspace fits at 1440×900 and 1280×800 in both themes.
