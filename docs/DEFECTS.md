@@ -31,6 +31,17 @@ user.
 | DEF-015 | Audit trail is recorded but cannot be viewed, shows no changes, and has gaps | S2 | fixed | 2026-11-02 |
 | DEF-016 | No way to choose an older template version, set it active, or re-run a job | S2 | fixed | 2026-11-02 |
 | DEF-017 | Field pipelines were skipped when rows ran in chunks | S1 | fixed | 2026-11-02 |
+| DEF-018 | Administrator sidebar "Credentials" opens a page that does not exist (404) | S2 | fixed | 2026-11-02 |
+| DEF-019 | Harness CI scenario set fails: totals check rejects the live-progress fields added by WS5/R10 | S2 | fixed | 2026-11-02 |
+| DEF-020 | Upload auto-match ignores the active template version (runs v2 after "Make v1 active") | S2 | fixed | 2026-11-02 |
+| DEF-021 | Releases page needs page scrolling at 1440×900 and 1280×800 | S3 | fixed | 2026-11-02 |
+| DEF-022 | Job page shows "Succeeded" next to a stale "345 of 400 · 86%" band | S3 | fixed | 2026-11-02 |
+| DEF-023 | Row chunks are cancelled and retried while waiting for destination quota; throughput collapses | S1 | fixed | 2026-11-02 |
+| DEF-024 | Upload dialog rewrites a version 2 package as version 1, dropping its prerequisites | S1 | fixed | 2026-11-02 |
+| DEF-025 | `docker compose up --scale orchestrator=N` fails: fixed host port | S2 | fixed | 2026-11-02 |
+| DEF-026 | k6 smoke passes without running; `make smoke` runs a missing script; seed prints an unusable curl | S2 | fixed | 2026-11-02 |
+| DEF-027 | Executive overview scrolls 4 px at 1280×800 (screen-reader table not clipped) | S3 | fixed | 2026-11-02 |
+| DEF-028 | Playwright e2e suite fails on the current UI (ambiguous headings and links) | S2 | fixed | 2026-11-02 |
 
 ---
 
@@ -1299,3 +1310,373 @@ recorded before the change replay unchanged. Verified by
 
 Pipeline templates do not get chunk throughput yet. Evaluating pipelines for
 a whole chunk on the Python tier is the follow-up.
+
+**Live-stack verification (P8, 2026-11-02):** a 60-row template with
+built-in, inline Python and imported Python library steps ran with row chunks
+on (the default); the job reported `execution.mode: workflow` and every value
+reached the destination fixture transformed (trim, title, upper case, join,
+Python, library `normalize_phone` / `initials`, `date_format`). See
+[P8 qualification](evidence/P8_QUALIFICATION_2026-11-02.md), check (b).
+
+---
+
+### DEF-018 — Administrator sidebar "Credentials" opens a page that does not exist
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (a primary admin navigation item is a 404) |
+| **Found** | 2026-11-02, P8 layout check in a real browser (`apps/web/e2e/layout.spec.ts`) |
+| **Area** | `apps/web/lib/workspace.tsx` (`navFor("admin")`), `components/mapper/SettingsPanel.tsx` |
+
+**What happened**
+
+The Administrator sidebar's **Credentials** item and the designer's
+**Manage credentials** link pointed at `/settings/credentials`. No such page
+exists (the page is `/settings/destination-credentials`), so both opened
+Next's "This page could not be found" (HTTP 404). The 404 page also scrolled.
+
+**Fix**
+
+The sidebar definitions moved to `apps/web/lib/nav.ts` (plain TypeScript,
+re-exported by `workspace.tsx`); Credentials and Manage credentials link to
+`/settings/destination-credentials` (`DESTINATION_CREDENTIALS_HREF`), which
+also stays highlighted as Credentials, not Settings.
+
+**Verification**
+
+`apps/web/lib/nav.test.ts` (`npm test`): every sidebar link of every
+workspace has an `app/<href>/page.tsx`, and the admin Credentials item opens
+destination credentials. The P8 layout spec opens every sidebar link of every
+workspace in Chromium and fails on a not-found page; it passes after the fix.
+
+---
+
+### DEF-019 — Harness CI scenario set fails: totals check rejects live-progress fields
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the compose-smoke CI gate is red on every run) |
+| **Found** | 2026-11-02, P8 `make harness-ci` on the integrated stack |
+| **Area** | `tests/harness/harness.py` (`ingest-failure`, `terminated-workflow`, `batch-lifecycle-live`) |
+
+**What happened**
+
+`make harness-ci` (the scenario set the compose-smoke job runs) passed 11 of
+13: `ingest-failure` and `terminated-workflow` failed "job totals agree with
+persisted rows". The counters agreed (for example processed 3, failed 0,
+unresolved 0, total 3), but the check compared the whole `totals_json` for
+equality, and since WS5 (DEF-008/009) and R10 it also carries `expected`,
+`execution` and `blocked`. Nothing merged since 22 Oct had run the harness,
+so CI would have failed on the next push.
+
+**Fix**
+
+`totals_agree()` compares only the outcome counters (`processed`, `failed`,
+`unresolved`, `total`) and, when the job reports blocked rows or the rows
+include any, `blocked`. Used by the three scenarios that compared totals.
+
+**Verification**
+
+`tests/harness/test_reconcile.py` `TotalsAgreeTest` (progress fields ignored,
+a wrong counter still fails, a stale `blocked` count fails); the two
+scenarios pass on the live stack (`make harness-ci`: 13/13).
+
+---
+
+### DEF-020 — Upload auto-match ignores the active template version
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (a rollback does not apply to uploads; the job silently runs the newer version) |
+| **Found** | 2026-11-02, P8 check (e) on the live stack |
+| **Area** | `apps/api/src/routes/template_match.rs` (`candidate_templates`) |
+
+**What happened**
+
+With v1 and v2 of a template published and **Make v1 active** done,
+`GET /rule-templates?published=true` correctly listed v1 (DEF-016), but
+`POST /templates/match` ranked and preselected v2 (`best_template_id` = v2),
+because its candidate query still took the latest published version. The
+Upload dialog preselects `best_template_id`, so the next upload started on
+v2 — the version the designer had just rolled back from (DEF-016
+acceptance 1). Package files were suggested v2 the same way.
+
+**Fix**
+
+`candidate_templates` takes each template's active version
+(`template_active_versions`), else its latest published version: the same
+rule as the published list.
+
+**Verification**
+
+Route test `match_offers_the_active_version_not_the_latest`
+(`cargo test --test jobs_ui -- --ignored`): v2 offered while active; after
+`POST /rule-templates/{v1}/activate` the match and the published list agree
+on v1, v2 is not offered, and a package file is suggested v1. Live stack:
+check (e) passes (auto-match picks v1 after Make v1 active).
+
+---
+
+### DEF-021 — Releases page needs page scrolling
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (product owner UI rule 3: no page scrolling) |
+| **Found** | 2026-11-02, P8 layout check (designer and administrator workspaces) |
+| **Area** | `apps/web/app/releases/page.tsx` |
+
+**What happened**
+
+`/releases` stacked Export, Import, Bindings, History and Exports cards in
+one column: the document was 1,422–1,442 px tall at 1440×900 (light and dark)
+and scrolled at 1280×800. Every other sidebar page fitted.
+
+**Fix**
+
+The page uses the `FitPage` / `Panel` frame with tabs (Releases, Export and
+import, Bindings, Exports); each tab scrolls inside its panel.
+
+**Verification**
+
+P8 layout spec: `/releases` fits at 1440×900 and 1280×800 in both themes;
+`npx tsc --noEmit`, `npm run lint`, `npm run build`.
+
+---
+
+### DEF-022 — Job page shows "Succeeded" next to a stale progress band
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (momentary, but contradicts itself in front of the operator) |
+| **Found** | 2026-11-02, P8 check (a) screenshot of a 400-row job |
+| **Area** | `apps/web/app/jobs/[id]/page.tsx` |
+
+**What happened**
+
+The status chip (`GET /jobs/{id}`) and the progress band
+(`GET /jobs/{id}/progress`) poll separately every 5 s. When the job finished
+between the two polls the page showed **Succeeded** beside "345 of 400
+records · 86.3%", 55 remaining and "measuring" for up to 5 s.
+
+**Fix**
+
+When the job's status changes, the page refetches progress, records, latest
+failures and activity at once.
+
+**Verification**
+
+`apps/web/e2e/p8-live.spec.ts` (live stack, `P8_LIVE=1`): once the status is
+succeeded the band reads "400 of 400" within 3 s.
+
+---
+
+### DEF-023 — Row chunks are cancelled and retried while waiting for destination quota
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S1 (throughput collapses exactly when a job reaches its destination limit, the normal case for DEF-009/012) |
+| **Found** | 2026-11-02, P8 check (a): three jobs sharing a 30 rows/s quota |
+| **Area** | `apps/orchestrator-go/internal/activities/destination_quota.go`, `chunk.go` |
+
+**What happened**
+
+Three 1,500-row independent-row jobs sharing one 30 rows/s destination quota
+should take about 150 s. They took 202 s, and after the first minute their
+rates fell to 0.0, 0.18 and 2.7 rows/s. Temporal showed every
+`ProcessRowChunk` on attempt 7–8 with `activity Heartbeat timeout`, and the
+worker logged `RecordActivityHeartbeat with error … context canceled`,
+`row chunk stopped … canceled` and `unable to mark activity as canceled
+without activity being request canceled first`. A 400-row probe at 5 rows/s
+showed the server's last heartbeat frozen one second after each attempt
+started.
+
+Cause: while a row waits for quota, the quota wait calls
+`activity.RecordHeartbeat` with the **row's** per-attempt context. The SDK
+batches heartbeats and flushes the last one later with the context it was
+given; by then the row had finished and cancelled that context, the flush
+failed, and the SDK treats a failed heartbeat as a lost activity and
+**cancels the whole chunk locally**. The chunk stopped, the server timed it
+out 10 s later and retried it with growing backoff (up to a minute). Rows were
+never sent twice (the ledger replays), but throughput and ETA collapsed and
+the log filled with errors.
+
+**Fix**
+
+Rows of a chunk run on a context marked as the chunk's
+(`withChunkHeartbeat`); the quota wait then leaves heartbeats to the chunk's
+own ticker, which uses the activity's context (`quotaWaitHeartbeat`).
+Per-row `CallEndpoint` activities still heartbeat while they wait.
+
+**Verification**
+
+Go `TestQuotaWaitHeartbeatsOnlyOutsideRowChunks`,
+`TestChunkRowsLeaveHeartbeatsToTheChunk` and the existing chunk and
+`CallEndpoint` tests. Live stack: the 400-row probe at 5 rows/s ran its chunk
+in one attempt with no heartbeat errors; the three-job run is in the P8
+record, check (a).
+
+---
+
+### DEF-024 — Upload dialog rewrites a version 2 package as version 1, dropping its prerequisites
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S1 (P4 gating silently bypassed through the UI) |
+| **Found** | 2026-11-02, P8 check (f) on the live stack |
+| **Area** | `apps/api/src/routes/template_match.rs` (`repack_package`) |
+
+**What happened**
+
+The Upload dialog always sends the operator's per-file template choices
+(`POST /batches` with `stages`). The API kept the original archive only for
+an unchanged **v1** manifest; any v2 package was rewritten into a `.zip`
+with a v1 manifest. That dropped every file's pinned template version and
+checksum and its `requires` / `provides`: a package that needs customers
+from an earlier package ran at once with no prerequisite gate
+(`manifest_version: 1`, `requires: []`), and a provider package recorded no
+completion for later packages. Submitted through the API without `stages`,
+the same package was gated correctly.
+
+**Fix**
+
+For a v2 manifest the original archive runs when the choices are exactly its
+files with the templates it names (in any order: v2 runs by its graph);
+other choices are refused with `400` ("this package has a version 2
+manifest …") instead of a rewrite that would lose the pins.
+
+**Verification**
+
+Route test `v2_package_from_the_upload_dialog_keeps_its_manifest`
+(`cargo test --test jobs_ui -- --ignored`). Live stack, check (f): the same
+package submitted the dialog's way keeps `manifest_version: 2`, its
+requirement and the claim on the earlier package's completion.
+
+---
+
+### DEF-025 — `docker compose up --scale orchestrator=N` fails
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the documented way to add workers on Compose does not work) |
+| **Found** | 2026-11-02, P8 check (c) |
+| **Area** | `infra/docker-compose.yml` (orchestrator `ports`) |
+
+**What happened**
+
+The orchestrator published its metrics on the fixed host port 9465. A second
+replica failed to start: `Bind for 0.0.0.0:9465 failed: port is already
+allocated`, so one job could not be spread over several Compose workers
+(DEF-012).
+
+**Fix**
+
+The orchestrator publishes a host port range, `9470-9479:9464`: each replica
+gets the next free port (`docker compose ps` shows which). Prometheus scrapes
+`orchestrator:9464` on the compose network and is unaffected.
+
+**Verification**
+
+`docker compose … up -d --scale orchestrator=4` starts four replicas
+(9470–9473); the P8 throughput runs used 1, 2 and 4.
+
+---
+
+### DEF-026 — k6 smoke passes without running; `make smoke` runs a missing script
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the CI smoke step gave false assurance) |
+| **Found** | 2026-11-02, P8 k6 smoke run as in the compose-smoke job |
+| **Area** | `tests/load/smoke_laptop.js`, `.github/workflows/ci.yml`, `Makefile`, `scripts/seed.sh` |
+
+**What happened**
+
+- `smoke_laptop.js` called `open()` inside the default function. k6 allows
+  `open()` only in the init stage, so the iteration threw before any request
+  or check; with zero checks the `checks: rate==1.0` threshold passed and k6
+  exited 0. The CI step has never tested anything.
+- Once it ran, it used the seed template, which posts to the external
+  `httpbin.org`: 256 of 1,000 rows in 2.5 minutes, far over the 120 s limit.
+- `make smoke` ran `tests/load/smoke-compose.js`, which does not exist.
+- `scripts/seed.sh` printed `source_ref` as a Python dict, so the curl example
+  it prints was not valid JSON.
+
+**Fix**
+
+The CSV is opened in the init stage; a `smoke_jobs_checked: count>=1`
+threshold fails a run that never reached its checks; the wait is recorded in
+milliseconds. With `DEST_URL` the script creates an independent-rows template
+for the generated CSV that posts to that URL; CI and `make smoke` use the
+harness destination fixture. The seed prints JSON.
+
+**Verification**
+
+Live stack: 1,000 rows, 7/7 checks, job succeeded in 32 s, k6 exit 0; with
+the old script the same run printed `GoError: the "open" function is only
+available in the init stage` and exited 0.
+
+---
+
+### DEF-027 — Executive overview scrolls 4 px at 1280×800
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S3 (product owner UI rule 3, Executive workspace) |
+| **Found** | 2026-11-02, P8 layout check once the installation had a week of committed rows |
+| **Area** | `apps/web/app/page.tsx` (`TrendBars`) |
+
+**What happened**
+
+At 1280×800 the Executive overview's document was 804 px tall in both
+themes. The layout check's overflow report named the last two cells of the
+screen-reader table behind "Records migrated per day" ("Today", "12816").
+The table carried `sr-only` itself; Chromium does not clip a table's rows
+with the table's `overflow: hidden`, so the rows hung 4 px below the window.
+
+**Fix**
+
+The table sits inside an `sr-only` `<div>`, which clips it.
+
+**Verification**
+
+P8 layout spec (which now names the elements that end below the window when
+a page scrolls): Executive at 1280×800 and 1440×900, light and dark, fits.
+
+---
+
+### DEF-028 — Playwright e2e suite fails on the current UI
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` |
+| **Severity** | S2 (the compose-smoke CI job runs this suite) |
+| **Found** | 2026-11-02, P8 `npx playwright test` against the live stack |
+| **Area** | `apps/web/e2e/login.spec.ts`, `template.spec.ts`, `schedule.spec.ts` |
+
+**What happened**
+
+Three of the five existing specs failed with Playwright strict-mode
+violations: `getByRole("heading", { name: /templates/i })` matched both the
+page title "Templates" and the panel title "47 templates", and
+`getByRole("link", { name: /new schedule/i })` matched the header button and
+the empty-state link. The UI redesign (WS1) added the second elements; the
+suite had not run since.
+
+**Fix**
+
+The specs look for the level-1 heading by its exact name and the first New
+schedule link.
+
+**Verification**
+
+`npx playwright test` on the live stack: every spec passes (P8 record).
