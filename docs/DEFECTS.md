@@ -47,6 +47,8 @@ user.
 | DEF-031 | Adding orchestrator replicas does not make one job faster (~140 rows/s) | S2 | open | 2026-11-02 |
 | DEF-032 | Jobs status chip counts queued jobs as "Running" | S3 | open | 2026-11-02 |
 | DEF-033 | Settings → Notifications scrolls once there are several channels (screen-reader legend not clipped) | S3 | fixed | 2026-11-02 |
+| DEF-034 | Restore runbook: the database swap is refused while the Postgres exporter is connected; object storage and Compose not covered | S3 | fixed | 2026-11-02 |
+| DEF-035 | A finished job from before the upgrade says "total not known yet" | S3 | open | 2026-11-02 |
 
 ---
 
@@ -1389,7 +1391,15 @@ so CI would have failed on the next push.
 
 `totals_agree()` compares only the outcome counters (`processed`, `failed`,
 `unresolved`, `total`) and, when the job reports blocked rows or the rows
-include any, `blocked`. Used by the three scenarios that compared totals.
+include any, `blocked`. Used by the three scenarios that compared totals;
+`two-schedules-redelivery` and `long-chain` compare `totals_counters()` the
+same way (they failed the same check outside the CI set).
+
+`continue-as-new` and `long-chain` assert that a job continues as new: with
+row chunks (the default since WS5) a 1,250-row or 260-row job records one
+activity per chunk and never needs to (the long-chain probe used 104 history
+events). They exercise the per-row workflow path and are run with the
+orchestrator's `ROW_CHUNKS=off` (tests/harness/README.md).
 
 **Verification**
 
@@ -1852,3 +1862,56 @@ on focus). Covers the 24 `sr-only` uses, not only these two.
 
 P8 layout spec on the live stack with the channels present: every page of
 every workspace fits at 1440×900 and 1280×800 in both themes.
+
+---
+
+### DEF-034 — Restore runbook: swap refused while the exporter is connected; storage and Compose not covered
+
+| Field | Value |
+|-------|--------|
+| **Status** | `fixed` (documentation) |
+| **Severity** | S3 (the procedure stops halfway in a real restore) |
+| **Found** | 2026-11-02, P8 backup and restore following `docs/runbooks/restore.md` |
+| **Area** | `docs/runbooks/restore.md` |
+
+**What happened**
+
+Step 5's `ALTER DATABASE migration RENAME TO migration_old` failed with
+"database "migration" is being accessed by other users": step 3 stops the
+app, but the Postgres exporter keeps a session on `migration`. The runbook
+also restores only the platform database (uploads, results and exports in
+object storage, and Temporal's own databases, are not mentioned), and it is
+written for Kubernetes only, while Compose has no backup job at all.
+
+**Fix**
+
+Step 5 lists the sessions to stop first; a paragraph says what the dump
+does not contain and what a restore onto empty object storage loses; a
+Compose section gives the equivalent of every step, as exercised.
+
+**Verification**
+
+The P8 restore (section 5 of the qualification record) followed the
+corrected steps end to end.
+
+---
+
+### DEF-035 — A finished job from before the upgrade says "total not known yet"
+
+| Field | Value |
+|-------|--------|
+| **Status** | `open` |
+| **Severity** | S3 (wording on old jobs only) |
+| **Found** | 2026-11-02, P8 upgrade check (`upgrade-old-job.png`) |
+| **Area** | `apps/api/src/routes/jobs_live.rs` (`expected`), job page progress band |
+
+**What happened**
+
+Jobs that finished on `1cb02cf` have no `expected_rows`; after the upgrade
+their page reads "20 records processed · total not known yet" and Remaining
+"—", although the job is finished and its total (20) is in `totals_json`.
+
+**Expected**
+
+For a finished job without a counted total, use the final `total` ("20 of
+20 · 100 %").

@@ -74,9 +74,22 @@ psql -d migration_restore -c "SELECT count(*) FROM job_rows;"
 psql -d migration_restore -c "SELECT max(created_at) FROM jobs;"
 
 # swap (require downtime window)
+# The rename is refused while any session uses `migration` ("database is
+# being accessed by other users"): besides the app, a Postgres exporter or an
+# open psql holds one. List them and stop them first:
+psql -d postgres -c "SELECT application_name, client_addr FROM pg_stat_activity WHERE datname = 'migration';"
 psql -d postgres -c "ALTER DATABASE migration RENAME TO migration_old;"
 psql -d postgres -c "ALTER DATABASE migration_restore RENAME TO migration;"
 ```
+
+The dump holds the platform database only. Uploaded files, results and
+exports live in object storage (`MINIO_BUCKET`, `migration-results`), and
+Temporal keeps its own databases (`temporal`, `temporal_visibility`): back
+them up on their own schedule (for example `mc mirror` of the buckets). A
+restore onto empty object storage keeps every job, template and its sealed
+reconciliation evidence (built from the database), but results downloads,
+row source re-reads and Run again of earlier files fail until the objects
+are back.
 
 ### 6. Re-run migrations
 
@@ -128,3 +141,19 @@ done < enabled-schedules-org-$ORG.txt
 - Archive the runbook timings.
 - File a retro ticket with cause, remediation, prevention.
 - Drop `migration_old` after 72h if everything is healthy.
+
+## Docker Compose installations
+
+Compose has no backup CronJob. The same steps, as exercised in the P8
+qualification (`docs/evidence/P8_QUALIFICATION_2026-11-02.md`, section 5),
+with `DC="docker compose -f infra/docker-compose.yml"`:
+
+| Step | Compose equivalent |
+|---|---|
+| Backup | `$DC exec -T postgres pg_dump -U postgres --format=custom -f /tmp/migration-$TS.dump migration`, then copy it out (`docker cp`) and to the backups bucket (`mc cp … local/migration-backups/pg/`) |
+| 2. Pause schedules | as above (API) |
+| 3. Scale down | `$DC stop api orchestrator transform-worker` (and `postgres-exporter`, which holds a session on `migration`) |
+| 4. Fetch | `mc cp local/migration-backups/pg/<dump> …`, `docker cp` it into the `postgres` container |
+| 5. Restore | `$DC exec -T postgres createdb -U postgres migration_restore`, `pg_restore -U postgres --clean --if-exists --no-owner --jobs=4 --dbname=migration_restore /tmp/migration.dump`, verify, rename as above (`psql -U postgres -d postgres`) |
+| 6. Migrations | `$DC run --rm --no-deps migrate` |
+| 8. Scale up | `$DC start postgres-exporter api orchestrator transform-worker`, resume the schedules |

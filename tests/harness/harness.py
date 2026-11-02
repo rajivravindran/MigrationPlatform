@@ -1643,7 +1643,7 @@ def scenario_two_schedules_redelivery(_: Scenario) -> dict:
         checks.append(exact("the two jobs have distinct execution ids",
                             len({j["temporal_workflow_id"] for j in finals}), 2))
         for n, j in enumerate(finals, 1):
-            checks.append(exact(f"schedule {n}: job succeeded with every row", [j["status"], j["totals_json"]],
+            checks.append(exact(f"schedule {n}: job succeeded with every row", [j["status"], totals_counters(j["totals_json"])],
                                 ["succeeded", {"processed": len(source_ids), "failed": 0, "unresolved": 0,
                                                "total": len(source_ids)}]))
         receipts = dest_receipts("org-a")
@@ -2069,7 +2069,7 @@ def scenario_long_chain(_: Scenario) -> dict:
         statuses = [r["status"] for r in runs]
         return [
             exact(f"{label}: job succeeded", job["status"], "succeeded"),
-            exact(f"{label}: totals", job["totals_json"], {"processed": len(source), "failed": 0, "unresolved": 0,
+            exact(f"{label}: totals", totals_counters(job["totals_json"]), {"processed": len(source), "failed": 0, "unresolved": 0,
                                                           "total": len(source)}),
             exact(f"{label}: one row per record", sorted((r.get("row_json") or {}).get("external_id") for r in rows),
                   sorted(r["external_id"] for r in source)),
