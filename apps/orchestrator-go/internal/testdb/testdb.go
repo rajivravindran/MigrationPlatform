@@ -90,7 +90,7 @@ func findMigrations() (string, error) {
 func Seed(t *testing.T, pool *pgxpool.Pool) (orgID, templateID int64) {
 	t.Helper()
 	ctx := context.Background()
-	if err := pool.QueryRow(ctx, `INSERT INTO organizations (name) VALUES ('t') RETURNING id`).Scan(&orgID); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO organizations (name) VALUES ('t-' || md5(random()::text || clock_timestamp()::text)) RETURNING id`).Scan(&orgID); err != nil {
 		t.Fatalf("seed org: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
