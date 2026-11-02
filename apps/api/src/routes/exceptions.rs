@@ -34,9 +34,10 @@ pub fn router() -> Router<AppState> {
         .route("/exceptions/:job_id/:row_index/reopen", post(reopen))
 }
 
-pub const KINDS: [&str; 5] = [
+pub const KINDS: [&str; 6] = [
     "failed",
     "unresolved",
+    "blocked",
     "mismatched",
     "missing",
     "unverifiable",
@@ -62,7 +63,7 @@ cand AS (
          rr.verdict, rr.basis, rr.reason AS reconciliation_reason, rr.destination_id
   FROM cur
   JOIN job_rows r ON r.job_id = cur.job_id
-   AND r.status IN ('failed'::row_status, 'unresolved'::row_status)
+   AND r.status IN ('failed'::row_status, 'unresolved'::row_status, 'blocked'::row_status)
   LEFT JOIN reconciliation_rows rr
     ON rr.job_id = cur.job_id AND rr.run_id = cur.run_id AND rr.row_index = r.row_index
   WHERE ($3::bigint IS NULL OR r.row_index = $3)
@@ -74,7 +75,7 @@ cand AS (
     ON rr.job_id = cur.job_id AND rr.run_id = cur.run_id
    AND rr.verdict IN ('missing', 'mismatched', 'unverifiable')
   JOIN job_rows r ON r.job_id = rr.job_id AND r.row_index = rr.row_index
-   AND r.status NOT IN ('failed'::row_status, 'unresolved'::row_status)
+   AND r.status NOT IN ('failed'::row_status, 'unresolved'::row_status, 'blocked'::row_status)
   WHERE ($3::bigint IS NULL OR rr.row_index = $3)
 )
 SELECT c.job_id, c.row_index, c.kind, c.row_status, c.attempts, c.last_error, c.row_json, c.updated_at,
@@ -309,7 +310,7 @@ async fn owned_exception(
         .await?
         .ok_or_else(|| {
             ApiError::Conflict(format!(
-                "row {row_index} of job {job_id} has no exception: it is not failed or unresolved, \
+                "row {row_index} of job {job_id} has no exception: it is not failed, unresolved or blocked, \
                  and the job's current reconciliation reports no discrepancy for it"
             ))
         })

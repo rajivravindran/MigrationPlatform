@@ -65,6 +65,8 @@ type Activities struct {
 	sources   *sourceAuthorizer
 	ledger    operationLedger
 	secrets   secretResolver
+	// keys is the business-key map (ADR 0009).
+	keys relationshipStore
 	// cryptoKeys reads organization data keys and the token vault ($crypto).
 	cryptoKeys cryptoKeyStore
 	jobOrgs    *jobOrgCache
@@ -89,6 +91,7 @@ func NewActivities(d Deps) *Activities {
 		sources:    newSourceAuthorizer(d.DB, d.SecretsMasterKey),
 		ledger:     pgOperationLedger{db: d.DB},
 		secrets:    pgSecretResolver{db: d.DB, masterKey: d.SecretsMasterKey},
+		keys:       pgRelationships{db: d.DB},
 		cryptoKeys: pgCryptoStore{db: d.DB, masterKey: d.SecretsMasterKey},
 		jobOrgs:    newJobOrgCache(pgJobOrg(d.DB)),
 	}
@@ -393,6 +396,13 @@ type PersistOutcomeInput struct {
 	// RowRetryID, when set, is the job_row_retries request this processing
 	// answers; its status and evidence are settled with the row.
 	RowRetryID int64 `json:"rowRetryId,omitempty"`
+	// Identity is the row's own business key (ADR 0009). A row that did not
+	// succeed claims it with its status and error, so a child row can say
+	// why its parent is not available; a confirmed key is never changed.
+	Identity *RowIdentity `json:"identity,omitempty"`
+	// Links are the parent records the row's $lookup expressions resolved,
+	// kept for the relationship check of reconciliation.
+	Links []template.Link `json:"links,omitempty"`
 }
 
 // PersistOutcome upserts the row's final state for this processing attempt.
@@ -402,6 +412,10 @@ type PersistOutcomeInput struct {
 func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput) error {
 	payload, _ := json.Marshal(in.Payload)
 	rowJSON, _ := json.Marshal(in.Row)
+	var links []byte
+	if len(in.Links) > 0 {
+		links, _ = json.Marshal(in.Links)
+	}
 	// newAttempt is false when this exact attempt was already recorded (an
 	// activity redelivery), so rows_committed_total counts each attempt once.
 	var newAttempt bool
@@ -409,8 +423,8 @@ func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput)
         WITH prev AS (
             SELECT last_attempt_id FROM job_rows WHERE job_id = $1 AND row_index = $2
         )
-        INSERT INTO job_rows (job_id, row_index, status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, last_attempt_id, input_revision)
-        VALUES ($1, $2, $3::row_status, 1, $4, $5, $6, $7, $8, $9, $10)
+        INSERT INTO job_rows (job_id, row_index, status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, last_attempt_id, input_revision, links_json)
+        VALUES ($1, $2, $3::row_status, 1, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT (job_id, row_index) DO UPDATE SET
             status = EXCLUDED.status,
             attempts = job_rows.attempts + CASE
@@ -422,17 +436,35 @@ func (a *Activities) PersistOutcome(ctx context.Context, in PersistOutcomeInput)
             input_revision = CASE WHEN EXCLUDED.row_json IS NULL THEN job_rows.input_revision ELSE EXCLUDED.input_revision END,
             payload_json = EXCLUDED.payload_json,
             response_json = EXCLUDED.response_json,
+            -- Links of a resumed retry cover only the steps it rendered: merge
+            -- by (entity, key), the newer link first.
+            links_json = CASE WHEN EXCLUDED.links_json IS NULL THEN job_rows.links_json ELSE (
+                SELECT jsonb_agg(v ORDER BY v->>'entity', v->>'key') FROM (
+                    SELECT DISTINCT ON (v->>'entity', v->>'key') v FROM (
+                        SELECT v, 1 AS pri FROM jsonb_array_elements(EXCLUDED.links_json) v
+                        UNION ALL
+                        SELECT v, 2 FROM jsonb_array_elements(COALESCE(job_rows.links_json, '[]'::jsonb)) v
+                    ) u ORDER BY v->>'entity', v->>'key', pri
+                ) d) END,
             updated_at = now()
         RETURNING NOT EXISTS (SELECT 1 FROM prev WHERE prev.last_attempt_id IS NOT DISTINCT FROM $9::text)`,
 		in.JobID, in.RowIndex, in.Status,
 		nullIf(in.LastError), nullIf(in.IdempotencyKey), nullIfJSON(rowJSON), payload, safeJSON(in.Response), nullIf(in.AttemptID),
-		in.InputRevision).
+		in.InputRevision, links).
 		Scan(&newAttempt)
 	if err != nil {
 		return err
 	}
 	if newAttempt {
 		metrics.RowsCommitted.WithLabelValues(in.Status).Inc()
+	}
+	if in.Identity != nil {
+		switch in.Status {
+		case template.LookupFailed, template.LookupUnresolved, template.LookupBlocked:
+			if err := a.keys.claim(ctx, in.JobID, in.RowIndex, *in.Identity, in.Status, in.LastError); err != nil {
+				return fmt.Errorf("claim business key: %w", err)
+			}
+		}
 	}
 	if in.RowRetryID != 0 {
 		// Only the first outcome settles a request; a redelivery or a later
@@ -602,15 +634,17 @@ type ListFailedRowsOutput struct {
 	Done       bool    `json:"done"`
 }
 
-// ListFailedRows pages over the failed rows of a job so the retry-failed
-// workflow can fan out without loading millions of indexes at once.
+// ListFailedRows pages over the failed and blocked rows of a job so the
+// retry-failed workflow can fan out without loading millions of indexes at
+// once. Blocked rows (a $lookup parent was not available, ADR 0009) sent
+// nothing and are retried like failed ones.
 func (a *Activities) ListFailedRows(ctx context.Context, in ListFailedRowsInput) (ListFailedRowsOutput, error) {
 	if in.Limit <= 0 {
 		in.Limit = 500
 	}
 	rows, err := a.d.DB.Query(ctx, `
         SELECT row_index FROM job_rows
-        WHERE job_id = $1 AND status = 'failed'::row_status
+        WHERE job_id = $1 AND status IN ('failed'::row_status, 'blocked'::row_status)
           AND ($2::bigint IS NULL OR row_index > $2::bigint)
         ORDER BY row_index ASC LIMIT $3`,
 		in.JobID, in.After, in.Limit)

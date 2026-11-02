@@ -18,6 +18,8 @@ A `valueExpr` is one of:
 | `"some-string"`            | Literal string used as-is.                       |
 | `{ "$from": "fieldName" }` | Pulled from the (preprocessed) row field.        |
 | `{ "$literal": "abc" }`    | Explicit literal — handy when a string would otherwise be ambiguous. |
+| `{ "$fromResponse": "step", "path": "$.id" }` | JSONPath into the response of an **earlier step of the same row**. |
+| `{ "$lookup": { "entity": "customer", "key": { "$from": "customer_number" } } }` | The confirmed destination id of a record **another row or job migrated** (see below). |
 
 `pathParams` and `headers` accept a single `valueExpr` per key.
 `queryParams` additionally accepts an array of `valueExpr` to repeat the same
@@ -71,6 +73,80 @@ X-Trace: static-value
   failed deterministically.
 - **Coercion**: non-string row values are stringified with Go's `fmt.Sprint`
   (numbers and booleans render as you'd expect).
+
+## Parent records: `$lookup` (R10)
+
+`$fromResponse` chains the calls of one row. To point a record at a record
+that *another row* created — a subscription at its customer, an invoice at
+its subscription, in the same file, another file of the package or an
+earlier job — the parent template declares an identity and the child uses
+`$lookup`:
+
+```jsonc
+// customers template
+"identity": { "entity": "customer", "key": { "$from": "customer_number" }, "idPath": "$.id" }
+
+// subscriptions template
+"destination": {
+  "method": "POST",
+  "url": "https://billing.example.com/v1/customers/{customerId}/subscriptions",
+  "pathParams": {
+    "customerId": { "$lookup": { "entity": "customer", "key": { "$from": "customer_number" } } }
+  }
+}
+```
+
+`$lookup` options:
+
+| Option | Meaning |
+| ------ | ------- |
+| `entity` | The parent template's `identity.entity`. |
+| `key` | The parent's business key from **this** row: `{"$from"}`, a literal, or a list of these (joined with `\|`, for composite keys). Never a response or Python. |
+| `field` | `"id"` (default): the parent's confirmed destination id. `"receipt"`: the parent's confirmed response. |
+| `path` | With `field: "receipt"`: a JSONPath into that response, e.g. `$.data.country`. |
+| `optional` | `true`: a row with no value for the key has no parent — `null` in a body, omitted in a path, query or header. A key that *is* present must still resolve. |
+
+Resolution and safety:
+
+- Only parents **confirmed by the operation ledger** resolve: a parent
+  whose call failed, is unresolved, is still being sent, or that was never
+  migrated **blocks** the child. A blocked row sends nothing; its error
+  names the parent and the reason; it is listed under Exceptions → *Waiting
+  for a parent record* and retried at the end of its job (when the parent
+  was confirmed meanwhile), by **Retry**, or by retry-all.
+- Lookups never cross organizations or campaigns: a job reads only the keys
+  of its own organization and campaign.
+- One query resolves the parents of a whole chunk (or ingest batch), not one
+  per row; see [`evidence/R10_RELATIONSHIPS.md`](evidence/R10_RELATIONSHIPS.md).
+- In a path parameter, an unresolved non-optional lookup blocks the row;
+  in a query or header an *optional* lookup with no key is omitted.
+- Previews and preflight never read the map: a `$lookup` renders as
+  `<placeholder: destination id of the migrated customer record>`.
+
+Duplicate keys follow `identity.onDuplicate` (`fail` by default,
+`first_wins`, `latest_wins`); the design and its guarantees are in
+[ADR 0009](adr/0009-business-key-relationships.md).
+
+**With `$crypto` (BL-005).** A parent value can be protected through a
+field pipeline whose input is the `$lookup` and whose last step is the
+`$crypto` step — for example decrypting a ciphertext held in the parent's
+confirmed response:
+
+```jsonc
+"country": {
+  "$lookup": { "entity": "customer", "key": { "$from": "customer_number" }, "field": "receipt", "path": "$.data.countryEnc" },
+  "$steps": [ { "$crypto": { "op": "decrypt", "keyRef": "partner-wrap" } } ]
+}
+```
+
+Refused on save, with a message saying so: a standalone `$crypto` whose
+input is a `$lookup` (use the pipeline form above; path, query and header
+values cannot hold a pipeline, so a parent id there is sent as it is), and
+a `$lookup` key built from `$crypto` (a key is the parent's business key
+from the source row). Templates with `$crypto` run without row chunks, so
+their lookups are batched per ingest batch. A parent's confirmed receipt is
+stored after `$crypto` scrubbing, so `field: "receipt"` never returns a
+decrypted value.
 
 ## `$crypto` values (BL-005)
 

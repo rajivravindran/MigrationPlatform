@@ -40,7 +40,7 @@ func TestPGLedgerConsumesDecisionGenerations(t *testing.T) {
 	}
 	finishOK := func(attempt string) {
 		t.Helper()
-		if err := l.finish(ctx, finishInput{Op: op, AttemptID: attempt, Outcome: outcomeResponded, State: opSucceeded, HTTPStatus: 201, Receipt: []byte(`{"id":1}`)}); err != nil {
+		if _, err := l.finish(ctx, finishInput{Op: op, AttemptID: attempt, Outcome: outcomeResponded, State: opSucceeded, HTTPStatus: 201, Receipt: []byte(`{"id":1}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}

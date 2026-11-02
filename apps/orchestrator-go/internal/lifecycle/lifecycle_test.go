@@ -17,6 +17,7 @@ func TestTerminalStatus(t *testing.T) {
 		{"all rows succeeded", ok, Outcome{}, "succeeded"},
 		{"a failed row", Totals{Processed: 2, Failed: 1, Total: 3}, Outcome{}, "failed"},
 		{"an unresolved row", Totals{Processed: 2, Unresolved: 1, Total: 3}, Outcome{}, "failed"},
+		{"a row blocked on its parent", Totals{Processed: 2, Blocked: 1, Total: 3}, Outcome{}, "failed"},
 		{"no rows at all", Totals{}, Outcome{}, "failed"},
 		{"execution error despite clean rows", ok, Outcome{Error: "ingest: gone"}, "failed"},
 		{"cancelled wins over row outcomes", Totals{Failed: 1, Total: 1}, Outcome{Cancelled: true}, "cancelled"},
@@ -65,6 +66,7 @@ func TestExplain(t *testing.T) {
 	}{
 		{"success", StatusSucceeded, Totals{Processed: 3, Total: 3}, Outcome{}, "", "all 3 rows succeeded"},
 		{"row failures", StatusFailed, Totals{Processed: 1, Failed: 1, Unresolved: 1, Total: 3}, Outcome{}, "", "1 of 3 rows failed, 1 unresolved"},
+		{"blocked rows", StatusFailed, Totals{Processed: 1, Blocked: 2, Total: 3}, Outcome{}, "", "0 of 3 rows failed, 0 unresolved, 2 blocked on a parent record"},
 		{"empty job", StatusFailed, Totals{}, Outcome{}, "", "no source rows were read"},
 		{"execution error", StatusFailed, Totals{Processed: 3, Total: 3}, Outcome{Error: "ingest: gone"}, "", "execution error: ingest: gone"},
 		{"sticky earlier error after a clean retry", StatusFailed, Totals{Processed: 3, Total: 3}, Outcome{}, "ingest: gone", "earlier execution error kept: ingest: gone"},

@@ -33,6 +33,10 @@ type fakeChunkFx struct {
 
 	callFn     func(ctx context.Context, in CallEndpointInput, attempt string) (CallEndpointOutput, error)
 	persistErr func(in PersistOutcomeInput) error
+	// keys is the business-key map the fake serves; lookupCalls records
+	// each read (refs per call).
+	keys        map[template.LookupRef]ResolvedLookup
+	lookupCalls [][]template.LookupRef
 }
 
 func newFakeChunkFx() *fakeChunkFx {
@@ -88,6 +92,19 @@ func (f *fakeChunkFx) settledRows(_ context.Context, _ int64, _ string, rows []i
 	for _, r := range rows {
 		if s, ok := f.settled[r]; ok {
 			out[r] = s
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeChunkFx) lookups(_ context.Context, _ int64, refs []template.LookupRef, _ bool) ([]ResolvedLookup, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookupCalls = append(f.lookupCalls, append([]template.LookupRef(nil), refs...))
+	var out []ResolvedLookup
+	for _, r := range refs {
+		if v, ok := f.keys[r]; ok {
+			out = append(out, v)
 		}
 	}
 	return out, nil

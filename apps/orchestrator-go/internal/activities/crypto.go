@@ -617,6 +617,8 @@ func (s *cryptoScrubber) output(out CallEndpointOutput) CallEndpointOutput {
 		return out
 	}
 	out.Error = s.text(out.Error)
+	// A business-key conflict quotes destination ids from the receipt.
+	out.KeyConflict = s.text(out.KeyConflict)
 	if len(out.Body) > 0 {
 		out.Body = json.RawMessage(s.json(out.Body))
 	}

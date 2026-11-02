@@ -62,6 +62,9 @@ type CallEndpointInput struct {
 	// Quota is the destination's declared shared quota; nil uses the
 	// deployment default (see destination_quota.go).
 	Quota *QuotaRef `json:"quota,omitempty"`
+	// Identity is set on the template's identity step: the attempt claims
+	// the row's business key and a confirmed receipt maps it (ADR 0009).
+	Identity *RowIdentity `json:"identity,omitempty"`
 	// Crypto lists the request's $crypto values (BL-005): Payload, URL and
 	// Headers carry a marker for each; the activity resolves the key and
 	// computes the result (see crypto.go). Never a key or a decrypted value.
@@ -125,6 +128,9 @@ const (
 	CallSucceeded  = "succeeded"
 	CallFailed     = "failed"
 	CallUnresolved = "unresolved"
+	// CallSkipped: the business key is already migrated and the template's
+	// duplicate policy is first_wins; nothing was sent.
+	CallSkipped = "skipped"
 )
 
 type CallEndpointOutput struct {
@@ -137,6 +143,10 @@ type CallEndpointOutput struct {
 	// the receipt came from the ledger or a lookup and nothing was sent.
 	Outcome  string `json:"outcome,omitempty"`
 	Replayed bool   `json:"replayed,omitempty"`
+	// KeyConflict: the call succeeded and its receipt is recorded, but the
+	// business key is held by another row's record under the duplicate
+	// policy. The record this call created is a duplicate; the row fails.
+	KeyConflict string `json:"keyConflict,omitempty"`
 }
 
 func (a *Activities) CallEndpoint(ctx context.Context, in CallEndpointInput) (CallEndpointOutput, error) {
@@ -198,26 +208,42 @@ func (a *Activities) callOperation(ctx context.Context, in, send CallEndpointInp
 			PayloadSHA256: intentDigest(in), Mode: mode, RetentionHours: retention,
 			Resend: in.Resend, ConfirmNotApplied: in.ConfirmNotApplied, Generation: in.DecisionGeneration,
 		},
+		Identity: in.Identity,
 	})
 	if err != nil {
 		return CallEndpointOutput{Error: "open operation attempt: " + err.Error()}, fmt.Errorf("open operation attempt: %w", err)
 	}
+	var keyConflict string
 	finish := func(f finishInput) error {
-		f.Op, f.AttemptID = op, attemptID
+		f.Op, f.AttemptID, f.Identity = op, attemptID, in.Identity
+		// Decrypted values never reach the ledger: the receipt that
+		// confirms a business key (and is served to $lookup field
+		// "receipt") is the scrubbed one.
 		f.Error = scrub.text(f.Error)
 		if len(f.Receipt) > 0 {
 			f.Receipt = json.RawMessage(scrub.json(f.Receipt))
 		}
-		return a.finishWithRetry(ctx, f)
+		conflict, err := a.finishWithRetry(ctx, f)
+		if conflict != "" {
+			keyConflict = conflict
+		}
+		return err
 	}
 
 	switch begun.Decision.Kind {
 	case decideBusy:
 		return CallEndpointOutput{Error: begun.Decision.Reason},
 			temporal.NewApplicationError(begun.Decision.Reason, ErrTypeOperationBusy)
+	case decideKeyBusy:
+		return CallEndpointOutput{Error: begun.Decision.Reason},
+			temporal.NewApplicationError(begun.Decision.Reason, ErrTypeKeyBusy)
+	case decideKeyRefused:
+		return CallEndpointOutput{Outcome: CallFailed, Error: begun.Decision.Reason}, nil
+	case decideKeySkipped:
+		return CallEndpointOutput{Outcome: CallSkipped, Error: begun.Decision.Reason}, nil
 	case decideReplay:
 		return CallEndpointOutput{Status: begun.Snapshot.ReceiptStatus, Body: safeJSON(begun.Snapshot.Receipt),
-			Succeeded: true, Outcome: CallSucceeded, Replayed: true}, nil
+			Succeeded: true, Outcome: CallSucceeded, Replayed: true, KeyConflict: begun.Decision.KeyConflict}, nil
 	case decideUnresolved:
 		activity.GetLogger(ctx).Warn("operation unresolved", "jobId", in.JobID, "rowIndex", in.RowIndex,
 			"step", in.StepName, "reason", begun.Decision.Reason)
@@ -240,7 +266,7 @@ func (a *Activities) callOperation(ctx context.Context, in, send CallEndpointInp
 				return CallEndpointOutput{Error: err.Error()}, err
 			}
 			return CallEndpointOutput{Status: status, Body: body, Succeeded: true, Outcome: CallSucceeded, Replayed: true,
-				LatencyMs: time.Since(started).Milliseconds()}, nil
+				LatencyMs: time.Since(started).Milliseconds(), KeyConflict: keyConflict}, nil
 		}
 		// The lookup used the admitted token; the send needs another. If none
 		// comes in time the operation stays unknown, so the next attempt
@@ -308,6 +334,7 @@ func (a *Activities) callOperation(ctx context.Context, in, send CallEndpointInp
 			return CallEndpointOutput{Status: res.status, Body: res.body, Error: "record receipt: " + err.Error()},
 				effectMayExistError("record receipt: "+err.Error(), err)
 		}
+		out.KeyConflict = keyConflict
 		return out, nil
 	case res.err == nil && res.status >= 400 && res.status < 500 && res.status != http.StatusRequestTimeout:
 		out.Outcome, out.Error = CallFailed, redactAuth(res.describe(), authHeaders)
@@ -345,22 +372,23 @@ func effectMayExistError(msg string, cause error) error {
 
 // finishWithRetry absorbs short database blips before giving up on
 // recording an attempt.
-func (a *Activities) finishWithRetry(ctx context.Context, f finishInput) error {
+func (a *Activities) finishWithRetry(ctx context.Context, f finishInput) (string, error) {
 	var err error
+	var conflict string
 	for i, wait := range []time.Duration{0, 200 * time.Millisecond, time.Second, 2 * time.Second} {
 		if wait > 0 {
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return errors.Join(err, ctx.Err())
+				return "", errors.Join(err, ctx.Err())
 			}
 		}
-		if err = a.ledger.finish(ctx, f); err == nil || errors.Is(err, errLeaseLost) {
-			return err
+		if conflict, err = a.ledger.finish(ctx, f); err == nil || errors.Is(err, errLeaseLost) {
+			return conflict, err
 		}
 		activity.GetLogger(ctx).Warn("record operation attempt failed", "attempt", i+1, "error", err)
 	}
-	return err
+	return "", err
 }
 
 type sendResult struct {

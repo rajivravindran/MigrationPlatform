@@ -53,7 +53,7 @@ type RecRow = {
   row_index: number;
   row_status: string;
   verdict: Verdict;
-  basis: "receipt" | "readback" | "outcome";
+  basis: "receipt" | "readback" | "outcome" | "relationship";
   destination_id?: string | null;
   http_status?: number | null;
   reason?: string | null;
@@ -81,7 +81,8 @@ export function verdictTone(v?: string | null): ChipTone {
 const BASIS_LABEL: Record<RecRow["basis"], string> = {
   receipt: "Receipt only",
   readback: "Read back",
-  outcome: "Recorded outcome"
+  outcome: "Recorded outcome",
+  relationship: "Parent link"
 };
 
 const VERDICTS: Verdict[] = ["missing", "mismatched", "unverifiable", "matched"];

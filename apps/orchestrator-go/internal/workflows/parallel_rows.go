@@ -58,6 +58,7 @@ func processIndependentRows(
 	limit int,
 	result *MigrationWorkflowResult,
 	beforeDispatch func() error,
+	base rowRun,
 ) error {
 	if limit < 1 {
 		limit = 1
@@ -88,7 +89,7 @@ func processIndependentRows(
 		workflow.Go(ctx, func(gctx workflow.Context) {
 			defer wg.Done()
 			defer sem.Release(1)
-			if err := processOneRow(gctx, jobID, tpl, row, rowRun{}, result); err != nil && firstErr == nil {
+			if err := processOneRow(gctx, jobID, tpl, row, base, result); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		})

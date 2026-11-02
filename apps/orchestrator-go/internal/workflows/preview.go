@@ -358,6 +358,11 @@ func PlaceholderText(step, path string) string {
 	return fmt.Sprintf("<placeholder: response of %s at %s>", step, path)
 }
 
+// LookupPlaceholderText marks a $lookup value in a preview.
+func LookupPlaceholderText(entity string) string {
+	return fmt.Sprintf("<placeholder: destination id of the migrated %s record>", entity)
+}
+
 func substituteMap(m map[string]any, prefix string, missing func(string) bool) (map[string]any, []Placeholder) {
 	if m == nil {
 		return nil, nil
@@ -374,6 +379,18 @@ func substituteMissing(v any, loc string, missing func(string) bool) (any, []Pla
 	walk = func(node any, at string) any {
 		switch x := node.(type) {
 		case map[string]any:
+			if body, ok := x[template.LookupKey]; ok {
+				// A preview never reads the business-key map: a parent
+				// reference (with any steps on it, a trailing $crypto step
+				// included) is a labelled placeholder (ADR 0009).
+				entity := ""
+				if m, ok := body.(map[string]any); ok {
+					entity, _ = m["entity"].(string)
+				}
+				text := LookupPlaceholderText(entity)
+				out = append(out, Placeholder{Location: at, Step: template.LookupKey, Path: entity, Text: text})
+				return map[string]any{"$literal": text}
+			}
 			if spec, ok := x[template.CryptoKey].(map[string]any); ok {
 				// Crypto never runs in a preview: a labelled placeholder.
 				op, _ := spec["op"].(string)

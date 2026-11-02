@@ -45,6 +45,9 @@ static COMPILED_SCHEMA: LazyLock<JSONSchema> = LazyLock::new(|| {
 });
 
 pub(crate) fn validate_template(body: &Value) -> ApiResult<RuleTemplate> {
+    if let Err(msg) = check_lookup_crypto_nesting(body, "template") {
+        return Err(ApiError::ValidationFailed(msg));
+    }
     if let Err(errors) = COMPILED_SCHEMA.validate(body) {
         let errs: Vec<String> = errors
             .map(|e| format!("{}: {}", e.instance_path, e))
@@ -56,8 +59,77 @@ pub(crate) fn validate_template(body: &Value) -> ApiResult<RuleTemplate> {
     validate_step_references(&tpl)?;
     validate_destinations(&tpl)?;
     validate_reconciliation(&tpl)?;
+    validate_identity(&tpl)?;
     validate_crypto(&tpl)?;
     Ok(tpl)
+}
+
+/// How `$lookup` (R10) and `$crypto` (BL-005) combine. Supported: a field
+/// pipeline whose input is a `$lookup` and whose last step is `$crypto`
+/// (for example decrypting a ciphertext held in the parent's confirmed
+/// receipt). Refused, with a message saying so, before the schema's
+/// generic error: a standalone `$crypto` whose input is a `$lookup` (its
+/// input is `$from` or `$fromResponse`), and a `$lookup` key built from
+/// `$crypto` (a key is the parent's business key from the source row).
+fn check_lookup_crypto_nesting(v: &Value, at: &str) -> Result<(), String> {
+    match v {
+        Value::Object(map) => {
+            if map.contains_key("$literal") {
+                return Ok(());
+            }
+            if let Some(spec) = map.get("$crypto").and_then(Value::as_object) {
+                if spec.contains_key("$lookup") {
+                    return Err(format!(
+                        "{at}: $crypto cannot read a $lookup directly; use a field pipeline whose input is the $lookup and whose last step is the $crypto step: {{\"$lookup\": {{...}}, \"$steps\": [{{\"$crypto\": {{...}}}}]}}"
+                    ));
+                }
+            }
+            if let Some(key) = map.get("$lookup").and_then(|l| l.get("key")) {
+                if has_crypto(key) {
+                    return Err(format!(
+                        "{at}: a $lookup key is the parent's business key from the source row ($from or a literal); it cannot be a $crypto value"
+                    ));
+                }
+            }
+            for (k, vv) in map {
+                check_lookup_crypto_nesting(vv, &format!("{at}.{k}"))?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                check_lookup_crypto_nesting(item, &format!("{at}[{i}]"))?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The identity names a real step and a destination id path (ADR 0009). The
+/// JSON Schema already restricts entity names, key expressions (source
+/// fields and literals only) and every `{"$lookup"}`.
+fn validate_identity(tpl: &RuleTemplate) -> ApiResult<()> {
+    let Some(id) = &tpl.identity else {
+        return Ok(());
+    };
+    let fail = |msg: String| Err(ApiError::ValidationFailed(format!("identity: {msg}")));
+    let steps: Vec<String> = tpl.execution_steps().into_iter().map(|s| s.name).collect();
+    if let Some(step) = tpl.identity_step_name() {
+        if !steps.contains(&step) {
+            return fail(format!("step {step:?} is not a step of this template"));
+        }
+    }
+    if tpl.identity_id_path().is_none() {
+        return fail(
+            "idPath (or reconciliation.idPath) is required: it reads the destination id from the confirmed receipt"
+                .into(),
+        );
+    }
+    if id.entity.trim().is_empty() {
+        return fail("entity is required".into());
+    }
+    Ok(())
 }
 
 /// `$crypto` steps (BL-005) the runtime can execute: a supported `op`, a
@@ -817,6 +889,127 @@ mod tests {
                 .expect_err(&format!("{node} should be rejected"));
             assert!(err.to_string().contains("payload"), "{err}");
         }
+    }
+
+    #[test]
+    fn accepts_identity_and_lookups() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../../../../packages/rule-schema/fixtures/golden_relationships.json"
+        ))
+        .unwrap();
+        let tpl = validate_template(&golden).expect("golden relationships template is valid");
+        assert_eq!(tpl.identity.unwrap().entity, "subscription");
+
+        // Lookups in path, query and header values, and in a pipeline input.
+        let mut t = template(
+            json!({"type": "http", "method": "POST", "url": "https://x/c/{p}",
+            "pathParams": {"p": {"$lookup": {"entity": "customer", "key": {"$from": "id"}}}},
+            "queryParams": {"q": {"$lookup": {"entity": "customer", "key": "fixed", "optional": true}}},
+            "headers": {"X-Parent": {"$lookup": {"entity": "customer", "key": [{"$literal": "eu"}, {"$from": "id"}]}}}}),
+        );
+        t["mapping"]["payload"]["parent"] = json!({"$lookup": {"entity": "customer", "key": {"$from": "id"}}, "$steps": [{"fn": "builtin.trim"}]});
+        t["identity"] = json!({"entity": "order", "key": {"$from": "id"}, "idPath": "$.id", "onDuplicate": "first_wins"});
+        validate_template(&t).expect("valid");
+    }
+
+    #[test]
+    fn rejects_unusable_identity_and_lookups() {
+        let reject = |tpl: Value, needle: &str| {
+            let err = validate_template(&tpl).expect_err("rejected");
+            assert!(err.to_string().contains(needle), "{err} vs {needle:?}");
+        };
+        let with_identity = |id: Value| {
+            let mut t = template(json!({"type": "http", "method": "POST", "url": "https://x/c"}));
+            t["identity"] = id;
+            t
+        };
+        reject(
+            with_identity(json!({"entity": "customer", "key": {"$from": "id"}})),
+            "idPath",
+        );
+        reject(
+            with_identity(
+                json!({"entity": "customer", "key": {"$from": "id"}, "idPath": "$.id", "step": "nope"}),
+            ),
+            "not a step",
+        );
+        reject(
+            with_identity(
+                json!({"entity": "customer", "key": {"$fromResponse": "main", "path": "$.id"}, "idPath": "$.id"}),
+            ),
+            "identity",
+        );
+        reject(
+            with_identity(
+                json!({"entity": "customer", "key": {"$from": "id"}, "idPath": "$.id", "onDuplicate": "random"}),
+            ),
+            "identity",
+        );
+        reject(
+            with_identity(json!({"entity": "9bad", "key": "x", "idPath": "$.id"})),
+            "identity",
+        );
+        // A business key comes from the source row only.
+        reject(
+            with_payload(
+                json!({"p": {"$lookup": {"entity": "customer", "key": {"$py": "row['id']"}}}}),
+            ),
+            "payload",
+        );
+        reject(
+            with_payload(
+                json!({"p": {"$lookup": {"entity": "customer", "key": {"$from": "id"}, "field": "name"}}}),
+            ),
+            "payload",
+        );
+        reject(
+            with_payload(
+                json!({"p": {"$lookup": {"entity": "customer", "key": {"$from": "id"}, "path": "$.x"}}}),
+            ),
+            "payload",
+        );
+        reject(
+            with_payload(json!({"p": {"$lookup": {"entity": "customer"}}})),
+            "payload",
+        );
+        reject(
+            with_payload(
+                json!({"p": {"$from": "id", "$lookup": {"entity": "customer", "key": "k"}, "$steps": []}}),
+            ),
+            "payload",
+        );
+        reject(
+            template(
+                json!({"type": "http", "method": "POST", "url": "https://x/c",
+                "headers": {"X": {"$lookup": {"entity": "customer", "key": {"$from": "id"}, "extra": 1}}}}),
+            ),
+            "headers",
+        );
+    }
+
+    #[test]
+    fn lookup_and_crypto_combine_only_as_a_pipeline() {
+        // Supported: decrypt a ciphertext held in the parent's receipt.
+        validate_template(&with_payload(json!({"country": {
+            "$lookup": {"entity": "customer", "key": {"$from": "id"}, "field": "receipt", "path": "$.country"},
+            "$steps": [{"$crypto": {"op": "decrypt", "keyRef": "pii"}}]
+        }})))
+        .expect("a $lookup pipeline ending in $crypto is valid");
+
+        let err = validate_template(&with_payload(json!({"x": {
+            "$crypto": {"op": "encrypt", "keyRef": "pii", "$lookup": {"entity": "customer", "key": {"$from": "id"}}}
+        }})))
+        .expect_err("standalone $crypto with $lookup input");
+        assert!(
+            err.to_string().contains("$crypto cannot read a $lookup directly"),
+            "{err}"
+        );
+
+        let err = validate_template(&template(json!({"type": "http", "method": "POST", "url": "https://x/c/{p}",
+            "pathParams": {"p": {"$lookup": {"entity": "customer",
+                "key": {"$crypto": {"op": "encrypt", "keyRef": "pii", "$from": "id"}}}}}})))
+        .expect_err("a $lookup key cannot be $crypto");
+        assert!(err.to_string().contains("cannot be a $crypto value"), "{err}");
     }
 
     fn with_reconciliation(reconciliation: Value) -> Value {

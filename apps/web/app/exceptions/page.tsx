@@ -23,7 +23,7 @@ import { Dialog, FilterChip, errorMessage } from "../jobs/_components/bits";
  * in the job's row inspector.
  */
 
-type Kind = "failed" | "unresolved" | "mismatched" | "missing" | "unverifiable";
+type Kind = "failed" | "unresolved" | "blocked" | "mismatched" | "missing" | "unverifiable";
 type Scope = "open" | "mine" | "resolved";
 
 type Group = {
@@ -109,7 +109,7 @@ function recordLabel(e: Exception): string {
 }
 
 function detail(e: Exception): string {
-  if (e.kind === "failed" || e.kind === "unresolved") return e.last_error ?? "No error recorded";
+  if (e.kind === "failed" || e.kind === "unresolved" || e.kind === "blocked") return e.last_error ?? "No error recorded";
   return e.reconciliation_reason ?? "";
 }
 
@@ -515,6 +515,9 @@ function ExceptionsInner() {
           <p className="mt-2 text-[12.5px] text-slate-600">Resolving records your decision. It does not retry the records and does not change the destination.</p>
           {group.kind === "unresolved" ? (
             <p className="mt-1 text-[12.5px] text-amber-700">This does not confirm the calls were not applied. To send a record again, check the destination and use “Not applied — retry” in its row inspector.</p>
+          ) : null}
+          {group.kind === "blocked" ? (
+            <p className="mt-1 text-[12.5px] text-amber-700">These records were never sent. Resolving leaves them unsent; to migrate them, fix or migrate the parent record and use Retry.</p>
           ) : null}
         </Dialog>
       ) : null}

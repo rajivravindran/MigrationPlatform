@@ -11,8 +11,10 @@
 //! * `POST /exceptions/bulk`: retry, assign or resolve a group or a
 //!   selection, with the single-row rules: optimistic versions for listed
 //!   items, a reason for every resolution, and retries only of `failed`
-//!   rows. `unresolved` rows are never retried in bulk; whether their last
-//!   call was applied needs an operator decision per row.
+//!   and `blocked` rows (a blocked row sent nothing; its retry checks its
+//!   parent record again, ADR 0009). `unresolved` rows are never retried in
+//!   bulk; whether their last call was applied needs an operator decision
+//!   per row.
 //!
 //! Retries of one job share one workflow id, so one runs per job at a time.
 //! A bulk retry covering every failed row of a job starts one
@@ -58,7 +60,7 @@ const DRAIN_LOCK_KEY: i64 = 0x4d50_5753_5254_5251; // "MPWSRTRQ"
 /// org, $2 job (or NULL), $3 row (or NULL).
 fn with_err() -> String {
     format!(
-        "SELECT b.*, CASE WHEN b.kind IN ('failed', 'unresolved') THEN b.last_error
+        "SELECT b.*, CASE WHEN b.kind IN ('failed', 'unresolved', 'blocked') THEN b.last_error
                      ELSE b.reconciliation_reason END AS err
          FROM ({BASE}) b"
     )
@@ -102,6 +104,11 @@ pub fn advise(kind: &str, cause: &str) -> (String, &'static str, &'static str) {
         }
     };
     match kind {
+        "blocked" => (
+            prefixed("Waiting for a parent record"),
+            "These records were not sent: the parent record they reference by business key ($lookup) is absent, failed or unresolved in this campaign. Migrate or fix the parent, then Retry: each record looks its parent up again. Records whose parent is confirmed during the job are retried automatically at its end.",
+            "retry",
+        ),
         "unresolved" => (
             prefixed("Outcome unknown"),
             "The call may have reached the destination and its answer is unknown. Check the destination for each record; bulk retry skips these so nothing is sent twice.",
@@ -272,7 +279,7 @@ async fn groups(
                 "latest_at": r.latest,
                 "suggested_fix": fix,
                 "primary_action": action,
-                "retryable": r.kind == "failed",
+                "retryable": r.kind == "failed" || r.kind == "blocked",
             })
         })
         .collect();
@@ -538,7 +545,7 @@ async fn bulk(
     let (targets, versions, missing) = load_targets(&state, &claims, &body).await?;
     let group_title = body.group.as_ref().and_then(|_| {
         targets.first().map(|t| {
-            let err = if t.kind == "failed" || t.kind == "unresolved" {
+            let err = if matches!(t.kind.as_str(), "failed" | "unresolved" | "blocked") {
                 t.last_error.clone()
             } else {
                 t.reconciliation_reason.clone()
@@ -559,7 +566,7 @@ async fn bulk(
     let request_id = uuid::Uuid::new_v4();
     let mut out = Outcome::default();
     for k in &missing {
-        out.skip(*k, "no exception: the row is not failed or unresolved and has no discrepancy");
+        out.skip(*k, "no exception: the row is not failed, unresolved or blocked and has no discrepancy");
     }
 
     let started_jobs = match action {
@@ -753,7 +760,7 @@ async fn retry(
             }
         }
         match t.kind.as_str() {
-            "failed" => per_job.entry(t.job_id).or_default().push(t),
+            "failed" | "blocked" => per_job.entry(t.job_id).or_default().push(t),
             "unresolved" => out.skip(
                 k,
                 "unresolved: the destination may already have applied it; check it and retry the row from the job",
@@ -767,7 +774,8 @@ async fn retry(
     for (job_id, rows) in &per_job {
         let job: Option<(Option<String>, String, i64, i32, i64)> = sqlx::query_as(
             "SELECT temporal_workflow_id, status::text, rule_template_id, rule_template_version,
-                    (SELECT count(*) FROM job_rows WHERE job_id = $1 AND status = 'failed'::row_status)
+                    (SELECT count(*) FROM job_rows WHERE job_id = $1
+                       AND status IN ('failed'::row_status, 'blocked'::row_status))
              FROM jobs WHERE id = $1 AND org_id = $2",
         )
         .bind(job_id)
@@ -918,7 +926,8 @@ pub async fn drain_tick(state: &AppState) -> ApiResult<DrainStats> {
          FROM row_retry_queue q2
          LEFT JOIN job_rows r ON r.job_id = q2.job_id AND r.row_index = q2.row_index
          WHERE q.job_id = q2.job_id AND q.row_index = q2.row_index AND q.status = 'queued'
-           AND (r.row_index IS NULL OR r.status <> 'failed'::row_status OR r.attempts <> q.row_attempts)",
+           AND (r.row_index IS NULL OR r.status NOT IN ('failed'::row_status, 'blocked'::row_status)
+                OR r.attempts <> q.row_attempts)",
     )
     .execute(&mut *tx)
     .await?

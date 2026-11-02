@@ -1,23 +1,31 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
+
 import { Button, Select } from "@/components/ui";
+import { apiFetch } from "@/lib/api";
 
 import { useDataKeys } from "./keys";
 import {
   CRYPTO_OPS,
   calls,
   display,
+  identityOf,
   isCryptoNode,
+  keyFieldsOf,
+  lookupProblems,
   withCrypto,
   type CryptoOp,
   type CryptoSpec,
   missingSourceFields,
+  nodeFor,
   setFieldType,
   setRowNode,
   sourceFields,
   withInput,
   type FieldInput,
   type FieldRow,
+  type LookupInput,
   type TemplateJson
 } from "./model";
 import { SectionTitle, Setting, compactInput } from "./ui";
@@ -34,12 +42,117 @@ type Props = {
 
 const FIELD_TYPES = ["string", "integer", "number", "boolean", "datetime"];
 
-type Mode = "field" | "fields" | "response" | "literal" | "python";
+type Mode = "field" | "fields" | "response" | "literal" | "python" | "lookup";
 
 function modeOf(input: FieldInput): Mode {
   if (input.kind === "field") return input.fields.length > 1 ? "fields" : "field";
   if (input.kind === "none") return "field";
   return input.kind;
+}
+
+type EntitySummary = { entity: string; confirmed: number; total: number };
+
+/**
+ * A parent record migrated by another row or job (R10, ADR 0009): the
+ * entity, the field(s) of this file that hold the parent's business key, and
+ * what to read from the parent's confirmed record.
+ */
+function LookupSettings({
+  tpl,
+  input,
+  names,
+  canEdit,
+  onChange
+}: {
+  tpl: TemplateJson;
+  input: LookupInput;
+  names: string[];
+  canEdit: boolean;
+  onChange: (next: FieldInput) => void;
+}) {
+  const entities = useQuery({
+    queryKey: ["business-key-entities"],
+    queryFn: () => apiFetch<{ items: EntitySummary[] }>("/business-keys/entities"),
+    staleTime: 60_000
+  });
+  const own = identityOf(tpl)?.entity;
+  const known = new Map<string, string>();
+  for (const e of entities.data?.items ?? []) known.set(e.entity, `${e.confirmed.toLocaleString()} confirmed`);
+  if (own && !known.has(own)) known.set(own, "this template's records");
+  const keyFields = keyFieldsOf(input.key);
+  const problems = lookupProblems(input);
+  const set = (patch: Partial<LookupInput>) => onChange({ ...input, ...patch });
+
+  return (
+    <>
+      <Setting label="Parent entity" hint="The entity name the parent template declares under Record identity, e.g. customer.">
+        <input
+          className={compactInput}
+          list="lookup-entities"
+          value={input.entity}
+          placeholder="customer"
+          disabled={!canEdit}
+          onChange={(e) => set({ entity: e.target.value.trim() })}
+        />
+        <datalist id="lookup-entities">
+          {[...known.entries()].map(([name, note]) => (
+            <option key={name} value={name}>{note}</option>
+          ))}
+        </datalist>
+      </Setting>
+      <div className="flex flex-col gap-1 text-xs">
+        <span className="text-slate-500">Field(s) of this file holding the parent&apos;s business key, in order (several are joined with |):</span>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+          {names.map((n) => {
+            const on = keyFields.includes(n);
+            return (
+              <label key={n} className="flex items-center gap-1.5 font-mono">
+                <input
+                  type="checkbox"
+                  checked={on}
+                  disabled={!canEdit}
+                  onChange={() => set({ key: on ? input.key.filter((p) => !("field" in p && p.field === n)) : [...input.key, { field: n }] })}
+                />
+                {n}
+              </label>
+            );
+          })}
+        </div>
+      </div>
+      <Setting label="Value">
+        <Select
+          className="!min-h-8 !py-1 !text-xs"
+          value={input.field}
+          disabled={!canEdit}
+          onChange={(e) => set(e.target.value === "receipt" ? { field: "receipt", path: input.path ?? "$.id" } : { field: "id", path: undefined })}
+        >
+          <option value="id">The parent&apos;s destination id</option>
+          <option value="receipt">A value from the parent&apos;s confirmed response</option>
+        </Select>
+      </Setting>
+      {input.field === "receipt" ? (
+        <Setting label="JSONPath" hint="Into the parent's confirmed response, e.g. $.data.country">
+          <input className={compactInput} value={input.path ?? ""} disabled={!canEdit} onChange={(e) => set({ path: e.target.value })} />
+        </Setting>
+      ) : null}
+      <label className="flex items-center gap-1.5 text-xs text-slate-700">
+        <input type="checkbox" checked={input.optional} disabled={!canEdit} onChange={() => set({ optional: !input.optional })} />
+        A record may have no parent (empty key gives an empty value)
+      </label>
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        Resolved when the record is sent, from parents confirmed in this organization and campaign. If the parent is missing, failed or
+        unresolved, the record is <span className="font-medium text-amber-700">blocked</span>: nothing is sent, the reason shows in Exceptions,
+        and it is retried when the parent is confirmed (or with Retry).
+      </p>
+      {problems.length ? (
+        <ul className="list-disc pl-5 text-xs text-rose-700">
+          {problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
 }
 
 /**
@@ -105,7 +218,11 @@ export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onR
   const mode = modeOf(input);
   const missing = missingSourceFields(tpl, row);
 
-  const setInput = (next: FieldInput) => onChange(setRowNode(tpl, callIndex, row.kind, row.path, withInput(row.node, next)));
+  const setInput = (next: FieldInput) => {
+    const keepsCrypto = next.kind === "response" || (next.kind === "field" && next.fields.length === 1);
+    const node = row.kind !== "body" && isCryptoNode(row.node) && !keepsCrypto ? nodeFor(next) : withInput(row.node, next);
+    onChange(setRowNode(tpl, callIndex, row.kind, row.path, node));
+  };
   const setMode = (m: Mode) => {
     const first = input.kind === "field" ? input.fields[0] ?? names[0] ?? "" : names[0] ?? "";
     switch (m) {
@@ -119,6 +236,8 @@ export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onR
         return setInput({ kind: "literal", value: "" });
       case "python":
         return setInput({ kind: "python", expr: "row['" + (first || "field") + "']" });
+      case "lookup":
+        return setInput({ kind: "lookup", entity: "", key: first ? [{ field: first }] : [], field: "id", optional: false });
     }
   };
 
@@ -140,6 +259,7 @@ export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onR
         {earlier.length ? <option value="response">The response of an earlier call</option> : null}
         <option value="literal">A fixed value</option>
         {row.kind === "body" ? <option value="python">A Python expression ($py)</option> : null}
+        <option value="lookup">A migrated parent record ($lookup)</option>
       </Select>
 
       {mode === "field" ? (
@@ -212,6 +332,10 @@ export function FieldPanel({ tpl, callIndex, row, record, canEdit, onChange, onR
         <Setting label="Value">
           <input className={compactInput} value={typeof input.value === "string" ? input.value : JSON.stringify(input.value ?? "")} disabled={!canEdit} onChange={(e) => setInput({ kind: "literal", value: e.target.value })} />
         </Setting>
+      ) : null}
+
+      {mode === "lookup" && input.kind === "lookup" ? (
+        <LookupSettings tpl={tpl} input={input} names={names} canEdit={canEdit} onChange={setInput} />
       ) : null}
 
       {mode === "python" && input.kind === "python" ? (

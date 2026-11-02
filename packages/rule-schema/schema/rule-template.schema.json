@@ -107,7 +107,8 @@
         }
       }
     },
-    "reconciliation": { "$ref": "#/$defs/reconciliation" }
+    "reconciliation": { "$ref": "#/$defs/reconciliation" },
+    "identity": { "$ref": "#/$defs/identity" }
   },
   "$defs": {
     "mapping": {
@@ -122,23 +123,27 @@
       }
     },
     "payloadNode": {
-      "description": "A body value: a literal, a sigil ({\"$from\"}, {\"$literal\"}, {\"$fromResponse\",\"path\"}, {\"$py\"}, {\"$crypto\"}), a field pipeline ({..., \"$steps\": [...]}) or a nested object/array of these. $literal values are data and are not inspected.",
+      "description": "A body value: a literal, a sigil ({\"$from\"}, {\"$literal\"}, {\"$fromResponse\",\"path\"}, {\"$lookup\"}, {\"$py\"}, {\"$crypto\"}), a field pipeline ({..., \"$steps\": [...]}) or a nested object/array of these. $literal values are data and are not inspected.",
       "if": { "type": "object", "required": ["$steps"] },
       "then": { "$ref": "#/$defs/fieldPipeline" },
       "else": {
         "if": { "type": "object", "required": ["$literal"] },
         "then": {},
         "else": {
-         "if": { "type": "object", "required": ["$crypto"] },
-         "then": { "$ref": "#/$defs/cryptoNode" },
-         "else": {
-          "if": { "type": "object" },
-          "then": { "additionalProperties": { "$ref": "#/$defs/payloadNode" } },
+          "if": { "type": "object", "required": ["$crypto"] },
+          "then": { "$ref": "#/$defs/cryptoNode" },
           "else": {
-            "if": { "type": "array" },
-            "then": { "items": { "$ref": "#/$defs/payloadNode" } }
+            "if": { "type": "object", "required": ["$lookup"] },
+            "then": { "$ref": "#/$defs/lookupExpr" },
+            "else": {
+              "if": { "type": "object" },
+              "then": { "additionalProperties": { "$ref": "#/$defs/payloadNode" } },
+              "else": {
+                "if": { "type": "array" },
+                "then": { "items": { "$ref": "#/$defs/payloadNode" } }
+              }
+            }
           }
-         }
         }
       }
     },
@@ -202,10 +207,73 @@
         },
         "$fromResponse": { "type": "string", "minLength": 1 },
         "path": { "type": "string", "minLength": 1, "pattern": "^\\$" },
+        "$lookup": { "$ref": "#/$defs/lookupBody" },
         "$steps": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/fieldStep" } }
       },
       "dependentRequired": { "$fromResponse": ["path"], "path": ["$fromResponse"] },
-      "not": { "required": ["$from", "$fromResponse"] }
+      "allOf": [
+        { "not": { "required": ["$from", "$fromResponse"] } },
+        { "not": { "required": ["$from", "$lookup"] } },
+        { "not": { "required": ["$fromResponse", "$lookup"] } }
+      ]
+    },
+    "identity": {
+      "description": "The records this template creates, for business-key relationships (ADR 0009): entity names them, key is the source business key, step/idPath say which confirmed receipt carries the destination id (default: reconciliation.step / last step and reconciliation.idPath), onDuplicate decides a second row with the same key (fail, default; first_wins skips it; latest_wins re-points the key).",
+      "type": "object",
+      "required": ["entity", "key"],
+      "additionalProperties": false,
+      "properties": {
+        "entity": { "$ref": "#/$defs/entityName" },
+        "key": { "$ref": "#/$defs/keyExpr" },
+        "step": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "idPath": { "type": "string", "minLength": 1, "pattern": "^\\$" },
+        "onDuplicate": { "enum": ["fail", "first_wins", "latest_wins"] }
+      }
+    },
+    "entityName": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" },
+    "keyPart": {
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "required": ["$from"],
+          "additionalProperties": false,
+          "properties": { "$from": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "type": "object",
+          "required": ["$literal"],
+          "additionalProperties": false,
+          "properties": { "$literal": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
+    "keyExpr": {
+      "description": "A source business key: a field ({\"$from\"}), a literal, or a list of these joined with | (a composite key). Keys come from the source row only.",
+      "anyOf": [
+        { "$ref": "#/$defs/keyPart" },
+        { "type": "array", "minItems": 1, "maxItems": 5, "items": { "$ref": "#/$defs/keyPart" } }
+      ]
+    },
+    "lookupBody": {
+      "type": "object",
+      "required": ["entity", "key"],
+      "additionalProperties": false,
+      "properties": {
+        "entity": { "$ref": "#/$defs/entityName" },
+        "key": { "$ref": "#/$defs/keyExpr" },
+        "field": { "enum": ["id", "receipt"] },
+        "path": { "type": "string", "minLength": 1, "pattern": "^\\$" },
+        "optional": { "type": "boolean" }
+      },
+      "dependentSchemas": { "path": { "required": ["field"], "properties": { "field": { "const": "receipt" } } } }
+    },
+    "lookupExpr": {
+      "description": "The confirmed destination id (or receipt) of a record another row or job migrated, by entity and source business key, in the same organization and campaign (ADR 0009). A row whose parent is absent, failed or unresolved is blocked.",
+      "type": "object",
+      "required": ["$lookup"],
+      "additionalProperties": false,
+      "properties": { "$lookup": { "$ref": "#/$defs/lookupBody" } }
     },
     "fieldStep": {
       "if": { "type": "object", "required": ["$crypto"] },
@@ -389,7 +457,7 @@
       }
     },
     "valueExpr": {
-      "description": "A literal string, a row-field reference {\"$from\":\"name\"}, a literal wrapper {\"$literal\":\"...\"}, a prior-step response reference {\"$fromResponse\":\"stepName\",\"path\":\"$.data.id\"} (JSONPath), or a {\"$crypto\"} value (resolved inside the CallEndpoint activity; not in delivery.lookup or reconciliation.verify).",
+      "description": "A literal string, a row-field reference {\"$from\":\"name\"}, a literal wrapper {\"$literal\":\"...\"}, a prior-step response reference {\"$fromResponse\":\"stepName\",\"path\":\"$.data.id\"} (JSONPath), a migrated parent record {\"$lookup\":{\"entity\":\"customer\",\"key\":{\"$from\":\"customer_number\"}}}, or a {\"$crypto\"} value (resolved inside the CallEndpoint activity; not in delivery.lookup or reconciliation.verify).",
       "anyOf": [
         { "type": "string" },
         { "$ref": "#/$defs/cryptoNode" },
@@ -413,7 +481,8 @@
             "$fromResponse": { "type": "string", "minLength": 1 },
             "path":          { "type": "string", "minLength": 1, "pattern": "^\\$" }
           }
-        }
+        },
+        { "$ref": "#/$defs/lookupExpr" }
       ]
     }
   }

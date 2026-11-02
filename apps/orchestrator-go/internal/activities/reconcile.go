@@ -134,6 +134,9 @@ func (a *Activities) ReconcilePage(ctx context.Context, in ReconcilePageInput) (
 	if err != nil {
 		return out, err
 	}
+	if err := a.attachParents(ctx, jobID, rows, plan); err != nil {
+		return out, err
+	}
 
 	readback := mode == reconcile.ModeReadback && plan.Verify != nil
 	var authHeaders map[string]string
@@ -155,6 +158,8 @@ func (a *Activities) ReconcilePage(ctx context.Context, in ReconcilePageInput) (
 			}
 			res = reconcile.FromReadback(res, row, plan, a.verifyRecord(ctx, *plan.Verify, row, authHeaders))
 		}
+		// Parent links the record was written with, against the map now.
+		res = reconcile.CheckLinks(res, row)
 		results = append(results, res)
 		activity.RecordHeartbeat(ctx, row.Index)
 	}
@@ -229,7 +234,7 @@ func (a *Activities) verifyRecord(ctx context.Context, v template.ReconcileVerif
 
 func (a *Activities) loadReconcileRows(ctx context.Context, jobID, after int64, limit int) ([]reconcile.Row, error) {
 	rs, err := a.d.DB.Query(ctx, `
-		SELECT row_index, status::text, COALESCE(last_error, ''), row_json, response_json
+		SELECT row_index, status::text, COALESCE(last_error, ''), row_json, response_json, links_json
 		FROM job_rows WHERE job_id = $1 AND row_index > $2
 		ORDER BY row_index ASC LIMIT $3`, jobID, after, limit)
 	if err != nil {
@@ -239,12 +244,15 @@ func (a *Activities) loadReconcileRows(ctx context.Context, jobID, after int64, 
 	var rows []reconcile.Row
 	for rs.Next() {
 		var r reconcile.Row
-		var source, response []byte
-		if err := rs.Scan(&r.Index, &r.Status, &r.Error, &source, &response); err != nil {
+		var source, response, links []byte
+		if err := rs.Scan(&r.Index, &r.Status, &r.Error, &source, &response, &links); err != nil {
 			return nil, err
 		}
 		if len(source) > 0 {
 			_ = json.Unmarshal(source, &r.Source)
+		}
+		if len(links) > 0 {
+			_ = json.Unmarshal(links, &r.Links)
 		}
 		r.Response = response
 		rows = append(rows, r)
@@ -284,6 +292,51 @@ func (a *Activities) loadReconcileRows(ctx context.Context, jobID, after int64, 
 		r.Steps[name] = reconcile.StepOutcome{Status: status, Response: body}
 	}
 	return rows, steps.Err()
+}
+
+// attachParents reads, in one batched lookup per page, the business-key map
+// entries the page's rows were linked to and those the verification call's
+// $lookup expressions name (ADR 0009).
+func (a *Activities) attachParents(ctx context.Context, jobID int64, rows []reconcile.Row, plan reconcile.Plan) error {
+	var verify any
+	if plan.Verify != nil {
+		raw, err := json.Marshal(plan.Verify)
+		if err != nil {
+			return err
+		}
+		_ = json.Unmarshal(raw, &verify)
+	}
+	seen := map[template.LookupRef]bool{}
+	var refs []template.LookupRef
+	add := func(r template.LookupRef) {
+		if !seen[r] {
+			seen[r] = true
+			refs = append(refs, r)
+		}
+	}
+	for _, row := range rows {
+		for _, l := range row.Links {
+			add(template.LookupRef{Entity: l.Entity, Key: l.Key})
+		}
+		if verify != nil {
+			for _, r := range template.CollectLookupRefsIn(row.Source, verify) {
+				add(r)
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	template.SortRefs(refs)
+	values, err := a.keys.lookup(ctx, jobID, refs, false)
+	if err != nil {
+		return fmt.Errorf("read business keys: %w", err)
+	}
+	parents := lookupMap(values)
+	for i := range rows {
+		rows[i].Parents = parents
+	}
+	return nil
 }
 
 func (a *Activities) saveReconcileRows(ctx context.Context, jobID, runID int64, results []reconcile.Result) error {

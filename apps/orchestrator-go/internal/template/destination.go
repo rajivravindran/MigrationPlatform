@@ -186,6 +186,9 @@ func renderValue(tpl any, ctx *Context, at []any) (any, error) {
 			path, _ := v["path"].(string)
 			return ctx.ResolveResponsePath(step, path)
 		}
+		if body, ok := v[LookupKey]; ok {
+			return ctx.resolveLookup(body)
+		}
 		if lit, ok := v["$literal"]; ok {
 			return lit, nil
 		}
@@ -253,6 +256,12 @@ func renderPipeline(node map[string]any, steps any, ctx *Context) (any, error) {
 				return nil, err
 			}
 			input = v
+		} else if body, ok := node[LookupKey]; ok {
+			v, err := ctx.resolveLookup(body)
+			if err != nil {
+				return nil, err
+			}
+			input = v
 		}
 	}
 	return map[string]any{ValueKey: input, StepsKey: steps}, nil
@@ -285,7 +294,7 @@ func HasFieldSteps(v any) bool {
 }
 
 // resolveValueExpr maps a schema "ValueExpr" (string | {$from} | {$literal} |
-// {$fromResponse,path}) to a concrete string.
+// {$fromResponse,path} | {$lookup}) to a concrete string.
 // Returns (value, true, nil) on success, ("", false, nil) when a $from
 // reference resolves to a missing/nil row value, and a non-nil error for
 // $fromResponse expressions that cannot be resolved (hard failure).
@@ -323,6 +332,16 @@ func resolveValueAt(expr any, ctx *Context, target, name string) (string, bool, 
 			}
 			if rv == nil {
 				return "", false, fmt.Errorf("JSONPath %q resolved to null in response of step %q", path, step)
+			}
+			return coerceToString(rv), true, nil
+		}
+		if body, ok := v[LookupKey]; ok {
+			rv, err := ctx.resolveLookup(body)
+			if err != nil {
+				return "", false, err
+			}
+			if rv == nil {
+				return "", false, nil
 			}
 			return coerceToString(rv), true, nil
 		}

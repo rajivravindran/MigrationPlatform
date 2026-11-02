@@ -27,7 +27,9 @@ type Totals struct {
 	Processed  int64 `json:"processed"`
 	Failed     int64 `json:"failed"`
 	Unresolved int64 `json:"unresolved"`
-	Total      int64 `json:"total"`
+	// Blocked rows wait for a parent record (ADR 0009); nothing was sent.
+	Blocked int64 `json:"blocked"`
+	Total   int64 `json:"total"`
 }
 
 // Terminal job statuses as persisted in jobs.status.
@@ -59,7 +61,7 @@ func TerminalStatus(t Totals, o Outcome) string {
 		return StatusCancelled
 	case o.Error != "":
 		return StatusFailed
-	case t.Failed > 0 || t.Unresolved > 0 || t.Total == 0:
+	case t.Failed > 0 || t.Unresolved > 0 || t.Blocked > 0 || t.Total == 0:
 		return StatusFailed
 	default:
 		return StatusSucceeded
@@ -80,8 +82,12 @@ func Explain(status string, t Totals, o Outcome, priorError string) string {
 		return "earlier execution error kept: " + priorError
 	case t.Total == 0:
 		return "no source rows were read"
-	case t.Failed > 0 || t.Unresolved > 0:
-		return fmt.Sprintf("%d of %d rows failed, %d unresolved", t.Failed, t.Total, t.Unresolved)
+	case t.Failed > 0 || t.Unresolved > 0 || t.Blocked > 0:
+		msg := fmt.Sprintf("%d of %d rows failed, %d unresolved", t.Failed, t.Total, t.Unresolved)
+		if t.Blocked > 0 {
+			msg += fmt.Sprintf(", %d blocked on a parent record", t.Blocked)
+		}
+		return msg
 	case status == StatusSucceeded:
 		return fmt.Sprintf("all %d rows succeeded", t.Total)
 	default:
@@ -97,8 +103,9 @@ func CountRows(ctx context.Context, db *pgxpool.Pool, jobID int64) (Totals, erro
             count(*) FILTER (WHERE status = 'succeeded'::row_status),
             count(*) FILTER (WHERE status = 'failed'::row_status),
             count(*) FILTER (WHERE status = 'unresolved'::row_status),
+            count(*) FILTER (WHERE status = 'blocked'::row_status),
             count(*)
-        FROM job_rows WHERE job_id = $1`, jobID).Scan(&t.Processed, &t.Failed, &t.Unresolved, &t.Total)
+        FROM job_rows WHERE job_id = $1`, jobID).Scan(&t.Processed, &t.Failed, &t.Unresolved, &t.Blocked, &t.Total)
 	return t, err
 }
 

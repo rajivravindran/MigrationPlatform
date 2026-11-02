@@ -37,6 +37,9 @@ type Checkpoint struct {
 	Processed    int64 `json:"processed"`
 	Failed       int64 `json:"failed"`
 	Unresolved   int64 `json:"unresolved,omitempty"`
+	// Blocked and Skipped count business-key outcomes (ADR 0009).
+	Blocked int64 `json:"blocked,omitempty"`
+	Skipped int64 `json:"skipped,omitempty"`
 	// Chunks carries the job's chunk counters and workers across runs
 	// (DEF-008/DEF-012). Absent in checkpoints written before them.
 	Chunks *ChunkCheckpoint `json:"chunks,omitempty"`
@@ -46,12 +49,12 @@ func (c Checkpoint) validate() error {
 	switch {
 	case c.Version != checkpointVersion:
 		return fmt.Errorf("checkpoint version %d is not supported (want %d)", c.Version, checkpointVersion)
-	case c.NextRowIndex < 0 || c.Processed < 0 || c.Failed < 0 || c.Unresolved < 0:
+	case c.NextRowIndex < 0 || c.Processed < 0 || c.Failed < 0 || c.Unresolved < 0 || c.Blocked < 0 || c.Skipped < 0:
 		return fmt.Errorf("checkpoint has negative position or totals: %+v", c)
 	case c.Offset.Items != c.NextRowIndex:
 		return fmt.Errorf("checkpoint offset is at row %d but next row index is %d", c.Offset.Items, c.NextRowIndex)
-	case c.Processed+c.Failed+c.Unresolved > c.NextRowIndex:
-		return fmt.Errorf("checkpoint counts %d outcomes for %d rows", c.Processed+c.Failed+c.Unresolved, c.NextRowIndex)
+	case c.Processed+c.Failed+c.Unresolved+c.Blocked+c.Skipped > c.NextRowIndex:
+		return fmt.Errorf("checkpoint counts %d outcomes for %d rows", c.Processed+c.Failed+c.Unresolved+c.Blocked+c.Skipped, c.NextRowIndex)
 	}
 	return nil
 }

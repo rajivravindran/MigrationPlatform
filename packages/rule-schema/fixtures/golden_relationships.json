@@ -1,0 +1,91 @@
+{
+  "id": "rt_subscriptions",
+  "version": 1,
+  "name": "Subscriptions (children of customers)",
+  "source": {
+    "type": "csv",
+    "schema": [
+      { "name": "subscription_number", "type": "string" },
+      { "name": "customer_number", "type": "string" },
+      { "name": "region", "type": "string" },
+      { "name": "plan", "type": "string" },
+      { "name": "reseller_code", "type": "string" }
+    ]
+  },
+  "preprocess": [],
+  "identity": {
+    "entity": "subscription",
+    "key": { "$from": "subscription_number" },
+    "step": "createSubscription",
+    "idPath": "$.data.id",
+    "onDuplicate": "fail"
+  },
+  "steps": [
+    {
+      "name": "createSubscription",
+      "mapping": {
+        "payload": {
+          "customerId": {
+            "$lookup": {
+              "entity": "customer",
+              "key": [{ "$from": "region" }, { "$from": "customer_number" }]
+            }
+          },
+          "resellerId": {
+            "$lookup": { "entity": "reseller", "key": { "$from": "reseller_code" }, "optional": true }
+          },
+          "billingCountry": {
+            "$lookup": {
+              "entity": "customer",
+              "key": [{ "$from": "region" }, { "$from": "customer_number" }],
+              "field": "receipt",
+              "path": "$.data.country"
+            },
+            "$steps": [{ "fn": "builtin.upper" }]
+          },
+          "plan": { "$from": "plan" }
+        }
+      },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://billing.example.com/v1/customers/{customerId}/subscriptions",
+        "pathParams": {
+          "customerId": {
+            "$lookup": { "entity": "customer", "key": [{ "$from": "region" }, { "$from": "customer_number" }] }
+          }
+        },
+        "idempotencyHeader": "Idempotency-Key",
+        "delivery": { "mode": "idempotent" }
+      }
+    },
+    {
+      "name": "activate",
+      "mapping": { "payload": { "state": { "$literal": "active" } } },
+      "destination": {
+        "type": "http",
+        "method": "POST",
+        "url": "https://billing.example.com/v1/subscriptions/{id}/activate",
+        "pathParams": { "id": { "$fromResponse": "createSubscription", "path": "$.data.id" } }
+      }
+    }
+  ],
+  "reconciliation": {
+    "step": "createSubscription",
+    "idPath": "$.data.id",
+    "verify": {
+      "method": "GET",
+      "url": "https://billing.example.com/v1/subscriptions/{id}",
+      "pathParams": { "id": { "$fromResponse": "createSubscription", "path": "$.data.id" } },
+      "foundPath": "$.data.id",
+      "compare": [
+        {
+          "path": "$.data.customerId",
+          "expect": {
+            "$lookup": { "entity": "customer", "key": [{ "$from": "region" }, { "$from": "customer_number" }] }
+          }
+        }
+      ]
+    }
+  }
+}

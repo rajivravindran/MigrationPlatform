@@ -61,7 +61,7 @@ type Job = {
 type RowsPage = {
   items: JobRow[];
   total: number;
-  counts: { all: number; succeeded: number; failed: number; unresolved: number; in_flight: number; skipped?: number };
+  counts: { all: number; succeeded: number; failed: number; unresolved: number; blocked?: number; in_flight: number; skipped?: number };
   counts_exact?: boolean;
 };
 
@@ -73,12 +73,13 @@ const ROW_FILTERS = [
   ["succeeded", "Succeeded"],
   ["failed", "Failed"],
   ["unresolved", "Unresolved"],
+  ["blocked", "Blocked"],
   ["in_flight", "In flight"]
 ] as const;
 type RowFilter = (typeof ROW_FILTERS)[number][0];
 
 function resultText(r: JobRow): string {
-  if (r.status === "failed" || r.status === "unresolved") return r.last_error ?? explainFailure(r)?.headline ?? "";
+  if (r.status === "failed" || r.status === "unresolved" || r.status === "blocked") return r.last_error ?? explainFailure(r)?.headline ?? "";
   if (r.status === "succeeded") {
     const resp = r.response_json;
     if (resp && typeof resp === "object" && !Array.isArray(resp)) {
@@ -115,8 +116,8 @@ function RecordsTab({ jobId, active, onOpen }: { jobId: string; active: boolean;
             key={f}
             active={filter === f}
             label={label}
-            count={counts ? counts[f] : null}
-            tone={f === "failed" ? "fail" : f === "unresolved" ? "warn" : undefined}
+            count={counts ? counts[f] ?? 0 : null}
+            tone={f === "failed" ? "fail" : f === "unresolved" || f === "blocked" ? "warn" : undefined}
             onClick={() => {
               setFilter(f);
               setPage(1);
@@ -164,7 +165,7 @@ function RecordsTab({ jobId, active, onOpen }: { jobId: string; active: boolean;
                   <td className="truncate px-3 text-slate-900" title={label ? `${label.key}: ${label.value}` : undefined}>{label?.value ?? "—"}</td>
                   <td className="px-3"><Chip tone={rowTone(r.status)}>{rowStatusLabel(r.status)}</Chip></td>
                   <td className="tnum px-3 text-right text-slate-600">{r.attempts}</td>
-                  <td className={clsx("truncate px-3 text-[12px]", r.status === "failed" ? "text-rose-700" : r.status === "unresolved" ? "text-amber-700" : "text-slate-600")} title={resultText(r)}>
+                  <td className={clsx("truncate px-3 text-[12px]", r.status === "failed" ? "text-rose-700" : r.status === "unresolved" || r.status === "blocked" ? "text-amber-700" : "text-slate-600")} title={resultText(r)}>
                     {resultText(r)}
                   </td>
                   <td className="truncate px-3 text-[12px] text-slate-500">{relativeTime(r.updated_at)}</td>

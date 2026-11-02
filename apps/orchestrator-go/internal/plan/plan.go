@@ -29,6 +29,8 @@ type JobOutcome struct {
 	Processed  int64  // rows accepted by the destination
 	Failed     int64
 	Unresolved int64
+	// Blocked rows wait for a parent record (ADR 0009).
+	Blocked int64
 	// ExecError is set when the job's execution itself failed (not its rows).
 	ExecError string
 }
@@ -45,7 +47,7 @@ type Verdict struct {
 // platform cannot vouch for. A job that did not account for every row it read
 // — cancelled, errored or empty — never meets any rule.
 func Evaluate(rule Rule, job JobOutcome) Verdict {
-	bad := job.Failed + job.Unresolved
+	bad := job.Failed + job.Unresolved + job.Blocked
 	var pct float64
 	if job.Total > 0 {
 		pct = float64(bad) * 100 / float64(job.Total)

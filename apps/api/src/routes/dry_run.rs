@@ -415,6 +415,13 @@ fn resolve(template: &Value, row: &Value, location: &str, ph: &mut Vec<Value>) -
             ph.push(json!({"location": location, "step": "", "path": "", "text": text}));
             return Value::String(text);
         }
+        if let Some(body) = obj.get("$lookup") {
+            // A preview never reads the business-key map (ADR 0009).
+            let entity = body.get("entity").and_then(Value::as_str).unwrap_or("");
+            let text = format!("<placeholder: destination id of the migrated {entity} record>");
+            ph.push(json!({"location": location, "step": "$lookup", "path": entity, "text": text}));
+            return Value::String(text);
+        }
         if let Some(step) = obj.get("$fromResponse").and_then(Value::as_str) {
             let path = obj.get("path").and_then(Value::as_str).unwrap_or("$");
             let text = format!("<placeholder: response of {step} at {path}>");

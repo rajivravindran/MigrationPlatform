@@ -94,6 +94,13 @@ fn source_of(expr: &Value) -> String {
         let path = m.get("path").and_then(Value::as_str).unwrap_or("");
         return format!("response of {step} {path}").trim().to_string();
     }
+    if let Some(body) = m.get("$lookup") {
+        let entity = body
+            .get("entity")
+            .and_then(Value::as_str)
+            .unwrap_or("record");
+        return format!("migrated {entity} (business key)");
+    }
     if let Some(v) = m.get("$literal").or_else(|| m.get("$const")) {
         return format!("constant {}", show(v).unwrap_or_else(|| "null".into()));
     }

@@ -163,6 +163,10 @@ type RuleTemplate struct {
 	// Reconciliation identifies destination records and optionally declares
 	// a read-only verification call (ADR 0006).
 	Reconciliation *Reconciliation `json:"reconciliation,omitempty"`
+	// Identity declares the entity and business key of the records this
+	// template creates, so other rows and jobs can reach them with $lookup
+	// (ADR 0009).
+	Identity *Identity `json:"identity,omitempty"`
 }
 
 // Reconciliation is the template's reconciliation block.
