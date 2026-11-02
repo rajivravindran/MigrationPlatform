@@ -113,8 +113,8 @@ transformWorker:
     targetCPUUtilizationPercentage: 70
   seccompProfile: RuntimeDefault
   env:
-    SANDBOX_TIMEOUT_SECONDS: "5"
-    SANDBOX_MEMORY_MB: "256"
+    SANDBOX_TIMEOUT_S: "5"
+    SANDBOX_MEMORY_BYTES: "268435456"
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -146,6 +146,10 @@ web:
 secrets:
   create: true
   masterKey: "change-me-32-byte-key-change-me-32byte"
+  # Only while rotating the master key (docs/operations.md, "Rotating the
+  # master key"): the key being retired. Reads fall back to it; remove it once
+  # `migration-admin rotate-secrets` reports nothing left to re-wrap.
+  masterKeyPrev: ""
   jwtPrivateKey: ""
   jwtPublicKey: ""
   bridgeToken: ""

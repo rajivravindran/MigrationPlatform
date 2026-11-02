@@ -136,7 +136,7 @@ func (a *Activities) snapshotResults(ctx context.Context, jobID int64, cols []te
 	if err != nil {
 		return snap, fmt.Errorf("begin export snapshot: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if err := tx.QueryRow(ctx, `SELECT outcome_revision FROM jobs WHERE id = $1`, jobID).Scan(&snap.Revision); err != nil {
 		return snap, fmt.Errorf("load export revision: %w", err)
 	}

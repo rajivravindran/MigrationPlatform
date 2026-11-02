@@ -45,7 +45,12 @@ async fn keys_create_rotate_revoke_with_roles_and_audit() {
     // Create: admin only.
     for who in [&editor, &operator] {
         let (status, _) = h
-            .call(who, "POST", "/crypto-keys", Some(json!({"name": "pii-field-key"})))
+            .call(
+                who,
+                "POST",
+                "/crypto-keys",
+                Some(json!({"name": "pii-field-key"})),
+            )
             .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
@@ -64,20 +69,38 @@ async fn keys_create_rotate_revoke_with_roles_and_audit() {
     assert_eq!(created["token_count"], 0);
     assert_eq!(created["versions"].as_array().unwrap().len(), 1);
     assert_eq!(created["versions"][0]["version"], 1);
-    assert_eq!(created["versions"][0]["created_by_email"], "admin@org-a.test");
+    assert_eq!(
+        created["versions"][0]["created_by_email"],
+        "admin@org-a.test"
+    );
     assert!(created.get("ciphertext").is_none() && created.get("material").is_none());
 
     // Duplicate name, bad name.
     let (status, _) = h
-        .call(&h.a, "POST", "/crypto-keys", Some(json!({"name": "pii-field-key"})))
+        .call(
+            &h.a,
+            "POST",
+            "/crypto-keys",
+            Some(json!({"name": "pii-field-key"})),
+        )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = h
-        .call(&h.a, "POST", "/crypto-keys", Some(json!({"name": "bad name"})))
+        .call(
+            &h.a,
+            "POST",
+            "/crypto-keys",
+            Some(json!({"name": "bad name"})),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = h
-        .call(&h.a, "POST", "/crypto-keys", Some(json!({"name": "mrn-vault"})))
+        .call(
+            &h.a,
+            "POST",
+            "/crypto-keys",
+            Some(json!({"name": "mrn-vault"})),
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
 
@@ -127,7 +150,12 @@ async fn keys_create_rotate_revoke_with_roles_and_audit() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, rotated) = h
-        .call(&second_admin, "POST", "/crypto-keys/pii-field-key/rotate", None)
+        .call(
+            &second_admin,
+            "POST",
+            "/crypto-keys/pii-field-key/rotate",
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{rotated}");
     assert_eq!(rotated["current_version"], 2);
@@ -138,9 +166,7 @@ async fn keys_create_rotate_revoke_with_roles_and_audit() {
     assert_eq!(versions[0]["version"], 2);
     assert_eq!(versions[0]["created_by_email"], "ops@org-a.test");
     assert_eq!(versions[1]["version"], 1);
-    let (status, _) = h
-        .call(&h.a, "POST", "/crypto-keys/nope/rotate", None)
-        .await;
+    let (status, _) = h.call(&h.a, "POST", "/crypto-keys/nope/rotate", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Editors list (designer dropdown), operators do not; used_by is per org.
@@ -185,7 +211,12 @@ async fn keys_create_rotate_revoke_with_roles_and_audit() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, _) = h
-        .call(&h.a, "POST", "/crypto-keys", Some(json!({"name": "mrn-vault"})))
+        .call(
+            &h.a,
+            "POST",
+            "/crypto-keys",
+            Some(json!({"name": "mrn-vault"})),
+        )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "a revoked name stays taken");
     let (_, active) = h
@@ -232,20 +263,56 @@ async fn crypto_nodes_validate_on_save() {
     // Shape errors are reported by the JSON Schema (instance path names the
     // $crypto node); ordering is checked after it.
     for (payload, needle) in [
-        (json!({"a": {"$crypto": {"op": "hash", "keyRef": "k", "$from": "aadhaar"}}}), "/a/$crypto/op"),
-        (json!({"a": {"$crypto": {"op": "encrypt", "$from": "aadhaar"}}}), "keyRef"),
-        (json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "../k", "$from": "aadhaar"}}}), "/a/$crypto/keyRef"),
-        (json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "k"}}}), "/a/$crypto"),
-        (json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "aadhaar", "$fromResponse": "create", "path": "$.x"}}}), "/a/$crypto"),
-        (json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "k", "alg": "rsa", "$from": "aadhaar"}}}), "/a/$crypto/alg"),
-        (json!({"a": {"$crypto": {"op": "tokenize", "keyRef": "k", "format": "digits", "$from": "aadhaar"}}}), "/a/$crypto/format"),
-        (json!({"a": {"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k"}}, {"fn": "builtin.trim"}]}}), "last step"),
-        (json!({"a": {"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id"}}]}}), "/a/$steps/0/$crypto"),
+        (
+            json!({"a": {"$crypto": {"op": "hash", "keyRef": "k", "$from": "aadhaar"}}}),
+            "/a/$crypto/op",
+        ),
+        (
+            json!({"a": {"$crypto": {"op": "encrypt", "$from": "aadhaar"}}}),
+            "keyRef",
+        ),
+        (
+            json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "../k", "$from": "aadhaar"}}}),
+            "/a/$crypto/keyRef",
+        ),
+        (
+            json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "k"}}}),
+            "/a/$crypto",
+        ),
+        (
+            json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "aadhaar", "$fromResponse": "create", "path": "$.x"}}}),
+            "/a/$crypto",
+        ),
+        (
+            json!({"a": {"$crypto": {"op": "encrypt", "keyRef": "k", "alg": "rsa", "$from": "aadhaar"}}}),
+            "/a/$crypto/alg",
+        ),
+        (
+            json!({"a": {"$crypto": {"op": "tokenize", "keyRef": "k", "format": "digits", "$from": "aadhaar"}}}),
+            "/a/$crypto/format",
+        ),
+        (
+            json!({"a": {"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k"}}, {"fn": "builtin.trim"}]}}),
+            "last step",
+        ),
+        (
+            json!({"a": {"$from": "id", "$steps": [{"$crypto": {"op": "encrypt", "keyRef": "k", "$from": "id"}}]}}),
+            "/a/$steps/0/$crypto",
+        ),
     ] {
         let (status, body) = h
-            .call(&h.a, "POST", "/rule-templates", Some(template("bad", payload.clone())))
+            .call(
+                &h.a,
+                "POST",
+                "/rule-templates",
+                Some(template("bad", payload.clone())),
+            )
             .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{payload}: {body}");
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{payload}: {body}"
+        );
         assert!(body.to_string().contains(needle), "{needle}: {body}");
     }
 
@@ -301,12 +368,24 @@ fn base64_std(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }

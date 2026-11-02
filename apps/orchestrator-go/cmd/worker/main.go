@@ -103,17 +103,18 @@ func main() {
 		}
 	}
 	deps := activities.Deps{
-		Quota:            destQuota,
-		DB:               pg,
-		Redis:            rds,
-		HTTP:             security.NewEgressHTTPClient(30*time.Second, cfg.AllowPrivateDestinations),
-		LicenseHTTP:      &http.Client{Timeout: 10 * time.Second},
-		SecretsMasterKey: cfg.SecretsMasterKey,
-		RateLimiter:      hostLimiter,
-		MaxResponseBytes: cfg.MaxResponseBytes,
-		LicenseCheckURL:  cfg.APIInternalURL + "/internal/license/authorize",
-		BridgeToken:      cfg.BridgeToken,
-		ChunkRowSlots:    cfg.RowChunkRowSlots,
+		Quota:                destQuota,
+		DB:                   pg,
+		Redis:                rds,
+		HTTP:                 security.NewEgressHTTPClient(30*time.Second, cfg.AllowPrivateDestinations),
+		LicenseHTTP:          &http.Client{Timeout: 10 * time.Second},
+		SecretsMasterKey:     cfg.SecretsMasterKey,
+		SecretsMasterKeyPrev: cfg.SecretsMasterKeyPrev,
+		RateLimiter:          hostLimiter,
+		MaxResponseBytes:     cfg.MaxResponseBytes,
+		LicenseCheckURL:      cfg.APIInternalURL + "/internal/license/authorize",
+		BridgeToken:          cfg.BridgeToken,
+		ChunkRowSlots:        cfg.RowChunkRowSlots,
 
 		AllowPrivateDestinations: cfg.AllowPrivateDestinations,
 		Admission: &activities.AdmissionConfig{

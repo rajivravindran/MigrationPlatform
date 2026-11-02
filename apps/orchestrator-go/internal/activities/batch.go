@@ -80,7 +80,7 @@ func (a *Activities) StartBatch(ctx context.Context, in StartBatchInput) (StartB
 	if err != nil {
 		return StartBatchOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if legacyID := BatchWorkflowID(in.OrgID, in.Bucket, in.Key, in.ETag); legacyID != workflowID {
 		var legacyBatchID int64
@@ -550,7 +550,7 @@ func (a *Activities) MaterializeBatchStages(ctx context.Context, in MaterializeB
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var (
 		campaignID  int64
@@ -853,7 +853,7 @@ func (a *Activities) StartBatchStageJob(ctx context.Context, in StartBatchStageJ
 	if err != nil {
 		return StartBatchStageJobOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var batchOrg int64
 	var batchBand int16

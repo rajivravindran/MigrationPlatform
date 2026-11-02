@@ -149,7 +149,7 @@ func publishReconciliation(t *testing.T, pool *pgxpool.Pool, org, job int64, ver
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	var run, revision int64
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO reconciliation_runs (org_id, job_id, revision, outcome_revision, mode, status)

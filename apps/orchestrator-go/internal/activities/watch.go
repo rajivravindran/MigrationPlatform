@@ -19,7 +19,6 @@ import (
 	"github.com/migration-platform/orchestrator/internal/connectors"
 	"github.com/migration-platform/orchestrator/internal/metrics"
 	"github.com/migration-platform/orchestrator/internal/priority"
-	"github.com/migration-platform/orchestrator/internal/security"
 )
 
 // ---------------- LoadConnector ----------------
@@ -243,7 +242,7 @@ func (a *Activities) loadSftpConnector(ctx context.Context, orgID, connectorID i
 	if err != nil {
 		return connectors.SftpConfig{}, connectors.SftpAuth{}, fmt.Errorf("load sftp secret: %w", err)
 	}
-	plain, err := security.DecryptSecret(a.d.SecretsMasterKey, ct, nonce)
+	plain, err := a.d.masterKeys().Decrypt(ct, nonce)
 	if err != nil {
 		return connectors.SftpConfig{}, connectors.SftpAuth{}, fmt.Errorf("decrypt sftp secret: %w", err)
 	}
@@ -383,7 +382,7 @@ func (a *Activities) AdvanceConnectorCursor(ctx context.Context, in AdvanceConne
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var raw []byte
 	err = tx.QueryRow(ctx, `
@@ -493,7 +492,7 @@ func (a *Activities) StartWatchObjectJob(ctx context.Context, in StartWatchObjec
 	if err != nil {
 		return StartWatchObjectJobOutput{}, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if legacyID := WatchWorkflowID(in.OrgID, in.Bucket, in.Key, in.ETag); legacyID != workflowID {
 		var legacyJobID, legacySourceID, legacyTplID int64

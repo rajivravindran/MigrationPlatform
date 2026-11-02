@@ -215,7 +215,7 @@ On a failed (and optionally succeeded) row:
 | **Status** | `implemented-unverified` (2026-11-02, P0 scope) |
 | **Priority** | P1 (regulated / PII pipelines) |
 | **Added** | 2026-08-07 |
-| **Related** | Existing AES-GCM `secrets` + `AES_MASTER_KEY` ([security.md](security.md)); preprocess / `$fromResponse`; destination `secretRef` |
+| **Related** | Existing AES-GCM `secrets` + `MASTER_KEY` ([security.md](security.md)); preprocess / `$fromResponse`; destination `secretRef` |
 
 **Problem**
 
@@ -248,7 +248,7 @@ Python sandbox:
 Key management:
 
 - **P0:** Org-managed data keys stored like today’s `secrets` table (AES-GCM
-  wrapped by `AES_MASTER_KEY`), with rotate + audit; keys never returned to UI
+  wrapped by `MASTER_KEY`), with rotate + audit; keys never returned to UI
 - **P1:** Optional external KMS (AWS KMS / GCP KMS / Azure Key Vault /
   HashiCorp Vault transit) via `keyRef` provider config; platform holds only
   KMS references / IAM
@@ -269,7 +269,7 @@ Key management:
 2. Step 2 decrypts `$.cipher` from step 1 response and uses plaintext in path
    param; Temporal inputs do not contain the DEK.
 3. Admin can create/rotate `keyRef`; old ciphertexts decrypt via key version.
-4. Docs state threat model vs platform `AES_MASTER_KEY` (auth secrets) vs
+4. Docs state threat model vs platform `MASTER_KEY` (auth secrets) vs
    field DEKs (data plane).
 
 **Implementation (2026-11-02, implemented-unverified).** P0 is built and

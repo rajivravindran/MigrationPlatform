@@ -47,7 +47,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.92.0
       - uses: Swatinem/rust-cache@v2
       - name: Bundle format unit tests
         run: cargo test --locked --manifest-path apps/api/Cargo.toml --lib -- releases::bundle
@@ -119,7 +121,9 @@ jobs:
         bundle: ${{ fromJSON(needs.verify.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.92.0
       - uses: Swatinem/rust-cache@v2
       - name: Re-verify on main
         id: digest

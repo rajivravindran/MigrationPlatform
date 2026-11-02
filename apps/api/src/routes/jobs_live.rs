@@ -226,7 +226,11 @@ fn file_name(row: &LiveRow) -> String {
     let r = &row.source_ref;
     row.stage_file
         .clone()
-        .or_else(|| r.get("filename").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| {
+            r.get("filename")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .or_else(|| {
             r.get("key")
                 .and_then(Value::as_str)
@@ -264,13 +268,20 @@ fn mode(totals: &Value, schema: Option<&Value>) -> Value {
         1
     };
     let mut m = json!({"rows": rows, "max_parallel_rows": max, "source": if reported.is_some() { "run" } else { "template" }});
-    if let Some(chunks) = reported.and_then(|e| e.get("chunks")).filter(|c| c.is_object()) {
+    if let Some(chunks) = reported
+        .and_then(|e| e.get("chunks"))
+        .filter(|c| c.is_object())
+    {
         m["chunks"] = chunks.clone();
     }
     // What the engine reports about how the run executes (WS5
     // `totals_json.execution`): `chunked` or `workflow`, worker count and
     // whether the whole source has been read.
-    for (key, out) in [("mode", "engine"), ("workers", "workers"), ("ingestDone", "ingest_done")] {
+    for (key, out) in [
+        ("mode", "engine"),
+        ("workers", "workers"),
+        ("ingestDone", "ingest_done"),
+    ] {
         if let Some(v) = reported.and_then(|e| e.get(key)) {
             m[out] = v.clone();
         }
@@ -485,7 +496,14 @@ async fn load_live(
     let sample_secs = crate::notifications::config().sample_secs;
     Ok(rows
         .iter()
-        .map(|r| live(r, samples.remove(&r.id).unwrap_or_default(), now, sample_secs))
+        .map(|r| {
+            live(
+                r,
+                samples.remove(&r.id).unwrap_or_default(),
+                now,
+                sample_secs,
+            )
+        })
         .collect())
 }
 
@@ -525,9 +543,12 @@ fn capacity(jobs: &[Live]) -> Vec<Value> {
     for l in jobs.iter().filter(|l| l.json["status"] == "running") {
         let rate = l.rate.unwrap_or(0.0);
         for d in &l.dests {
-            let e = by
-                .entry(d.destination.clone())
-                .or_insert((d.limit_rps, d.declared_limit, 0.0, Vec::new()));
+            let e = by.entry(d.destination.clone()).or_insert((
+                d.limit_rps,
+                d.declared_limit,
+                0.0,
+                Vec::new(),
+            ));
             // A declared limit wins over the default; the lowest declared
             // limit applies to a shared key.
             if d.declared_limit && (!e.1 || d.limit_rps < e.0) {
@@ -589,7 +610,10 @@ async fn job_progress(
     let cap = capacity(&others);
     out["capacity"] = json!(cap
         .into_iter()
-        .filter(|c| l.dests.iter().any(|d| c["destination"] == d.destination.as_str()))
+        .filter(|c| l
+            .dests
+            .iter()
+            .any(|d| c["destination"] == d.destination.as_str()))
         .collect::<Vec<_>>());
     Ok(Json(out))
 }
@@ -660,16 +684,15 @@ fn describe(r: &ActivityRow) -> String {
         "job.pause" => format!("Paused by {who}"),
         "job.resume" => format!("Resumed by {who}"),
         "job.cancel" => format!("Cancelled by {who}"),
-        "job.retry_all_failed" => format!(
-            "{who} retried {} failed records",
-            n(&d, "rows").max(0)
-        ),
+        "job.retry_all_failed" => format!("{who} retried {} failed records", n(&d, "rows").max(0)),
         "job.retry_export" => format!("{who} re-ran the results export"),
         "job.finished" => {
             let t = d.get("totals").cloned().unwrap_or(Value::Null);
             format!(
                 "Job finished: {} · {} succeeded, {} failed, {} unresolved",
-                d.get("status").and_then(Value::as_str).unwrap_or("finished"),
+                d.get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("finished"),
                 n(&t, "processed"),
                 n(&t, "failed"),
                 n(&t, "unresolved")
@@ -688,7 +711,9 @@ fn describe(r: &ActivityRow) -> String {
             "{who}: {} on {} exceptions ({})",
             a.trim_start_matches("job.exceptions_bulk_"),
             d.get("rows").and_then(Value::as_array).map_or(0, Vec::len),
-            d.get("group_title").and_then(Value::as_str).unwrap_or("selected records")
+            d.get("group_title")
+                .and_then(Value::as_str)
+                .unwrap_or("selected records")
         ),
         "job.failed" | "job.unresolved" => format!(
             "{}: {} succeeded, {} failed, {} unresolved",
@@ -782,7 +807,10 @@ mod tests {
         assert_eq!((d[0].limit_rps, d[0].calls_per_record), (30.0, 2));
         assert_eq!(d[1].destination, "{{base}}");
         assert_eq!(d[1].limit_rps, 50.0);
-        let single = destinations(&json!({"destination": {"url": "http://mock-crs:8099/v1/guests"}}), 50.0);
+        let single = destinations(
+            &json!({"destination": {"url": "http://mock-crs:8099/v1/guests"}}),
+            50.0,
+        );
         assert_eq!(single[0].destination, "mock-crs:8099");
         assert!(!single[0].declared_limit);
     }
@@ -807,7 +835,10 @@ mod tests {
         // Nothing persisted yet: the published totals stand.
         let mut t = json!({"processed": 3, "total": 3});
         apply_row_counts(&mut t, &[]);
-        assert_eq!((t["processed"].as_i64(), t["total"].as_i64()), (Some(3), Some(3)));
+        assert_eq!(
+            (t["processed"].as_i64(), t["total"].as_i64()),
+            (Some(3), Some(3))
+        );
         let mut t = Value::Null;
         apply_row_counts(&mut t, &[("succeeded".into(), 2)]);
         assert_eq!(t["processed"], 2);
@@ -853,7 +884,9 @@ mod tests {
             rule_template_version: 2,
             template_key: Some("rt_guests".into()),
             template_name: Some("Guests".into()),
-            schema_json: Some(json!({"destination": {"url": "https://crs.test/v1", "quota": {"requestsPerSecond": 50}}})),
+            schema_json: Some(
+                json!({"destination": {"url": "https://crs.test/v1", "quota": {"requestsPerSecond": 50}}}),
+            ),
             source_ref: json!({"filename": "guests.csv"}),
             stage_file: None,
             batch_id: None,
@@ -895,7 +928,11 @@ mod tests {
         assert_eq!(l.json["queue_wait_seconds"], 60);
         r.status = "succeeded".into();
         r.queue_state = Some("queued".into());
-        assert_eq!(live(&r, vec![], now, 5).json["queued"], false, "a finished job is not waiting");
+        assert_eq!(
+            live(&r, vec![], now, 5).json["queued"],
+            false,
+            "a finished job is not waiting"
+        );
     }
 
     #[test]
@@ -903,7 +940,10 @@ mod tests {
         let s = samples(20, 5);
         let now = s.last().unwrap().at + Duration::seconds(2);
         let l = live(
-            &row("running", json!({"processed": 1180, "failed": 15, "unresolved": 5, "total": 1264, "expected": 20000})),
+            &row(
+                "running",
+                json!({"processed": 1180, "failed": 15, "unresolved": 5, "total": 1264, "expected": 20000}),
+            ),
             s,
             now,
             15,
@@ -923,7 +963,10 @@ mod tests {
         let s = samples(20, 3);
         let now = s.last().unwrap().at + Duration::seconds(2);
         let l = live(
-            &row("running", json!({"processed": 600, "total": 600, "expected": 20000})),
+            &row(
+                "running",
+                json!({"processed": 600, "total": 600, "expected": 20000}),
+            ),
             s,
             now,
             15,
@@ -932,7 +975,12 @@ mod tests {
         assert_eq!(l.json["eta_seconds"], (20000 - 600) / 20);
 
         // Old jobs: no expected total, so no ETA and no remaining.
-        let l = live(&row("running", json!({"processed": 10, "total": 10})), Vec::new(), now, 15);
+        let l = live(
+            &row("running", json!({"processed": 10, "total": 10})),
+            Vec::new(),
+            now,
+            15,
+        );
         assert_eq!(l.json["expected"], Value::Null);
         assert_eq!(l.json["eta_seconds"], Value::Null);
         assert_eq!(l.json["remaining"], Value::Null);

@@ -13,12 +13,11 @@ The full plan (stages, success criteria, chaos steps) lives in
 ## Prereqs
 
 - `k6` >= 0.49 (`brew install k6` / `apt-get install k6`)
-- For laptop smoke: `docker compose up` via `make dev-up && make seed` — this
-  creates a published template and returns a `RULE_TEMPLATE_ID`.
+- For laptop smoke: `make up && make seed` — this creates a published
+  template (id `1` on a fresh stack).
 - For the 10M test: the Helm chart deployed with HPA enabled and a target
-  endpoint that can absorb sustained POST traffic (use the in-cluster
-  `echo-sink` Deployment from `infra/helm/charts/echo-sink` or point at a
-  staging API).
+  endpoint that can absorb sustained POST traffic (a staging API or your own
+  sink; the repository ships none).
 
 ## Generating synthetic inputs
 
@@ -34,29 +33,31 @@ buffering a 10M-row file in the browser.
 ## Running the laptop smoke test
 
 ```bash
+make smoke            # generates the CSV, signs in, runs k6 (ROWS=10000 by default)
+# or by hand:
 export API=http://localhost:8080
 export TOKEN=$(./scripts/login.sh)      # or paste from /auth/login
 export RULE_TEMPLATE_ID=1
 export SOURCE_CSV=/tmp/smoke.csv
-
 k6 run tests/load/smoke_laptop.js
 ```
 
-Budget on a MacBook Pro / 16 GB dev laptop:
+Budget on a MacBook Pro / 16 GB dev laptop (targets, not measured):
 
-- 10k rows complete in < 90 s with `ROW_CONCURRENCY=16`.
+- 10k rows complete in < 90 s (the template's `execution.maxParallelRows`
+  and the orchestrator's `ROW_CHUNK*` settings decide row concurrency).
 - p95 end-to-end latency per row < 500 ms (httpbin.org sink).
 - Zero failed rows.
 
 ## Running the 10M-row test in Kubernetes
 
-```bash
-export API=https://migration.example.com
-export TOKEN=$(cursor secrets get migration/admin-token)
-export RULE_TEMPLATE_ID=42
-export WATCHED_PREFIX_BUCKET=migration
-export WATCHED_PREFIX_GLOB='huge_part_*.csv'
+Create the ConfigMap `k6-load-config` (keys `rule_template_id` and
+`source_ref_json`, the `source_ref` that `POST /files` returned for the
+uploaded input) and the Secret `k6-load-token` (key `token`) first; `API`
+and `EXPECTED_TOTAL_ROWS` are set in `tests/load/k6-job.yaml` (the API
+service is `<release>-migration-platform-api`).
 
+```bash
 kubectl -n migration apply -f tests/load/k6-job.yaml
 kubectl -n migration logs job/k6-load -f
 ```

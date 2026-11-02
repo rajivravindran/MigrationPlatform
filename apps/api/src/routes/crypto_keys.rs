@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
-use crate::middleware::auth::{require_role, AuthUser};
+use crate::middleware::auth::{require_person, require_role, AuthUser};
 use crate::security::audit::record_audit;
 use crate::state::AppState;
 
@@ -161,6 +161,7 @@ async fn list_keys(
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
     require_role(&claims, &["admin", "editor"])?;
+    require_person(&claims)?;
     let limit = q.limit.map(|l| l.clamp(1, MAX_PAGE));
     let offset = q.offset.unwrap_or(0).max(0);
     let pattern =
@@ -179,13 +180,14 @@ async fn list_keys(
     let filter = "k.org_id = $1
         AND ($2::text IS NULL OR k.name ILIKE $2 OR k.label ILIKE $2)
         AND ($3 OR k.revoked_at IS NULL)";
-    let total: i64 =
-        sqlx::query_scalar(&format!("SELECT count(*) FROM crypto_keys k WHERE {filter}"))
-            .bind(claims.org)
-            .bind(&pattern)
-            .bind(include_revoked)
-            .fetch_one(&state.db)
-            .await?;
+    let total: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM crypto_keys k WHERE {filter}"
+    ))
+    .bind(claims.org)
+    .bind(&pattern)
+    .bind(include_revoked)
+    .fetch_one(&state.db)
+    .await?;
     let items: Vec<KeyMeta> = sqlx::query_as(&format!(
         "SELECT {META_COLUMNS}, {USED_BY}
          FROM crypto_keys k LEFT JOIN users u ON u.id = k.updated_by
@@ -209,6 +211,7 @@ async fn get_key(
     Path(name): Path<String>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin", "editor"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     fetch_meta(&state.db, claims.org, &name)
         .await?
@@ -224,6 +227,7 @@ async fn create_key(
     Json(req): Json<CreateKey>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     let name = req.name.trim().to_string();
     validate_name(&name)?;
     let label = normalize_label(req.label)?;
@@ -234,12 +238,13 @@ async fn create_key(
     let (lookup_ct, lookup_nonce) = state.master_key.encrypt(&lookup)?;
 
     let mut tx = state.db.begin().await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM crypto_keys WHERE org_id = $1 AND name = $2)")
-            .bind(claims.org)
-            .bind(&name)
-            .fetch_one(&mut *tx)
-            .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM crypto_keys WHERE org_id = $1 AND name = $2)",
+    )
+    .bind(claims.org)
+    .bind(&name)
+    .fetch_one(&mut *tx)
+    .await?;
     if exists {
         return Err(ApiError::Conflict(format!(
             "key {name:?} already exists; rotate it or choose another name"
@@ -297,6 +302,7 @@ async fn rotate_key(
     Path(name): Path<String>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     let dek = random_key();
     let (dek_ct, dek_nonce) = state.master_key.encrypt(&dek)?;
@@ -372,6 +378,7 @@ async fn revoke_key(
     Path(name): Path<String>,
 ) -> ApiResult<Json<KeyMeta>> {
     require_role(&claims, &["admin"])?;
+    require_person(&claims)?;
     validate_name(&name)?;
     let revoked = sqlx::query(
         "UPDATE crypto_keys SET revoked_at = now(), updated_at = now(), updated_by = $3

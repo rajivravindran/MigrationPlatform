@@ -4,18 +4,21 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type Config struct {
-	DatabaseURL         string
-	RedisURL            string
-	TemporalHostPort    string
-	TemporalNamespace   string
-	OTLPEndpoint        string
-	MetricsAddr         string
-	SecretsMasterKey    string
-	ActivityConcurrency int
+	DatabaseURL       string
+	RedisURL          string
+	TemporalHostPort  string
+	TemporalNamespace string
+	OTLPEndpoint      string
+	MetricsAddr       string
+	SecretsMasterKey  string
+	// SecretsMasterKeyPrev is MASTER_KEY_PREV (empty unless rotating).
+	SecretsMasterKeyPrev string
+	ActivityConcurrency  int
 
 	// Egress hardening. AllowPrivateDestinations must only be true in local
 	// development (compose networks resolve to private IPs).
@@ -73,6 +76,9 @@ func Load() (Config, error) {
 		OTLPEndpoint:      os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		MetricsAddr:       getenv("METRICS_ADDR", ":9464"),
 		SecretsMasterKey:  os.Getenv("MASTER_KEY"),
+		// The key being retired during a master-key rotation; reads fall
+		// back to it (docs/operations.md, "Rotating the master key").
+		SecretsMasterKeyPrev: strings.TrimSpace(os.Getenv("MASTER_KEY_PREV")),
 
 		AllowPrivateDestinations: getenv("ALLOW_PRIVATE_DESTINATIONS", "false") == "true",
 	}

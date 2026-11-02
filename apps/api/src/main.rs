@@ -65,7 +65,12 @@ async fn main() -> anyhow::Result<()> {
     }
     let minio = state::build_s3_client(&cfg).await?;
     let jwt_keys = security::JwtKeys::load(&cfg)?;
-    let master_key = security::MasterKey::from_env_value(&cfg.master_key)?;
+    let master_key = security::MasterKey::from_config(&cfg)?;
+    if master_key.has_previous() {
+        tracing::warn!(
+            "MASTER_KEY_PREV is set: reads fall back to the previous master key; run `migration-admin rotate-secrets`, then remove it"
+        );
+    }
 
     // Progress sampling, stall/SLA monitoring and notification delivery.
     migration_api::notifications::worker::spawn(

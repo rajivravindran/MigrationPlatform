@@ -189,9 +189,8 @@ UI buttons and their API equivalents:
 
 ## Admin CLI
 
-```bash
-migration-admin schedule list
-migration-admin schedule pause 42
-migration-admin schedule trigger 42
-migration-admin schedule reset-cursor 42  # clears incremental cursor
-```
+`migration-admin` has no schedule commands: use the API calls above (or
+the UI). The one schedule-related subcommand is
+`migration-admin merge-cursors [--connector <id>]`, which folds
+per-schedule discovery cursors into the connector-wide cursor before an
+orchestrator rollback (ADR 0005).

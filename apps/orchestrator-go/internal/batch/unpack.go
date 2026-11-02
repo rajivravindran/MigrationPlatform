@@ -104,8 +104,8 @@ func unpackTarGz(archivePath, destDir string, lim UnpackLimits) (*UnpackResult, 
 			return nil, fmt.Errorf("duplicate archive entry %q", name)
 		}
 		switch hdr.Typeflag {
-		case tar.TypeReg, tar.TypeRegA:
-			// ok
+		case tar.TypeReg:
+			// ok (tar.Reader already reports legacy TypeRegA entries as TypeReg)
 		case tar.TypeDir:
 			continue
 		case tar.TypeSymlink, tar.TypeLink:

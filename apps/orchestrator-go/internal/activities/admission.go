@@ -176,7 +176,7 @@ func (a *Activities) AdmitJob(ctx context.Context, in AdmitJobInput) (AdmitJobOu
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	// One admission decision at a time across every worker.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('bl007-admission'))`); err != nil {
 		return out, fmt.Errorf("admission lock: %w", err)

@@ -10,64 +10,87 @@ This runbook covers deploy, upgrade, day-2 operations, and incident response.
 - A managed Postgres 15+ or the bundled chart (`postgresql.enabled=true`).
 - Temporal server reachable over gRPC (recommend Temporal Cloud for prod).
 - MinIO or S3-compatible object storage.
-- An OTLP endpoint (this chart ships a collector by default).
+- An OTLP collector reachable as `otel-collector.<namespace>:4317` (the
+  chart points `OTEL_EXPORTER_OTLP_ENDPOINT` there; it does not install
+  one).
 
 ### Install
 
-```bash
-helm repo add migration-platform ./infra/helm
-kubectl create namespace migration
-kubectl -n migration create secret generic migration-platform \
-  --from-literal=JWT_SIGNING_KEY="$(openssl rand -hex 64)" \
-  --from-literal=AES_MASTER_KEY="$(openssl rand -hex 32)" \
-  --from-literal=DATABASE_URL="postgres://migration:...@pg:5432/migration" \
-  --from-literal=TEMPORAL_ADDRESS=temporal.svc:7233
+The chart is `infra/k8s/helm` (Postgres, Redis, MinIO and Temporal are
+optional subcharts). Secrets come from values and are rendered into the
+Secret `<release>-migration-platform-secrets`, which every pod loads:
+`secrets.masterKey` (`MASTER_KEY`), `secrets.bridgeToken` (`BRIDGE_TOKEN`,
+required, at least 32 characters), `secrets.jwtPrivateKey` /
+`secrets.jwtPublicKey` (PEM; the API reads them from `/run/secrets/`), and
+optionally `secrets.licenseServerToken` and `secrets.masterKeyPrev`.
+`DATABASE_URL`, `REDIS_URL` and `TEMPORAL_ADDRESS` are derived from the
+release in the ConfigMap `<release>-migration-platform-env`.
 
-helm install migration ./infra/helm/migration-platform -n migration \
-  -f infra/helm/values.prod.yaml
+```bash
+openssl genpkey -algorithm RSA -out jwt_private.pem -pkeyopt rsa_keygen_bits:2048
+openssl rsa -in jwt_private.pem -pubout -out jwt_public.pem
+
+helm dependency build infra/k8s/helm
+helm upgrade --install migration infra/k8s/helm \
+  --namespace migration --create-namespace \
+  -f infra/k8s/helm/values.yaml -f infra/k8s/helm/values-prod.yaml \
+  --set secrets.masterKey="$(openssl rand -base64 32)" \
+  --set secrets.bridgeToken="$(openssl rand -hex 32)" \
+  --set-file secrets.jwtPrivateKey=jwt_private.pem \
+  --set-file secrets.jwtPublicKey=jwt_public.pem
 ```
 
-Helm applies in order: CRDs → secrets/configmaps → **init Job** that runs
-`migration-admin migrate` → Deployments → Services/Ingress/HPA/PDB →
-CronJobs (backups).
+Keep the master key: everything stored encrypted needs it. A
+`pre-install,pre-upgrade` hook Job (`<release>-migration-platform-migrate`)
+runs `/app/migration-admin migrate` before the Deployments roll.
 
 ### Post-install bootstrap
 
+The admin CLI is `/app/migration-admin` in the API image (`/app` is not on
+`PATH`). With release `migration` the API Deployment is
+`migration-migration-platform-api`:
+
 ```bash
-kubectl -n migration exec deploy/migration-api -- \
-  migration-admin create-org --name "Production" --slug prod
-kubectl -n migration exec deploy/migration-api -- \
-  migration-admin create-user --org 1 --role admin \
+API=deploy/migration-migration-platform-api
+kubectl -n migration exec $API -- /app/migration-admin create-org --name "Production"
+kubectl -n migration exec $API -- /app/migration-admin create-user --org 1 --role admin \
   --email "ops@example.com" --password "$(openssl rand -hex 24)"
 ```
 
+`create-user` does not check password strength; generate one as above.
+
 ## Upgrades
 
-1. `helm diff upgrade migration ./infra/helm/migration-platform -f values.prod.yaml`
-2. Scale orchestrator to `minReplicas` just below the target to guarantee
-   headroom during rollout.
-3. `helm upgrade ...`. The `preUpgrade` Helm hook reruns migrations.
-4. Watch Temporal UI for stuck Workflows (usually none; all activities idempotent).
-5. Roll back with `helm rollback migration` if SLOs regress.
+1. Review the change: `helm template` (or the `helm diff` plugin) against
+   the running release.
+2. `helm upgrade ...` with the same values. The `pre-upgrade` hook reruns
+   migrations first.
+3. Watch Temporal UI for stuck Workflows.
+4. Roll back with `helm rollback migration` if SLOs regress (migrations
+   are not rolled back; read the release notes before downgrading).
 
 ## Backups
 
-A CronJob `migration-pg-backup` runs daily at 02:00 UTC, stores
-`pg_dump --format=custom` into MinIO under `backups/<yyyy-mm-dd>/`, and
-retains 30 days (configurable).
+With `backup.enabled` (default), the CronJob
+`<release>-migration-platform-pg-backup` runs `backup.schedule` (default
+`0 2 * * *`, 02:00 UTC), uploads `pg_dump --format=custom` to
+`s3://<backup.bucket>/pg/migration-<UTC timestamp>.dump` at
+`backup.endpoint`, and deletes dumps older than `backup.retentionDays`
+(default 14). It reads S3 credentials from the Secret named by
+`backup.accessKeySecretRef` / `backup.secretKeySecretRef` (default
+`migration-backup-s3`), which you create.
 
 ### Restore
 
 ```bash
 kubectl -n migration scale deploy --all --replicas=0
-kubectl -n migration exec -it deploy/postgres -- bash
-# inside:
-aws s3 cp s3://migration-backups/2026-04-18/migration.dump /tmp/
-pg_restore --clean --if-exists -d migration /tmp/migration.dump
-# then:
-kubectl -n migration scale deploy migration-api --replicas=2
-kubectl -n migration scale deploy migration-orchestrator --replicas=2
-kubectl -n migration scale deploy migration-transform-worker --replicas=2
+# from a pod with psql/pg_restore and the AWS CLI:
+aws --endpoint-url "$S3_ENDPOINT" s3 cp s3://migration-backups/pg/migration-20260418T020000Z.dump /tmp/
+pg_restore --clean --if-exists -d migration /tmp/migration-20260418T020000Z.dump
+# then scale the platform back up (release `migration`):
+kubectl -n migration scale deploy migration-migration-platform-api --replicas=2
+kubectl -n migration scale deploy migration-migration-platform-orchestrator --replicas=2
+kubectl -n migration scale deploy migration-migration-platform-transform-worker --replicas=2
 ```
 
 Full restore runbook (with Temporal resetworkflow guidance) lives in
@@ -79,8 +102,9 @@ Full restore runbook (with Temporal resetworkflow guidance) lives in
 
 1. Check Temporal Web: is the Workflow still heartbeating? If not, inspect
    history for a terminal failure.
-2. Check orchestrator pod logs: `kubectl logs -l app=migration-orchestrator --tail=200`.
-3. Look at Grafana → "Migration / Overview" → Shard backlog panel.
+2. Check orchestrator pod logs:
+   `kubectl logs -l app.kubernetes.io/component=orchestrator --tail=200`.
+3. Look at Grafana → "Migration Platform — Overview" → "Temporal backlog".
 4. If a pod is wedged, `kubectl delete pod` it; Temporal resumes cleanly.
 5. If Postgres is the culprit, look at `pg_stat_activity` for long queries
    on `job_rows`; all row writes use `INSERT ... ON CONFLICT DO NOTHING` so
@@ -135,8 +159,10 @@ migration and is otherwise independent.
 
 ### High failure rate
 
-1. Alert `MigrationHighFailureRate` fires at `failed/total > 0.5%` for 10 min.
-2. Identify the endpoint via the Grafana "Per-destination" panel.
+1. Alert `JobFailedRowsRatio` (`infra/prometheus-alerts.yml`) fires when a
+   job fails more than 5% of its rows for 10 min.
+2. Find the job and its destination: Grafana → "Migration Platform — Job
+   Throughput" → "Rows failed / sec", then the job's page.
 3. Pause the job: `POST /jobs/{id}/pause`.
 4. Inspect a few failed rows: `GET /jobs/{id}/rows?status=failed`.
 5. When the downstream is healthy, resume or `POST /jobs/{id}/retry-failed`.
@@ -148,20 +174,39 @@ migration and is otherwise independent.
    run active" repeats, switch `overlap_policy` to `buffer_one`.
 3. Check timezone; Temporal runs in `spec_json.timezone`, not cluster UTC.
 
-### Rotating the AES master key
+### Rotating the master key
 
-1. Generate a new key; update the Secret with both `AES_MASTER_KEY` and
-   `AES_MASTER_KEY_PREV`.
-2. Restart the API (`kubectl rollout restart deploy/migration-api`). New
-   writes use the new key; reads try current then previous.
-3. Run `migration-admin rotate-secrets` to rewrap all `secrets.ciphertext`.
-4. Remove `AES_MASTER_KEY_PREV` from the Secret.
+`MASTER_KEY` wraps every stored credential (destination, connector, LLM and
+notification secrets) and every data key (`crypto_key_versions`) and
+token-vault lookup key (`crypto_keys`). The API and the orchestrator both
+read it.
 
-### Rotating JWT keys
+1. Generate a new key (`openssl rand -base64 32`). Set it as `MASTER_KEY`
+   and the current one as `MASTER_KEY_PREV` (Helm: `secrets.masterKey` and
+   `secrets.masterKeyPrev`; compose: the `api`, `orchestrator` and `migrate`
+   environments).
+2. Restart the API **and** the orchestrator. New writes use the new key;
+   reads try `MASTER_KEY`, then `MASTER_KEY_PREV`. The API logs a warning
+   while `MASTER_KEY_PREV` is set.
+3. Re-wrap everything:
+   `/app/migration-admin rotate-secrets --dry-run` (counts, changes nothing),
+   then `/app/migration-admin rotate-secrets` (`--batch-size n`, default
+   200). It prints a JSON report per kind (`scanned`, `current`,
+   `rewrapped`, `cleared` for revoked credentials whose value was wiped,
+   `unreadable`) and records a `master_key rewrap` Activity entry per
+   organization and batch it changed. It is idempotent: if it stops, run
+   it again. It exits non-zero if any value opens with neither key.
+4. When it reports nothing left to re-wrap ("MASTER_KEY_PREV can be
+   removed"), remove `MASTER_KEY_PREV` and restart the API and the
+   orchestrator.
 
-1. `migration-admin rotate-jwt` generates a new RSA keypair in `jwt_keys`.
-2. The API publishes both kids in `/.well-known/jwks.json`.
-3. After `JWT_OLD_KEY_TTL` (default 24h), the old key is archived.
+### Rotating the JWT signing key
+
+The API signs with one RSA keypair (`JWT_PRIVATE_KEY_PATH` /
+`JWT_PUBLIC_KEY_PATH`; Helm `secrets.jwtPrivateKey` / `secrets.jwtPublicKey`).
+Generate a new pair, update the values or files, and restart the API.
+Tokens signed with the old key are refused at once, so everyone signs in
+again (tokens live 12 h). There is no dual-key period or JWKS endpoint.
 
 ## Cost controls
 
@@ -223,8 +268,10 @@ timeout; the chunk is retried on another replica, which counts the rows
 the lost attempt recorded and sends nothing twice (operation ledger).
 Watch `row_chunks_total{outcome}`, `row_chunk_rows_total{how}` and
 `row_chunk_rows_in_flight` per pod to see how a job's work spreads.
-- `job_rows` hot columns are indexed; cold audit data is pruned after 180d.
-- Set `storage.retention.daysInput=30` and `daysResults=90` in values.yaml.
+- Activity (`audit_log`) is never pruned automatically; run
+  `migration-admin audit-prune --org <id>` (keeps `AUDIT_RETENTION_DAYS`,
+  default 2555). Uploaded files and results in object storage have no
+  lifecycle rule from the chart; set one on the bucket.
 
 ### Intake admission queue (BL-007)
 

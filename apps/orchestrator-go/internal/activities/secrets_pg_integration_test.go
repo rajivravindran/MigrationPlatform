@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/migration-platform/orchestrator/internal/security"
 	"github.com/migration-platform/orchestrator/internal/testdb"
 )
 
@@ -54,7 +55,7 @@ func TestPGSecretResolverScopes(t *testing.T) {
 	putSecret(t, pool, org, "crm_client", "cs-value", false)
 	putSecret(t, pool, org, "gone", "old", true)
 	putSecret(t, pool, other, "theirs", "x", false)
-	r := pgSecretResolver{db: pool, masterKey: testMasterKey}
+	r := pgSecretResolver{db: pool, masterKey: security.MasterKeys{Current: testMasterKey}}
 	ctx := context.Background()
 
 	for _, scope := range []secretScope{{JobID: job}, {OrgID: org}} {

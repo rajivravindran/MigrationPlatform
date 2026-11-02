@@ -72,10 +72,11 @@ Config:
 }
 ```
 
-Bootstrap:
-1. Create the connector via API or UI.
-2. `POST /connectors/{id}/oauth/salesforce/start` → returns a `login_url`.
-3. User authorises; the callback stores the refresh token.
+Bootstrap: create the connector (`POST /connectors` or the UI) with the
+config above and the client secret as `secret`; it is encrypted with the
+master key. There is no interactive OAuth sign-in:
+`GET /connectors/salesforce/oauth/callback` is a placeholder that only logs
+the redirect.
 
 ## Watched prefix (MinIO/S3)
 
