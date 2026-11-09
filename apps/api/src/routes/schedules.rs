@@ -41,6 +41,13 @@ pub struct CreateSchedule {
     pub overlap_policy: Option<String>,
     pub catchup_window_seconds: Option<i32>,
     pub enabled: Option<bool>,
+    /// Route arriving files into this published plan by step file patterns.
+    pub plan_id: Option<i64>,
+    /// Intake band for everything this schedule picks up (BL-007): `P0`,
+    /// `P1` or `P2`. Omitted or `null`: the connector's settings, filename
+    /// rules, object metadata or the default decide per file.
+    #[serde(default)]
+    pub priority: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -53,7 +60,7 @@ async fn list_schedules(
     AuthUser(claims): AuthUser,
 ) -> ApiResult<Json<ListResponse>> {
     let items: Vec<ScheduleRow> = sqlx::query_as(
-        "SELECT id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, created_by, created_at, updated_at
+        "SELECT id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, plan_id, priority, created_by, created_at, updated_at
          FROM schedules WHERE org_id = $1 ORDER BY name",
     )
     .bind(claims.org)
@@ -83,16 +90,38 @@ async fn create_schedule(
     }
     let catchup = req.catchup_window_seconds.unwrap_or(3600).max(0);
     let enabled = req.enabled.unwrap_or(true);
-    crate::sources::require_connector(&state.db, claims.org, req.connector_id).await?;
-    let template_owned: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM rule_templates WHERE id = $1 AND org_id = $2)",
+    let priority = match req.priority.as_ref().filter(|v| !v.is_null()) {
+        Some(v) => Some(crate::priority::parse_request_band(v, "priority")?),
+        None => None,
+    };
+    // One admission rule for every entry point (review A5): the connector
+    // must be one the schedule executor can read, and the template must be
+    // published at the version the schedule will pin.
+    crate::admission::admit_schedule_connector(&state.db, claims.org, req.connector_id).await?;
+    let binding = crate::admission::admit_template(
+        &state.db,
+        claims.org,
+        req.rule_template_id,
+        Some(req.rule_template_version),
     )
-    .bind(req.rule_template_id)
-    .bind(claims.org)
-    .fetch_one(&state.db)
     .await?;
-    if !template_owned {
-        return Err(ApiError::BadRequest("template not found".into()));
+
+    if let Some(plan_id) = req.plan_id {
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM plans WHERE id = $1 AND org_id = $2")
+                .bind(plan_id)
+                .bind(claims.org)
+                .fetch_optional(&state.db)
+                .await?;
+        match status.as_deref() {
+            Some("published") => {}
+            Some(_) => {
+                return Err(ApiError::BadRequest(format!(
+                    "plan {plan_id} is a draft; publish it before routing files to it"
+                )))
+            }
+            None => return Err(ApiError::BadRequest(format!("plan {plan_id} not found"))),
+        }
     }
 
     let schedule_id_str = format!("sch-{}-{}", claims.org, uuid::Uuid::new_v4().simple());
@@ -100,14 +129,14 @@ async fn create_schedule(
 
     // Insert Postgres row first so the Temporal payload can carry the DB schedule id.
     let row: ScheduleRow = sqlx::query_as(
-        "INSERT INTO schedules (org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy, catchup_window_seconds, enabled, temporal_schedule_id, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::schedule_overlap, $9, $10, $11, $12)
-         RETURNING id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, created_by, created_at, updated_at",
+        "INSERT INTO schedules (org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy, catchup_window_seconds, enabled, temporal_schedule_id, created_by, plan_id, priority)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::schedule_overlap, $9, $10, $11, $12, $13, $14)
+         RETURNING id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, plan_id, priority, created_by, created_at, updated_at",
     )
     .bind(claims.org)
     .bind(&req.name)
-    .bind(req.rule_template_id)
-    .bind(req.rule_template_version)
+    .bind(binding.id)
+    .bind(binding.version)
     .bind(req.connector_id)
     .bind(&normalised_spec)
     .bind(&timezone)
@@ -116,6 +145,8 @@ async fn create_schedule(
     .bind(enabled)
     .bind(&schedule_id_str)
     .bind(created_by)
+    .bind(req.plan_id)
+    .bind(priority)
     .fetch_one(&state.db)
     .await
     .map_err(|e| match &e {
@@ -133,9 +164,10 @@ async fn create_schedule(
             &json!({
                 "orgId": claims.org,
                 "scheduleId": row.id,
-                "ruleTemplateId": req.rule_template_id,
-                "ruleTemplateVersion": req.rule_template_version,
+                "ruleTemplateId": binding.id,
+                "ruleTemplateVersion": binding.version,
                 "connectorId": req.connector_id,
+                "planId": req.plan_id,
             }),
             &overlap,
             catchup,
@@ -175,7 +207,7 @@ async fn get_schedule(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<ScheduleRow>> {
     let row: Option<ScheduleRow> = sqlx::query_as(
-        "SELECT id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, created_by, created_at, updated_at
+        "SELECT id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, plan_id, priority, created_by, created_at, updated_at
          FROM schedules WHERE id = $1 AND org_id = $2",
     )
     .bind(id)
@@ -192,6 +224,10 @@ pub struct UpdateSchedule {
     pub catchup_window_seconds: Option<i32>,
     pub timezone: Option<String>,
     pub overlap_policy: Option<String>,
+    /// Intake band (BL-007); `null` clears it, omitted leaves it. Applies to
+    /// files picked up from now on; jobs already admitted keep theirs.
+    #[serde(default, deserialize_with = "crate::priority::present")]
+    pub priority: Option<Value>,
 }
 
 async fn update_schedule(
@@ -205,7 +241,7 @@ async fn update_schedule(
         crate::security::license::require_licensed()?;
     }
     let mut existing: ScheduleRow = sqlx::query_as(
-        "SELECT id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, created_by, created_at, updated_at
+        "SELECT id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, plan_id, priority, created_by, created_at, updated_at
          FROM schedules WHERE id = $1 AND org_id = $2",
     )
     .bind(id)
@@ -260,11 +296,19 @@ async fn update_schedule(
         }
         existing.overlap_policy = overlap;
     }
+    let before_priority = existing.priority;
+    if let Some(v) = req.priority {
+        existing.priority = if v.is_null() {
+            None
+        } else {
+            Some(crate::priority::parse_request_band(&v, "priority")?)
+        };
+    }
 
     let row: ScheduleRow = sqlx::query_as(
-        "UPDATE schedules SET spec_json = $1, timezone = $2, overlap_policy = $3::schedule_overlap, catchup_window_seconds = $4, enabled = $5, updated_at = now()
+        "UPDATE schedules SET spec_json = $1, timezone = $2, overlap_policy = $3::schedule_overlap, catchup_window_seconds = $4, enabled = $5, priority = $8, updated_at = now()
          WHERE id = $6 AND org_id = $7
-         RETURNING id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, created_by, created_at, updated_at",
+         RETURNING id, org_id, name, rule_template_id, rule_template_version, connector_id, spec_json, timezone, overlap_policy::text AS overlap_policy, catchup_window_seconds, enabled, next_run_at, last_run_at, temporal_schedule_id, plan_id, priority, created_by, created_at, updated_at",
     )
     .bind(&existing.spec_json)
     .bind(&existing.timezone)
@@ -273,6 +317,7 @@ async fn update_schedule(
     .bind(existing.enabled)
     .bind(id)
     .bind(claims.org)
+    .bind(existing.priority)
     .fetch_one(&state.db)
     .await?;
     record_audit(
@@ -282,7 +327,9 @@ async fn update_schedule(
         "schedule",
         Some(id.to_string()),
         "update",
-        None,
+        (before_priority != row.priority)
+            .then(|| json!({"priority": before_priority.map(crate::priority::label)}))
+            .as_ref(),
         Some(&serde_json::to_value(&row)?),
     )
     .await?;

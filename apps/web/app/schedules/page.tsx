@@ -4,8 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { toast } from "sonner";
 
-import { Button, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime } from "@/components/ui";
+import { useState } from "react";
+
+import { FitPage, Pager, Panel, usePageSize } from "@/components/layout";
+import { Button, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, formatDateTime, pageOf } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { useCan } from "@/lib/can";
 
 type Schedule = {
   id: number;
@@ -41,60 +45,71 @@ export default function SchedulesPage() {
     onSuccess: () => toast.success("Triggered immediate run")
   });
 
+  const canManage = useCan("manage_schedules");
+  const [page, setPage] = useState(1);
+  const { ref, size: fit } = usePageSize(49, 10);
+  const size = Math.max(3, fit - 1);
+  const items = data?.items ?? [];
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(page, pages);
+  const newButton = canManage ? <Link href="/schedules/new"><Button>New schedule</Button></Link> : null;
+
   return (
-    <div className="space-y-6">
-      <PageHeader title="Schedules" description="Automate recurring migrations and control how missed or overlapping runs are handled." actions={<Link href="/schedules/new"><Button>New schedule</Button></Link>} />
-      {isLoading ? <LoadingState label="Loading schedules" /> : null}
+    <FitPage header={<PageHeader title="Schedules" description="Automate recurring migrations and control how missed or overlapping runs are handled." actions={newButton} />}>
       {error ? <ErrorState error={error} retry={() => refetch()} /> : null}
-      {data && data.items?.length === 0 ? (
-        <EmptyState
-          title="No schedules yet"
-          hint="Create a schedule to run a template on a cron expression."
-          action={<Link href="/schedules/new"><Button>New schedule</Button></Link>}
-        />
-      ) : null}
-      {data?.items.length ? <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-        <table className="min-w-[1000px] w-full text-sm">
-          <caption className="sr-only">Recurring migration schedules</caption>
-          <thead className="bg-slate-50 text-slate-600">
-            <tr>
-              <th className="px-3 py-2 text-left">Name</th>
-              <th className="px-3 py-2 text-left">Cron</th>
-              <th className="px-3 py-2 text-left">Timezone</th>
-              <th className="px-3 py-2 text-left">Overlap</th>
-              <th className="px-3 py-2 text-left">Enabled</th>
-              <th className="px-3 py-2 text-left">Next run</th>
-              <th className="px-3 py-2 text-left">Last run</th>
-              <th className="px-3 py-2 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data?.items?.map((s) => (
-              <tr key={s.id} className="border-t border-slate-100 hover:bg-slate-50">
-                <td className="px-3 py-2">
-                  <Link className="text-brand-700 hover:underline" href={`/schedules/${s.id}`}>{s.name}</Link>
-                </td>
-                <td className="px-3 py-2 font-mono text-xs">{s.spec_json?.cron}</td>
-                <td className="px-3 py-2">{s.timezone}</td>
-                <td className="px-3 py-2">{s.overlap_policy}</td>
-                <td className="px-3 py-2"><StatusBadge status={s.enabled ? "enabled" : "paused"} /></td>
-                <td className="px-3 py-2 text-slate-500">{formatDateTime(s.next_run_at)}</td>
-                <td className="px-3 py-2 text-slate-500">{formatDateTime(s.last_run_at)}</td>
-                <td className="px-3 py-2 text-right">
-                  <div className="inline-flex gap-2">
-                    {s.enabled ? (
-                      <Button variant="ghost" onClick={() => pause.mutate(s.id)}>Pause</Button>
-                    ) : (
-                      <Button variant="ghost" onClick={() => resume.mutate(s.id)}>Resume</Button>
-                    )}
-                    <Button size="sm" onClick={() => triggerNow.mutate(s.id)}>Run now</Button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div> : null}
-    </div>
+      {data && items.length === 0 ? (
+        <EmptyState title="No schedules yet" hint="Create a schedule to run a template on a cron expression." action={newButton} />
+      ) : (
+        <Panel className="flex-1" bodyClassName="flex flex-col">
+          <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+            {isLoading ? <LoadingState label="Loading schedules" /> : (
+              <table className="w-full min-w-[900px] table-fixed text-sm">
+                <caption className="sr-only">Recurring migration schedules</caption>
+                <thead className="bg-slate-50 text-left text-slate-600">
+                  <tr className="h-[37px]">
+                    <th className="px-3">Name</th>
+                    <th className="w-[13%] px-3">Cron</th>
+                    <th className="w-[11%] px-3">Timezone</th>
+                    <th className="w-[8%] px-3">Overlap</th>
+                    <th className="w-[9%] px-3">Enabled</th>
+                    <th className="w-[15%] px-3">Next run</th>
+                    <th className="w-[15%] px-3">Last run</th>
+                    {canManage ? <th className="w-[170px] px-3 text-right">Actions</th> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageOf(items, current, size).map((s) => (
+                    <tr key={s.id} className="h-[49px] border-t border-slate-100 hover:bg-slate-50">
+                      <td className="truncate px-3">
+                        <Link className="text-brand-700 hover:underline" href={`/schedules/${s.id}`}>{s.name}</Link>
+                      </td>
+                      <td className="truncate px-3 font-mono text-xs">{s.spec_json?.cron}</td>
+                      <td className="truncate px-3">{s.timezone}</td>
+                      <td className="px-3">{s.overlap_policy}</td>
+                      <td className="px-3"><StatusBadge status={s.enabled ? "enabled" : "paused"} /></td>
+                      <td className="truncate px-3 text-slate-500">{formatDateTime(s.next_run_at)}</td>
+                      <td className="truncate px-3 text-slate-500">{formatDateTime(s.last_run_at)}</td>
+                      {canManage ? (
+                        <td className="px-3 text-right">
+                          <div className="inline-flex gap-2">
+                            {s.enabled ? (
+                              <Button size="sm" variant="ghost" onClick={() => pause.mutate(s.id)}>Pause</Button>
+                            ) : (
+                              <Button size="sm" variant="ghost" onClick={() => resume.mutate(s.id)}>Resume</Button>
+                            )}
+                            <Button size="sm" onClick={() => triggerNow.mutate(s.id)}>Run now</Button>
+                          </div>
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {items.length > size ? <Pager page={current} pageSize={size} total={items.length} onPage={setPage} /> : null}
+        </Panel>
+      )}
+    </FitPage>
   );
 }

@@ -1,0 +1,244 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "(a) pause confirmed by the workflow (200)",
+      "passed": true,
+      "detail": {
+        "got": 200,
+        "want": 200
+      }
+    },
+    {
+      "check": "(a) API status paused",
+      "passed": true,
+      "detail": {
+        "got": "paused",
+        "want": "paused"
+      }
+    },
+    {
+      "check": "(a) control request cleared after confirmation",
+      "passed": true,
+      "detail": {
+        "got": [
+          "paused",
+          "-",
+          "-"
+        ],
+        "want": [
+          "paused",
+          "-",
+          "-"
+        ]
+      }
+    },
+    {
+      "check": "(a) workflow acknowledged the pause",
+      "passed": true,
+      "detail": {
+        "got": [
+          true,
+          true
+        ],
+        "want": [
+          true,
+          true
+        ]
+      }
+    },
+    {
+      "check": "(a) no destination call for 10s after the acknowledgement",
+      "passed": true,
+      "detail": {
+        "got": 20,
+        "want": 20
+      }
+    },
+    {
+      "check": "(a) the run was paused mid-way",
+      "passed": true,
+      "detail": 20
+    },
+    {
+      "check": "(a) resume confirmed (200, running)",
+      "passed": true,
+      "detail": {
+        "got": [
+          200,
+          "running"
+        ],
+        "want": [
+          200,
+          "running"
+        ]
+      }
+    },
+    {
+      "check": "(b) API reports the failed write (500)",
+      "passed": true,
+      "detail": {
+        "got": 500,
+        "want": 500
+      }
+    },
+    {
+      "check": "(b) job still running with the pause recorded",
+      "passed": true,
+      "detail": {
+        "got": [
+          "running",
+          "pause"
+        ],
+        "want": [
+          "running",
+          "pause"
+        ]
+      }
+    },
+    {
+      "check": "(b) the workflow applied exactly that command",
+      "passed": true,
+      "detail": {
+        "got": [
+          true,
+          "ce9b75cee8fa43b8a568396f2fce7a25"
+        ],
+        "want": [
+          true,
+          "ce9b75cee8fa43b8a568396f2fce7a25"
+        ]
+      }
+    },
+    {
+      "check": "(b) reconciler wrote paused and cleared the request",
+      "passed": true,
+      "detail": {
+        "got": [
+          "paused",
+          "-",
+          "-"
+        ],
+        "want": [
+          "paused",
+          "-",
+          "-"
+        ]
+      }
+    },
+    {
+      "check": "(b) converged within 90s",
+      "passed": true,
+      "detail": 22.7
+    },
+    {
+      "check": "(b) the injected fault fired once and the reconciler write passed",
+      "passed": true,
+      "detail": {
+        "got": "2",
+        "want": "2"
+      }
+    },
+    {
+      "check": "(b) reconciler logged the control repair",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "(b) no destination call while paused",
+      "passed": true,
+      "detail": {
+        "got": 33,
+        "want": 33
+      }
+    },
+    {
+      "check": "(b) resume confirmed (200, running)",
+      "passed": true,
+      "detail": {
+        "got": [
+          200,
+          "running"
+        ],
+        "want": [
+          200,
+          "running"
+        ]
+      }
+    },
+    {
+      "check": "every source record has a platform row",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no duplicate platform rows per source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "platform row count equals source count",
+      "passed": true,
+      "detail": {
+        "rows": 300,
+        "source": 300
+      }
+    },
+    {
+      "check": "dispositions match expectations and destination receipts",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no destination effect without a source record",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no effect written to another tenant",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "job terminal status agrees with row outcomes",
+      "passed": true,
+      "detail": {
+        "job": "succeeded",
+        "expected": "succeeded"
+      }
+    },
+    {
+      "check": "job totals agree with persisted rows and source",
+      "passed": true,
+      "detail": {
+        "totals_json": {
+          "failed": 0,
+          "processed": 300,
+          "total": 300,
+          "unresolved": 0
+        },
+        "rows_succeeded": 300,
+        "rows_failed": 0,
+        "rows_unresolved": 0,
+        "rows": 300,
+        "source": 300
+      }
+    }
+  ],
+  "job": {
+    "id": 158,
+    "status": "succeeded",
+    "totals_json": {
+      "failed": 0,
+      "processed": 300,
+      "total": 300,
+      "unresolved": 0
+    },
+    "temporal_workflow_id": "mig-1-b23f73a5-3b4a-4c13-9d99-7e045078f34f"
+  },
+  "rows_when_paused": 20,
+  "scenario": "pause-live",
+  "duration_s": 103.0,
+  "api": "http://localhost:8080",
+  "git_sha": "f46cddee2553925e861df70af1aa1e3db3ed379d"
+}

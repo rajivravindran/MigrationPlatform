@@ -36,7 +36,9 @@ func (s *stubActivities) LoadRowState(_ any, _ activities.LoadRowStateInput) (ac
 	return s.rowState, nil
 }
 func (s *stubActivities) PublishProgress(_ any, _ activities.PublishProgressInput) error { return nil }
-func (s *stubActivities) FinalizeJob(_ any, _ activities.FinalizeJobInput) error         { return nil }
+func (s *stubActivities) FinalizeJob(_ any, in activities.FinalizeJobInput) (*activities.FinalizeJobOutput, error) {
+	return stubVerdict(in), nil
+}
 func (s *stubActivities) ExportJobResults(_ any, _ activities.ExportJobResultsInput) error {
 	return nil
 }
@@ -51,10 +53,11 @@ func registerStub(env *testsuite.TestWorkflowEnvironment, stub interface {
 	LoadRowState(any, activities.LoadRowStateInput) (activities.LoadRowStateOutput, error)
 	PublishProgress(any, activities.PublishProgressInput) error
 	RequireLicensed(any) error
-	FinalizeJob(any, activities.FinalizeJobInput) error
+	FinalizeJob(any, activities.FinalizeJobInput) (*activities.FinalizeJobOutput, error)
 	ExportJobResults(any, activities.ExportJobResultsInput) error
 }) {
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
@@ -112,6 +115,7 @@ func TestRetryRowWorkflowUsesPersistedRowData(t *testing.T) {
 		return activities.CallEndpointOutput{Status: 200, Succeeded: true}, nil
 	}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(capture, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -200,6 +204,7 @@ func TestMigrationWorkflowRendersTemplatedDestinationPerRow(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(captureCallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -237,6 +242,7 @@ func TestMigrationWorkflowFailsRowOnUnresolvedPathParam(t *testing.T) {
 	}
 	stub := &stubActivities{tpl: tpl, rows: []connectors.Row{{Index: 0, Data: map[string]any{}}}}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -312,6 +318,7 @@ func TestMigrationWorkflowExecutesChainPerRow(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -371,6 +378,7 @@ func TestMigrationWorkflowChainStopsAtFailedStep(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -442,6 +450,7 @@ func TestMigrationWorkflowChainContinuesOnFailure(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -487,6 +496,7 @@ func TestRetryRowResumesAtFailedStep(t *testing.T) {
 		return activities.CallEndpointOutput{Status: 200, Succeeded: true, Body: []byte(`{"ok":true}`)}, nil
 	}
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(callEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -545,6 +555,23 @@ func TestExtractConnectorFromSourceRef(t *testing.T) {
 	require.Equal(t, true, minioCfg.Config["header"])
 }
 
+func TestTemplateFileOptionsShapeUploads(t *testing.T) {
+	xmlSrc := extractConnector(map[string]any{"type": "minio", "bucket": "b", "key": "uploads/1/ab/x", "filename": "accounts.xml"})
+	applyFileOptions(&xmlSrc, template.Source{Type: "xml", Options: map[string]any{"recordTag": "Account", "path": "/etc/passwd"}})
+	require.Equal(t, "Account", xmlSrc.Config["recordTag"])
+	require.NotContains(t, xmlSrc.Config, "path", "only parsing options are taken from the template")
+
+	csvSrc := extractConnector(map[string]any{"type": "minio", "bucket": "b", "key": "k", "filename": "a.csv"})
+	applyFileOptions(&csvSrc, template.Source{Type: "csv", Options: map[string]any{"delimiter": ";", "recordTag": "x"}})
+	require.Equal(t, ";", csvSrc.Config["delimiter"])
+	require.Equal(t, true, csvSrc.Config["header"])
+	require.NotContains(t, csvSrc.Config, "recordTag")
+
+	sf := extractConnector(map[string]any{"type": "connector", "connector_id": float64(3)})
+	applyFileOptions(&sf, template.Source{Options: map[string]any{"delimiter": ";"}})
+	require.NotContains(t, sf.Config, "delimiter", "connector sources are untouched")
+}
+
 func TestMigrationWorkflowHappyPath(t *testing.T) {
 	ts := &testsuite.WorkflowTestSuite{}
 	env := ts.NewTestWorkflowEnvironment()
@@ -568,6 +595,7 @@ func TestMigrationWorkflowHappyPath(t *testing.T) {
 	}
 
 	env.RegisterActivityWithOptions(stub.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(stub.Ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(stub.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))

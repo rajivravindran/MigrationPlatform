@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Exceptions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">DEVELOPMENT</span>
+    <label style="font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px">Campaign
+      <select style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>CRS cutover — wave 1</option></select>
+    </label>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">AD</span>
+      admin · Operator
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+        <a href="#" style="{{ n.style }}">{{ n.label }}</a>
+      </sc-for>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+
+      <div style="display: flex; align-items: flex-end; gap: 16px; flex-shrink: 0">
+        <div>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 600">Exceptions</h1>
+          <div style="font-size: 13px; color: #475569">981 records need attention, grouped by cause. Fix a cause once instead of record by record.</div>
+        </div>
+        <div style="margin-left: auto; display: flex; gap: 6px">
+          <sc-for list="{{ scopes }}" as="s" hint-placeholder-count="3">
+            <button type="button" onClick="{{ s.pick }}" style="{{ s.style }}">{{ s.label }}</button>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 14px">
+
+        <section aria-label="Causes" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+          <div style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 15px; font-weight: 600">Causes</div>
+          <div style="flex: 1; min-height: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{ groups }}" as="g" hint-placeholder-count="5">
+              <button type="button" onClick="{{ g.pick }}" style="{{ g.style }}">
+                <span style="display: flex; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600"><span>{{ g.title }}</span><span style="{{ g.countStyle }}">{{ g.count }}</span></span>
+                <span style="display: block; font-size: 12px; color: #64748b; margin-top: 2px">{{ g.where }}</span>
+              </button>
+            </sc-for>
+          </div>
+        </section>
+
+        <section aria-label="Records for the selected cause" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+          <div style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0">
+            <div style="display: flex; align-items: baseline; gap: 10px">
+              <h2 style="margin: 0; font-size: 17px; font-weight: 600">{{ g.title }}</h2>
+              <span style="font-size: 13px; color: #475569">{{ g.count }} records · {{ g.where }}</span>
+            </div>
+            <div style="font-size: 13px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 12px"><span style="font-weight: 600">Suggested fix:</span> {{ g.fix }}</div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap">
+              <button type="button" style="font-size: 13px; font-weight: 600; padding: 7px 12px; border: 1px solid #2a4fbf; border-radius: 6px; background: #2a4fbf; color: #ffffff; cursor: pointer">{{ g.primary }}</button>
+              <button type="button" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Assign to…</button>
+              <button type="button" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Resolve with a reason…</button>
+              <button type="button" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Download CSV</button>
+              <span style="margin-left: auto; align-self: center; font-size: 12px; color: #64748b">Actions apply to selected records, or all {{ g.count }} when none are selected</span>
+            </div>
+          </div>
+          <div style="flex: 1; min-height: 0">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+              <thead>
+                <tr style="text-align: left; color: #64748b; font-size: 12px; background: #f8fafc">
+                  <th style="padding: 7px 8px 7px 16px; width: 24px"><input type="checkbox" aria-label="Select all on this page"></th>
+                  <th style="padding: 7px 12px; font-weight: 600">Job</th>
+                  <th style="padding: 7px 12px; font-weight: 600">Record</th>
+                  <th style="padding: 7px 12px; font-weight: 600">Detail</th>
+                  <th style="padding: 7px 12px; font-weight: 600">Tries</th>
+                  <th style="padding: 7px 12px; font-weight: 600">Assigned</th>
+                  <th style="padding: 7px 16px; font-weight: 600">Since</th>
+                </tr>
+              </thead>
+              <tbody>
+                <sc-for list="{{ rows }}" as="r" hint-placeholder-count="10">
+                  <tr style="border-top: 1px solid #f1f5f9">
+                    <td style="padding: 7px 8px 7px 16px"><input type="checkbox" aria-label="Select record"></td>
+                    <td style="padding: 7px 12px"><a href="Main.dc.html" style="text-decoration: none">{{ r.job }}</a></td>
+                    <td style="padding: 7px 12px; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 12px">{{ r.record }}</td>
+                    <td style="padding: 7px 12px; color: #334155">{{ r.detail }}</td>
+                    <td style="padding: 7px 12px; color: #475569">{{ r.tries }}</td>
+                    <td style="padding: 7px 12px; color: #475569">{{ r.assigned }}</td>
+                    <td style="padding: 7px 16px; color: #475569">{{ r.since }}</td>
+                  </tr>
+                </sc-for>
+              </tbody>
+            </table>
+          </div>
+          <div style="flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-top: 1px solid #e2e8f0; font-size: 13px; color: #475569">
+            <span>{{ rangeText }}</span>
+            <div style="margin-left: auto; display: flex; align-items: center; gap: 6px">
+              <button type="button" onClick="{{ prev }}" style="font-size: 13px; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Previous</button>
+              <span style="padding: 0 6px">Page {{ page }} of {{ pages }}</span>
+              <button type="button" onClick="{{ next }}" style="font-size: 13px; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Next</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { group: 0, page: 1, scope: 'open' };
+  }
+  renderVals() {
+    const PAGE = 10;
+    const fmt = (n) => n.toLocaleString('en-US');
+    const G = [
+      { title: '422 · email already registered', count: 612, where: '2 jobs: #47 Reservations, #48 Guests', tone: '#be123c',
+        fix: 'The guest already exists in CRS. Add a “find existing guest” step to the template, then retry; or resolve as duplicates.', primary: 'Open template',
+        detail: (i) => 'email ' + ['ana', 'li', 'omar', 'mei', 'noah'][i % 5] + i + '@example.com already on gues_' + String(4000 + i * 7).padStart(6, '0') },
+      { title: '400 · countryCode is not ISO 3166', count: 214, where: '1 job: #47 Reservations', tone: '#be123c',
+        fix: 'The file has country names (e.g. “Portugal”). Add a Look up code transformation for country, publish, then retry these records.', primary: 'Open template',
+        detail: (i) => 'country “' + ['Portugal', 'Japan', 'Ireland', 'Deutschland'][i % 4] + '” sent as countryCode' },
+      { title: '429 · rate limited, retries used up', count: 98, where: '2 jobs: #47, #48 · during the 14:57 slowdown', tone: '#be123c',
+        fix: 'The destination is healthy again (no 429s in the last 10 minutes). Retrying is safe: each record keeps its idempotency key.', primary: 'Retry all 98',
+        detail: (i) => '429 Too Many Requests at 14:57:' + String(10 + (i % 40)).padStart(2, '0') },
+      { title: 'Unresolved · outcome unknown', count: 12, where: '1 job: #47 Reservations', tone: '#b45309',
+        fix: 'The call timed out after sending. The platform is checking CRS for each record; retry stays blocked until the outcome is known.', primary: 'Check destination now',
+        detail: (i) => 'timeout after send · lookup by external_id pending' },
+      { title: 'Mismatch after reconciliation', count: 45, where: '1 job: #45 Guests', tone: '#b45309',
+        fix: 'CRS holds a different value than was sent (usually edited in CRS after migration). Review and resolve, or re-send to overwrite.', primary: 'Compare values',
+        detail: (i) => 'contact.phone in CRS differs from sent value' }
+    ];
+    const gi = this.state.group;
+    const g = G[gi];
+    const pages = Math.ceil(g.count / PAGE);
+    const page = Math.min(this.state.page, pages);
+    const jobs = g.where.indexOf('#48') >= 0 ? ['#47', '#48'] : [g.where.match(/#\d+/)[0]];
+    const rows = [];
+    for (let k = 0; k < PAGE; k++) {
+      const n = (page - 1) * PAGE + k;
+      if (n >= g.count) break;
+      rows.push({
+        job: jobs[n % jobs.length], record: 'G' + (110000 + n * 37 + gi * 5), detail: g.detail(n),
+        tries: gi === 3 ? '1' : '3', assigned: n % 4 === 0 ? 'R. Ops' : '—', since: (2 + (n % 50)) + ' min ago'
+      });
+    }
+    const groupStyle = (on) => 'text-align: left; width: 100%; padding: 10px 12px; border-radius: 8px; cursor: pointer; background: ' + (on ? '#eef5ff; border: 2px solid #2a4fbf' : '#ffffff; border: 1px solid #e2e8f0');
+    const groups = G.map((x, i) => ({ title: x.title, where: x.where, count: fmt(x.count), countStyle: 'color: ' + x.tone, style: groupStyle(i === gi), pick: () => this.setState({ group: i, page: 1 }) }));
+    const chipStyle = (on) => 'font-size: 13px; padding: 5px 12px; border-radius: 999px; cursor: pointer; border: 1px solid ' + (on ? '#2a4fbf; background: #eef5ff; color: #22409f; font-weight: 600' : '#e2e8f0; background: #ffffff; color: #475569');
+    const scopes = [['open', 'Open 981'], ['mine', 'Assigned to me 64'], ['resolved', 'Resolved 1,312']].map(([id, label]) => ({ label, style: chipStyle(this.state.scope === id), pick: () => this.setState({ scope: id }) }));
+    const navStyle = (on) => 'display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; ' + (on ? 'background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb' : 'color: #334155; border: 1px solid transparent');
+    const nav = ['Overview', 'Plans', 'Jobs', 'Exceptions', 'Packages', 'Schedules'].map((label) => ({ label, style: navStyle(label === 'Exceptions') }));
+    const from = (page - 1) * PAGE + 1;
+    const to = Math.min(page * PAGE, g.count);
+    return {
+      nav, scopes, groups, rows, page: fmt(page), pages: fmt(pages),
+      g: { title: g.title, count: fmt(g.count), where: g.where, fix: g.fix, primary: g.primary },
+      rangeText: 'Showing ' + fmt(from) + '–' + fmt(to) + ' of ' + fmt(g.count),
+      prev: () => this.setState({ page: Math.max(1, page - 1) }),
+      next: () => this.setState({ page: Math.min(pages, page + 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

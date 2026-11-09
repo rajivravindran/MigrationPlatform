@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jobs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">DEVELOPMENT</span>
+    <label style="font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px">Campaign
+      <select style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>CRS cutover — wave 1</option></select>
+    </label>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">AD</span>
+      admin · Operator
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+        <a href="#" style="{{ n.style }}">{{ n.label }}</a>
+      </sc-for>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+
+      <div style="display: flex; align-items: center; gap: 16px; flex-shrink: 0">
+        <div>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 600">Jobs</h1>
+          <div style="font-size: 13px; color: #475569">Every run of a template against a source file. Running jobs first, then history.</div>
+        </div>
+        <a href="Start.dc.html" style="margin-left: auto; font-size: 14px; font-weight: 600; padding: 10px 16px; border-radius: 6px; background: #2a4fbf; color: #ffffff; text-decoration: none">Upload a file</a>
+      </div>
+
+      <section aria-label="Running now" style="flex-shrink: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden">
+        <div style="display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #e2e8f0">
+          <h2 style="margin: 0; font-size: 16px; font-weight: 600">Running now · 3 in parallel</h2>
+          <span style="font-size: 12px; color: #64748b">combined 96.8 records/s · updates every 5 s</span>
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+          <thead>
+            <tr style="text-align: left; color: #64748b; font-size: 12px; background: #f8fafc">
+              <th style="padding: 6px 16px; font-weight: 600">Job</th>
+              <th style="padding: 6px 12px; font-weight: 600">Destination</th>
+              <th style="padding: 6px 12px; font-weight: 600; width: 280px">Progress</th>
+              <th style="padding: 6px 12px; font-weight: 600; text-align: right">Rate</th>
+              <th style="padding: 6px 12px; font-weight: 600; text-align: right">Failed</th>
+              <th style="padding: 6px 16px; font-weight: 600">ETA</th>
+            </tr>
+          </thead>
+          <tbody>
+            <sc-for list="{{ running }}" as="r" hint-placeholder-count="3">
+              <tr style="border-top: 1px solid #f1f5f9">
+                <td style="padding: 8px 16px"><a href="Main.dc.html" style="font-weight: 600; text-decoration: none">{{ r.id }} · {{ r.name }}</a><div style="font-size: 12px; color: #64748b">{{ r.file }} · {{ r.mode }}</div></td>
+                <td style="padding: 8px 12px; color: #334155">{{ r.dest }}</td>
+                <td style="padding: 8px 12px">
+                  <div style="height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden"><div style="{{ r.bar }}"></div></div>
+                  <div style="font-size: 12px; color: #475569; margin-top: 3px">{{ r.progress }}</div>
+                </td>
+                <td style="padding: 8px 12px; text-align: right; font-variant-numeric: tabular-nums">{{ r.rate }}</td>
+                <td style="{{ r.failedStyle }}">{{ r.failed }}</td>
+                <td style="padding: 8px 16px; color: #334155">{{ r.eta }}</td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 10px 16px; border-top: 1px solid #e2e8f0; background: #fbfcfe">
+          <sc-for list="{{ capacity }}" as="c" hint-placeholder-count="2">
+            <div>
+              <div style="display: flex; justify-content: space-between; font-size: 12px"><span style="font-weight: 600">{{ c.dest }} · limit {{ c.limit }}</span><span style="{{ c.usedStyle }}">{{ c.used }}</span></div>
+              <div style="height: 10px; margin-top: 4px; border-radius: 999px; background: #e2e8f0; overflow: hidden; display: flex">
+                <sc-for list="{{ c.parts }}" as="p" hint-placeholder-count="2">
+                  <div style="{{ p.style }}"></div>
+                </sc-for>
+              </div>
+              <div style="font-size: 11.5px; color: #475569; margin-top: 3px">{{ c.split }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-label="All jobs" style="flex: 1; min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+        <div style="display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; flex-shrink: 0">
+          <h2 style="margin: 0 10px 0 4px; font-size: 16px; font-weight: 600">All jobs</h2>
+          <sc-for list="{{ chips }}" as="c" hint-placeholder-count="5">
+            <button type="button" onClick="{{ c.pick }}" style="{{ c.style }}">{{ c.label }}</button>
+          </sc-for>
+          <label style="margin-left: auto; font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px">Find
+            <input type="search" placeholder="Template, file or #id" style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; width: 200px">
+          </label>
+        </div>
+        <div style="flex: 1; min-height: 0">
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+            <thead>
+              <tr style="text-align: left; color: #64748b; font-size: 12px; background: #f8fafc">
+                <th style="padding: 6px 16px; font-weight: 600">Job</th>
+                <th style="padding: 6px 12px; font-weight: 600">Template</th>
+                <th style="padding: 6px 12px; font-weight: 600">Source file</th>
+                <th style="padding: 6px 12px; font-weight: 600; text-align: right">Records</th>
+                <th style="padding: 6px 12px; font-weight: 600">Status</th>
+                <th style="padding: 6px 12px; font-weight: 600; text-align: right">Failed</th>
+                <th style="padding: 6px 12px; font-weight: 600">Started</th>
+                <th style="padding: 6px 16px; font-weight: 600">Duration</th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{ rows }}" as="r" hint-placeholder-count="7">
+                <tr style="border-top: 1px solid #f1f5f9">
+                  <td style="padding: 7px 16px; font-family: 'JetBrains Mono', Menlo, monospace; font-size: 12px"><a href="Main.dc.html" style="text-decoration: none">{{ r.id }}</a></td>
+                  <td style="padding: 7px 12px; font-weight: 600">{{ r.name }}</td>
+                  <td style="padding: 7px 12px; color: #475569">{{ r.file }}</td>
+                  <td style="padding: 7px 12px; text-align: right; font-variant-numeric: tabular-nums">{{ r.records }}</td>
+                  <td style="padding: 7px 12px"><span style="{{ r.badge }}">{{ r.status }}</span></td>
+                  <td style="{{ r.failedStyle }}">{{ r.failed }}</td>
+                  <td style="padding: 7px 12px; color: #334155">{{ r.started }}</td>
+                  <td style="padding: 7px 16px; color: #334155">{{ r.duration }}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+        <div style="flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-top: 1px solid #e2e8f0; font-size: 13px; color: #475569">
+          <span>{{ rangeText }}</span>
+          <div style="margin-left: auto; display: flex; align-items: center; gap: 6px">
+            <button type="button" onClick="{{ prev }}" style="font-size: 13px; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Previous</button>
+            <span style="padding: 0 6px">Page {{ page }} of {{ pages }}</span>
+            <button type="button" onClick="{{ next }}" style="font-size: 13px; padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Next</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { filter: 'all', page: 1 };
+  }
+  renderVals() {
+    const PAGE = 7;
+    const fmt = (n) => n.toLocaleString('en-US');
+    const badge = {
+      Running: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef5ff; color: #22409f; border: 1px solid #c7d7fb',
+      Succeeded: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0',
+      Failed: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #fff1f2; color: #be123c; border: 1px solid #fecdd3',
+      Paused: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #fffbeb; color: #b45309; border: 1px solid #fde68a'
+    };
+    const failedStyle = (n, pad) => 'padding: ' + pad + '; text-align: right; font-variant-numeric: tabular-nums; color: ' + (n > 0 ? '#be123c' : '#64748b');
+
+    const run = (id, name, file, mode, dest, done, total, rate, failed, eta) => ({
+      id, name, file, mode, dest, rate: rate + '/s', eta, failed: fmt(failed), failedStyle: failedStyle(failed, '8px 12px'),
+      bar: 'height: 100%; width: ' + (done / total * 100).toFixed(1) + '%; background: #2a4fbf',
+      progress: fmt(done) + ' of ' + fmt(total) + ' · ' + (done / total * 100).toFixed(1) + '%'
+    });
+    const running = [
+      run('#48', 'CRS Guest Migration', 'crs_guests_full.csv', '16 rows in parallel', 'Mock CRS', 12480, 20000, 26.1, 49, '2m 35s'),
+      run('#47', 'CRS Reservations', 'pms_reservations_07.csv', '16 rows in parallel', 'Mock CRS', 381200, 610000, 22.4, 812, 'Wed 18:00'),
+      run('#49', 'Loyalty accounts', 'loyalty.csv', '32 rows in parallel', 'CRS Loyalty API', 37800, 180000, 48.3, 120, '49m')
+    ];
+    const part = (pct, color) => ({ style: 'width: ' + pct + '%; background: ' + color + '; border-right: 2px solid #ffffff' });
+    const capacity = [
+      { dest: 'Mock CRS', limit: '50/s', used: '97% used — shared by 2 jobs', usedStyle: 'font-size: 12px; color: #b45309; font-weight: 600',
+        parts: [part(52.2, '#2a4fbf'), part(44.8, '#7ea3f2')], split: '#48 Guests 26.1/s · #47 Reservations 22.4/s' },
+      { dest: 'CRS Loyalty API', limit: '100/s', used: '48% used — 1 job', usedStyle: 'font-size: 12px; color: #475569',
+        parts: [part(48.3, '#2a4fbf')], split: '#49 Loyalty 48.3/s' }
+    ];
+
+    const all = [
+      ['#49', 'Loyalty accounts', 'loyalty.csv', 180000, 'Running', 120, 'Today 14:10', '52m so far'],
+      ['#48', 'CRS Guest Migration', 'crs_guests_full.csv', 20000, 'Running', 49, 'Today 14:54', '4m so far'],
+      ['#47', 'CRS Reservations', 'pms_reservations_07.csv', 610000, 'Running', 812, 'Today 09:10', '5h 44m so far'],
+      ['#46', 'Loyalty accounts', 'loyalty_test.csv', 500, 'Paused', 4, 'Today 08:02', 'paused 13:40'],
+      ['#45', 'CRS Guest Migration', 'pms_guests_04.csv', 105000, 'Succeeded', 0, 'Tue 16:20', '38m'],
+      ['#44', 'CRS Guest Migration', 'pms_guests_03.csv', 105000, 'Succeeded', 0, 'Tue 14:31', '37m'],
+      ['#43', 'Room types', 'room_types_test.csv', 2600, 'Failed', 50, 'Tue 11:05', '12s'],
+      ['#42', 'CRS Guest Migration', 'pms_guests_02.csv', 105000, 'Succeeded', 3, 'Mon 17:12', '39m'],
+      ['#41', 'Rate plans', 'rates.xml', 2400, 'Succeeded', 0, 'Mon 10:02', '1m 05s'],
+      ['#40', 'CRS Guest Migration', 'pms_guests_01.csv', 105000, 'Succeeded', 1, 'Mon 09:15', '41m'],
+      ['#39', 'CRS Guest Migration', 'crs_guests.csv', 8, 'Succeeded', 0, 'Sun 18:40', '4s'],
+      ['#38', 'Rate plans', 'rates_v1.xml', 2400, 'Failed', 120, 'Sun 16:02', '9s']
+    ];
+    const f = this.state.filter;
+    const list = all.filter((r) => f === 'all' || r[4].toLowerCase() === f);
+    const count = (s) => all.filter((r) => r[4] === s).length;
+    const pages = Math.max(1, Math.ceil(list.length / PAGE));
+    const page = Math.min(this.state.page, pages);
+    const rows = list.slice((page - 1) * PAGE, page * PAGE).map(([id, name, file, records, status, failed, started, duration]) => ({
+      id, name, file, status, started, duration, records: fmt(records), badge: badge[status],
+      failed: fmt(failed), failedStyle: failedStyle(failed, '7px 12px')
+    }));
+    const chipStyle = (on) => 'font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer; border: 1px solid ' + (on ? '#2a4fbf; background: #eef5ff; color: #22409f; font-weight: 600' : '#e2e8f0; background: #ffffff; color: #475569');
+    const chips = [['all', 'All', all.length], ['running', 'Running', count('Running')], ['paused', 'Paused', count('Paused')], ['succeeded', 'Succeeded', count('Succeeded')], ['failed', 'Failed', count('Failed')]]
+      .map(([id, label, n]) => ({ label: label + ' ' + n, style: chipStyle(f === id), pick: () => this.setState({ filter: id, page: 1 }) }));
+    const navStyle = (on) => 'display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; ' + (on ? 'background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb' : 'color: #334155; border: 1px solid transparent');
+    const nav = ['Overview', 'Plans', 'Jobs', 'Exceptions', 'Packages', 'Schedules'].map((label) => ({ label, style: navStyle(label === 'Jobs') }));
+    const from = list.length ? (page - 1) * PAGE + 1 : 0;
+    const to = Math.min(page * PAGE, list.length);
+    return {
+      nav, running, capacity, chips, rows, page, pages,
+      rangeText: list.length ? 'Showing ' + from + '–' + to + ' of ' + list.length : 'No jobs',
+      prev: () => this.setState({ page: Math.max(1, page - 1) }),
+      next: () => this.setState({ page: Math.min(pages, page + 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

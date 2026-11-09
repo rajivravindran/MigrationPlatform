@@ -1,0 +1,255 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "(a) API reports the start as unknown (502)",
+      "passed": true,
+      "detail": {
+        "got": 502,
+        "want": 502
+      }
+    },
+    {
+      "check": "(a) API says the batch will be reconciled",
+      "passed": true,
+      "detail": {
+        "error": {
+          "code": "external_error",
+          "message": "external service error: temporal: bridge request /v1/workflows/start; batch 7 will be reconciled"
+        }
+      }
+    },
+    {
+      "check": "(a) batch left pending, not failed, after an ambiguous start",
+      "passed": true,
+      "detail": {
+        "got": "pending",
+        "want": "pending"
+      }
+    },
+    {
+      "check": "(a) no workflow: batch failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "(a) no workflow: reason says it never started",
+      "passed": true,
+      "detail": "workflow not found: it never started or its history has expired"
+    },
+    {
+      "check": "(a) no workflow: nothing sent",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "(a2) unacknowledged but started: batch succeeded",
+      "passed": true,
+      "detail": {
+        "got": "succeeded",
+        "want": "succeeded"
+      }
+    },
+    {
+      "check": "(a2) its stage succeeded",
+      "passed": true,
+      "detail": {
+        "got": [
+          "succeeded"
+        ],
+        "want": [
+          "succeeded"
+        ]
+      }
+    },
+    {
+      "check": "(a2) one receipt per record",
+      "passed": true,
+      "detail": {
+        "got": {
+          "A2Lb66d908f-0000": 1,
+          "A2Lb66d908f-0001": 1,
+          "A2Lb66d908f-0002": 1,
+          "A2Lb66d908f-0003": 1,
+          "A2Lb66d908f-0004": 1
+        },
+        "want": {
+          "A2Lb66d908f-0000": 1,
+          "A2Lb66d908f-0001": 1,
+          "A2Lb66d908f-0002": 1,
+          "A2Lb66d908f-0003": 1,
+          "A2Lb66d908f-0004": 1
+        }
+      }
+    },
+    {
+      "check": "(a2) one workflow execution",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "(b) batch failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "(b) batch reason names the termination",
+      "passed": true,
+      "detail": "workflow was terminated before recording its outcome"
+    },
+    {
+      "check": "(b) batch repaired by the reconciler within 90s",
+      "passed": true,
+      "detail": 23.1
+    },
+    {
+      "check": "(b) reconciler logged the batch repair",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "(b) s1 stage failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "(b) s1 reason: batch ended before the stage finished",
+      "passed": true,
+      "detail": "batch ended before this stage reached a terminal state: workflow was terminated before recording its outcome"
+    },
+    {
+      "check": "(b) s1 job failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "(b) s1 job says its workflow was terminated",
+      "passed": true,
+      "detail": "workflow was terminated before recording its outcome"
+    },
+    {
+      "check": "(b) s2 stage failed without running",
+      "passed": true,
+      "detail": {
+        "got": [
+          "failed",
+          null
+        ],
+        "want": [
+          "failed",
+          null
+        ]
+      }
+    },
+    {
+      "check": "(b) A2Tb66d908f-0001: no effect",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "(b) s2 records: no effects",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "(b) no destination effects after termination",
+      "passed": true,
+      "detail": {
+        "got": 1,
+        "want": 1
+      }
+    },
+    {
+      "check": "(b) s1 job totals agree with persisted rows",
+      "passed": true,
+      "detail": {
+        "got": {
+          "failed": 0,
+          "processed": 1,
+          "total": 1,
+          "unresolved": 0
+        },
+        "want": {
+          "processed": 1,
+          "failed": 0,
+          "unresolved": 0,
+          "total": 1
+        }
+      }
+    }
+  ],
+  "lost_ack": {
+    "batch_id": 7,
+    "workflow_id": "batch-1-6f0686c1cc5246f4ae16b353feeaf40b",
+    "api_status": 502,
+    "api_wait_s": 20.0,
+    "branch": "workflow never started",
+    "final": "failed",
+    "error_message": "workflow not found: it never started or its history has expired",
+    "converged_after_s": 0.0
+  },
+  "started_unacknowledged": {
+    "batch_id": 8,
+    "workflow_id": "batch-1-f7e35a1f271442aca958d3bef1b45444",
+    "status": "succeeded"
+  },
+  "terminated": {
+    "batch_id": 9,
+    "workflow_id": "batch-1-e8637a5d763f446b9f279626ee6bdbba",
+    "status": "failed",
+    "error_message": "workflow was terminated before recording its outcome",
+    "repaired_after_s": 23.1,
+    "stages": {
+      "s1": {
+        "status": "failed",
+        "error": "batch ended before this stage reached a terminal state: workflow was terminated before recording its outcome",
+        "job_id": 157,
+        "job_status": "failed",
+        "job_last_error": "workflow was terminated before recording its outcome",
+        "template": [
+          176,
+          1
+        ]
+      },
+      "s2": {
+        "status": "failed",
+        "error": "batch ended before this stage reached a terminal state: workflow was terminated before recording its outcome",
+        "job_id": null,
+        "job_status": null,
+        "job_last_error": null,
+        "template": [
+          176,
+          1
+        ]
+      }
+    }
+  },
+  "scenario": "batch-lifecycle-live",
+  "duration_s": 46.6,
+  "api": "http://localhost:8080",
+  "git_sha": "f46cddee2553925e861df70af1aa1e3db3ed379d"
+}

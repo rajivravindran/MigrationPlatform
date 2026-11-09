@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Executive overview</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">PRODUCTION</span>
+    <label style="font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px">Campaign
+      <select style="font-family: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>CRS cutover — wave 1</option><option>All campaigns</option></select>
+    </label>
+    <span style="font-size: 12px; color: #475569; border: 1px solid #e2e8f0; border-radius: 999px; padding: 3px 10px">Read-only view</span>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">JS</span>
+      J. Sponsor · Executive
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <a href="#" style="display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb">Overview</a>
+      <a href="#" style="display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; color: #334155; border: 1px solid transparent">Campaigns</a>
+      <a href="#" style="display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; color: #334155; border: 1px solid transparent">Reports</a>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+
+      <div style="display: flex; align-items: flex-end; gap: 16px; flex-shrink: 0">
+        <div>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 600">CRS cutover — wave 1</h1>
+          <div style="font-size: 13px; color: #475569">Legacy PMS → Central Reservation System · go-live target Sat 15 Nov · updated 15:02</div>
+        </div>
+        <div style="margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 999px; padding: 6px 14px">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#047857" stroke-width="2.5"><path d="M5 12l5 5 9-10"></path></svg>
+          On track · forecast finish Thu 13 Nov
+        </div>
+      </div>
+
+      <section aria-label="Totals" style="flex-shrink: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px">
+          <sc-for list="{{ kpis }}" as="k" hint-placeholder-count="5">
+            <div>
+              <div style="font-size: 12px; color: #64748b">{{ k.label }}</div>
+              <div style="{{ k.valueStyle }}">{{ k.value }}</div>
+              <div style="font-size: 12px; color: #64748b">{{ k.hint }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <div>
+          <div style="height: 14px; border-radius: 999px; background: #e2e8f0; overflow: hidden; display: flex">
+            <div style="width: 51.6%; background: #047857"></div>
+            <div style="width: 13.9%; background: #7ea3f2"></div>
+          </div>
+          <div style="display: flex; gap: 18px; margin-top: 6px; font-size: 12px; color: #475569">
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #047857"></span>Reconciled (confirmed in CRS)</span>
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #7ea3f2"></span>Migrated, not yet checked</span>
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #e2e8f0; border: 1px solid #cbd5e1"></span>Not started</span>
+          </div>
+        </div>
+      </section>
+
+      <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px">
+
+        <section aria-label="What is being migrated" style="min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden">
+          <div style="display: flex; align-items: baseline; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #e2e8f0">
+            <h2 style="margin: 0; font-size: 16px; font-weight: 600">What is being migrated</h2>
+            <span style="font-size: 12px; color: #64748b">6 business objects · click a row for its jobs</span>
+          </div>
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+            <thead>
+              <tr style="text-align: left; color: #64748b; font-size: 12px; background: #f8fafc">
+                <th style="padding: 8px 16px; font-weight: 600">Business object</th>
+                <th style="padding: 8px 12px; font-weight: 600">Destination</th>
+                <th style="padding: 8px 12px; font-weight: 600; text-align: right">Planned</th>
+                <th style="padding: 8px 12px; font-weight: 600; width: 220px">Progress</th>
+                <th style="padding: 8px 12px; font-weight: 600">Status</th>
+                <th style="padding: 8px 16px; font-weight: 600">Finished / ETA</th>
+              </tr>
+            </thead>
+            <tbody>
+              <sc-for list="{{ objects }}" as="o" hint-placeholder-count="6">
+                <tr style="border-top: 1px solid #f1f5f9">
+                  <td style="padding: 11px 16px"><div style="font-weight: 600">{{ o.name }}</div><div style="font-size: 12px; color: #64748b">{{ o.source }}</div></td>
+                  <td style="padding: 11px 12px; color: #334155">{{ o.dest }}</td>
+                  <td style="padding: 11px 12px; text-align: right; font-variant-numeric: tabular-nums">{{ o.planned }}</td>
+                  <td style="padding: 11px 12px">
+                    <div style="height: 8px; border-radius: 999px; background: #e2e8f0; overflow: hidden; display: flex"><div style="{{ o.recBar }}"></div><div style="{{ o.migBar }}"></div></div>
+                    <div style="font-size: 12px; color: #475569; margin-top: 4px">{{ o.progressText }}</div>
+                  </td>
+                  <td style="padding: 11px 12px"><span style="{{ o.badge }}">{{ o.status }}</span></td>
+                  <td style="padding: 11px 16px; color: #334155">{{ o.when }}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </section>
+
+        <div style="min-height: 0; display: flex; flex-direction: column; gap: 14px">
+          <section aria-label="Needs attention" style="flex-shrink: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px">
+            <h2 style="margin: 0 0 6px; font-size: 15px; font-weight: 600">Needs attention</h2>
+            <sc-for list="{{ risks }}" as="r" hint-placeholder-count="3">
+              <div style="display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid #f1f5f9; font-size: 13px">
+                <span style="{{ r.dot }}"></span>
+                <div><div style="font-weight: 600">{{ r.title }}</div><div style="color: #475569; font-size: 12px">{{ r.detail }}</div></div>
+              </div>
+            </sc-for>
+          </section>
+
+          <section aria-label="Daily progress" style="flex: 1; min-height: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column">
+            <div style="display: flex; justify-content: space-between; align-items: baseline">
+              <h2 style="margin: 0; font-size: 15px; font-weight: 600">Records migrated per day</h2>
+              <span style="font-size: 12px; color: #64748b">plan: 125k/day</span>
+            </div>
+            <div role="img" aria-label="Records migrated per day over the last 7 days, near or above plan" style="flex: 1; min-height: 0; margin-top: 10px; display: flex; align-items: flex-end; gap: 10px; border-bottom: 1px solid #e2e8f0; position: relative">
+              <div style="position: absolute; left: 0; right: 0; bottom: 62.5%; border-top: 1px dashed #b45309"></div>
+              <sc-for list="{{ days }}" as="d" hint-placeholder-count="7">
+                <div style="flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px">
+                  <span style="font-size: 11px; color: #475569">{{ d.label }}</span>
+                  <div style="{{ d.style }}"></div>
+                </div>
+              </sc-for>
+            </div>
+            <div style="display: flex; gap: 10px; margin-top: 4px">
+              <sc-for list="{{ days }}" as="d" hint-placeholder-count="7">
+                <span style="flex: 1; text-align: center; font-size: 11px; color: #64748b">{{ d.day }}</span>
+              </sc-for>
+            </div>
+          </section>
+
+          <section aria-label="Milestones" style="flex-shrink: 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px; font-size: 13px">
+            <h2 style="margin: 0 0 6px; font-size: 15px; font-weight: 600">Recent milestones</h2>
+            <div style="padding: 4px 0; color: #334155">Tue · Guests reconciled 100% (420,000)</div>
+            <div style="padding: 4px 0; color: #334155">Mon · Rate plans loaded and verified</div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const kpi = (label, value, hint, color) => ({ label, value, hint, valueStyle: 'font-size: 26px; font-weight: 600; color: ' + color });
+    const kpis = [
+      kpi('Records planned', '1,240,000', 'across 6 business objects', '#0f172a'),
+      kpi('Migrated', '812,400', '65.5% accepted by CRS', '#22409f'),
+      kpi('Reconciled', '640,000', '51.6% confirmed by checks', '#047857'),
+      kpi('Needs attention', '1,204', '0.15% failed or unresolved', '#b45309'),
+      kpi('Forecast finish', 'Thu 13 Nov', '2 days before go-live', '#0f172a')
+    ];
+    const tone = {
+      done: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0',
+      run: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef5ff; color: #22409f; border: 1px solid #c7d7fb',
+      wait: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0',
+      block: 'font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #fffbeb; color: #b45309; border: 1px solid #fde68a'
+    };
+    const obj = (name, source, dest, planned, rec, mig, status, t, when) => ({
+      name, source, dest, planned, status, badge: tone[t], when,
+      recBar: 'width: ' + rec + '%; background: #047857',
+      migBar: 'width: ' + Math.max(0, mig - rec) + '%; background: #7ea3f2',
+      progressText: mig + '% migrated · ' + rec + '% reconciled'
+    });
+    const objects = [
+      obj('Guests', 'pms_guests_*.csv', 'CRS · Profiles', '420,000', 100, 100, 'Complete', 'done', 'Tue 11 Nov'),
+      obj('Rate plans', 'rates.xml', 'CRS · Rates', '2,400', 100, 100, 'Complete', 'done', 'Mon 10 Nov'),
+      obj('Reservations', 'pms_reservations_*.csv', 'CRS · Bookings', '610,000', 36, 63, 'Running', 'run', 'ETA Wed 18:00'),
+      obj('Loyalty accounts', 'loyalty.csv', 'CRS · Loyalty', '180,000', 0, 21, 'Running', 'run', 'ETA Thu 09:00'),
+      obj('Invoices', 'billing_*.csv', 'CRS · Folios', '25,000', 0, 0, 'Waiting', 'block', 'After Reservations'),
+      obj('Room types', 'room_types.csv', 'CRS · Inventory', '2,600', 0, 0, 'Scheduled', 'wait', 'Starts Wed 08:00')
+    ];
+    const dot = (c) => 'width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; background: ' + c;
+    const risks = [
+      { dot: dot('#b45309'), title: 'Invoices waiting for Reservations', detail: 'Starts automatically when Reservations finish (ETA Wed 18:00).' },
+      { dot: dot('#b45309'), title: '1,204 records need correction', detail: 'Mostly duplicate emails in Reservations; Ops team assigned.' },
+      { dot: dot('#047857'), title: 'No destination outages in 7 days', detail: 'CRS accepted 99.85% of records first time.' }
+    ];
+    const vals = [[96, 'Thu'], [118, 'Fri'], [131, 'Sat'], [127, 'Sun'], [140, 'Mon'], [138, 'Tue'], [62, 'Today']];
+    const days = vals.map(([v, day]) => ({ day, label: v + 'k', style: 'width: 100%; border-radius: 3px 3px 0 0; height: ' + Math.round(v / 200 * 100) + '%; background: ' + (day === 'Today' ? '#2a4fbf' : '#93b4f5') }));
+    return { kpis, objects, risks, days };
+  }
+}
+</script>
+</body>
+</html>

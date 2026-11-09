@@ -1,0 +1,167 @@
+==> continue-as-new: 1,250 rows across continue-as-new: one receipt per record, totals carried
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [FAIL] job continued as new at least once and its last run completed: {"runs": 1, "statuses": ["WORKFLOW_EXECUTION_STATUS_COMPLETED"]}
+    => FAILED (25.6s)
+==> batch-stage-verdicts: A1: empty/errored/cancelled children fail their stage; dependents skipped
+    [PASS] operator cancel of the stage job accepted
+    [PASS] batch is partial (2 stages succeeded, 4 failed or skipped)
+    [PASS] ok: stage succeeded
+    [PASS] ok: job succeeded
+    [PASS] empty: stage failed
+    [PASS] empty: job failed (no rows read)
+    [PASS] empty: stage reason is the persisted job verdict
+    [PASS] broken: stage failed
+    [PASS] broken: job failed
+    [PASS] broken: stage reason is an execution error
+    [PASS] broken: job records the ingest failure
+    [PASS] cancel: stage failed
+    [PASS] cancel: job cancelled
+    [PASS] cancel: stage reason says cancelled
+    [PASS] dep (needs empty): stage failed
+    [PASS] dep: skipped because its dependency failed
+    [PASS] dep: no job was created
+    [PASS] dep_ok (needs ok): stage succeeded
+    [PASS] ok: one receipt per record
+    [PASS] dep_ok: one receipt per record
+    [PASS] dep: no destination effects
+    [PASS] cancel: held record A1C287ebd02-0001 has no effect
+    [PASS] cancel: effects only for rows the job recorded as succeeded
+    => PASSED (14.7s)
+==> batch-lifecycle-live: A2: unacknowledged batch start and terminated parent converge
+    [PASS] (a) API reports the start as unknown (502)
+    [PASS] (a) API says the batch will be reconciled
+    [PASS] (a) batch left pending, not failed, after an ambiguous start
+    [PASS] (a) no workflow: batch failed
+    [PASS] (a) no workflow: reason says it never started
+    [PASS] (a) no workflow: nothing sent
+    [PASS] (a2) unacknowledged but started: batch succeeded
+    [PASS] (a2) its stage succeeded
+    [PASS] (a2) one receipt per record
+    [PASS] (a2) one workflow execution
+    [PASS] (b) batch failed
+    [PASS] (b) batch reason names the termination
+    [PASS] (b) batch repaired by the reconciler within 90s
+    [PASS] (b) reconciler logged the batch repair
+    [PASS] (b) s1 stage failed
+    [PASS] (b) s1 reason: batch ended before the stage finished
+    [PASS] (b) s1 job failed
+    [PASS] (b) s1 job says its workflow was terminated
+    [PASS] (b) s2 stage failed without running
+    [PASS] (b) A2Tad6df851-0001: no effect
+    [PASS] (b) s2 records: no effects
+    [PASS] (b) no destination effects after termination
+    [PASS] (b) s1 job totals agree with persisted rows
+    => PASSED (48.8s)
+==> pause-live: A3: row-level pause acknowledgement; failed status write converged by the reconciler
+    [PASS] (a) pause confirmed by the workflow (200)
+    [PASS] (a) API status paused
+    [PASS] (a) control request cleared after confirmation
+    [PASS] (a) workflow acknowledged the pause
+    [PASS] (a) no destination call for 10s after the acknowledgement
+    [PASS] (a) the run was paused mid-way
+    [PASS] (a) resume confirmed (200, running)
+    [PASS] (b) API reports the failed write (500)
+    [PASS] (b) job still running with the pause recorded
+    [PASS] (b) the workflow applied exactly that command
+    [PASS] (b) reconciler wrote paused and cleared the request
+    [PASS] (b) converged within 90s
+    [PASS] (b) the injected fault fired once and the reconciler write passed
+    [PASS] (b) reconciler logged the control repair
+    [PASS] (b) no destination call while paused
+    [PASS] (b) resume confirmed (200, running)
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    => PASSED (45.4s)
+==> two-schedules-redelivery: A4: two schedules over one connector execute once each; redelivery adds none
+    [PASS] schedule 1: exactly one job for the object
+    [PASS] schedule 2: exactly one job for the object
+    [PASS] the two jobs have distinct execution ids
+    [FAIL] schedule 1: job succeeded with every row: {"got": ["succeeded", {"blocked": 0, "execution": {"chunks": {"active": 0, "created": 1, "done": 1, "rows": 40, "rowsDispatched": 40, "total": 1}, "ingestDone": true, "maxActiveChunks": 1, "maxParallelRows": 1, "mode": "chunked", "rows": "sequential", "workerNames": ["ecb057f30f92"], "workers": 1}, "expected": 40, "failed": 0, "processed": 40, "total": 40, "unresolved": 0}], "want": ["succeeded", 
+    [FAIL] schedule 2: job succeeded with every row: {"got": ["succeeded", {"blocked": 0, "execution": {"chunks": {"active": 0, "created": 1, "done": 1, "rows": 40, "rowsDispatched": 40, "total": 1}, "ingestDone": true, "maxActiveChunks": 1, "maxParallelRows": 1, "mode": "chunked", "rows": "sequential", "workerNames": ["ecb057f30f92"], "workers": 1}, "expected": 40, "failed": 0, "processed": 40, "total": 40, "unresolved": 0}], "want": ["succeeded", 
+    [PASS] schedule 1: one destination effect per record
+    [PASS] schedule 2: one destination effect per record
+    [PASS] redelivery: both schedules skip the object they have seen
+    [PASS] lost cursor: schedule 1 rediscovers the object but starts nothing
+    [PASS] still exactly one job per schedule
+    [PASS] redeliveries made zero destination calls
+    [PASS] each job's workflow ran once
+    [PASS] cursors are kept per schedule
+    => FAILED (6.8s)
+==> archive-overwrite: F3: archive overwritten before unpack and stage file before execution fail closed
+    [PASS] (a) the archive really changed
+    [PASS] (a) batch did not succeed
+    [PASS] (a) batch says the archive changed since registration
+    [PASS] (a) no stages were materialized
+    [PASS] (a) no stage jobs
+    [PASS] (a) no effects for either version
+    [PASS] (b) s2 was overwritten while s1 was still running
+    [PASS] (b) s1 succeeded
+    [PASS] (b) s2 failed
+    [PASS] (b) s2 job failed
+    [PASS] (b) s2 job says its source changed
+    [PASS] (b) batch partial
+    [PASS] (b) s1: one effect per record
+    [PASS] (b) s2: no effects for either version
+    => PASSED (7.8s)
+==> export-race: F5: export racing a row retry never publishes stale results as current
+    [PASS] job failed with the two rejected rows
+    [PASS] A-CUS-0003: export and row retry accepted
+    [PASS] A-CUS-0003: the racing export was fenced (ExportStale)
+    [PASS] A-CUS-0003: stale files exist under the old revision but say A-CUS-0003 failed
+    [PASS] A-CUS-0003: both files under the old revision describe that revision (A-CUS-0003 failed in each)
+    [PASS] A-CUS-0003: published results_ref is the current revision
+    [PASS] A-CUS-0003: published key is revision-scoped
+    [PASS] A-CUS-0003: published file says A-CUS-0003 succeeded
+    [PASS] A-CUS-0003: export status reports the published export as succeeded
+    [PASS] A-CUS-0003: API download agrees with the published file
+    [PASS] A-CUS-0003: exactly one destination effect
+    [PASS] A-CUS-0007: export and row retry accepted
+    [PASS] A-CUS-0007: the racing export was fenced (ExportStale)
+    [PASS] A-CUS-0007: stale files exist under the old revision but say A-CUS-0007 failed
+    [PASS] A-CUS-0007: both files under the old revision describe that revision (A-CUS-0007 failed in each)
+    [PASS] A-CUS-0007: published results_ref is the current revision
+    [PASS] A-CUS-0007: published key is revision-scoped
+    [PASS] A-CUS-0007: published file says A-CUS-0007 succeeded
+    [PASS] A-CUS-0007: export status reports the published export as succeeded
+    [PASS] A-CUS-0007: API download agrees with the published file
+    [PASS] A-CUS-0007: exactly one destination effect
+    => PASSED (18.0s)
+==> from-start-redelivery: F1: from-start resend whose completion is lost is replayed, not re-sent
+    [PASS] job failed on the rejected link step
+    [PASS] A-CUS-0004: create sent once before the retry
+    [PASS] from-start retry accepted
+    [PASS] receipt recorded under the retry generation before the kill
+    [PASS] retry workflow completed
+    [PASS] Temporal redelivered the resend (attempt >= 2)
+    [PASS] the redelivered attempt replayed the recorded receipt
+    [PASS] A-CUS-0004: create sent exactly twice (original + one from-start resend)
+    [PASS] A-CUS-0004: link rejected once, then sent once
+    [PASS] A-CUS-0004: row succeeded
+    [PASS] job succeeded after the retry
+    [PASS] ledger shows the replayed redelivery
+    => PASSED (34.4s)
+==> long-chain: F4: 10-step chain, two continuations, input ending exactly at a boundary
+    [PASS] probe: job succeeded
+    [FAIL] probe: totals: {"got": {"blocked": 0, "execution": {"chunks": {"active": 0, "created": 2, "done": 2, "rows": 189, "rowsDispatched": 260, "total": 2}, "ingestDone": true, "maxActiveChunks": 1, "maxParallelRows": 1, "mode": "chunked", "rows": "sequential", "workerNames": ["ecb057f30f92"], "workers": 1}, "expected": 260, "failed": 0, "processed": 260, "total": 260, "unresolved": 0}, "want": {"processed": 260, "fail
+    [PASS] probe: one row per record
+    [PASS] probe: every record has exactly one effect per step
+    [PASS] probe: no extra effects
+    [FAIL] probe: at least two continuations, exactly one completed run: ["WORKFLOW_EXECUTION_STATUS_COMPLETED"]
+    [PASS] probe: every run stayed under the 10,000-event budget
+    [FAIL] probe produced two continuations to locate the boundary: [{"run_id": "f60fa63b-8e40-45ef-8aa6-6b858aa84820", "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED", "events": 104, "batches": [71, 189], "done": [false, true]}]
+    => FAILED (51.8s)
+
+6/9 scenarios passed; evidence in tests/harness/out/

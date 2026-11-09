@@ -24,11 +24,21 @@ pub struct Config {
     /// may use; the platform's own credentials read and write there.
     pub watch_allowed_buckets: Vec<String>,
     pub master_key: String,
+    /// `MASTER_KEY_PREV`: the master key being retired during a rotation.
+    /// Reads fall back to it; writes never use it. Remove it once
+    /// `migration-admin rotate-secrets` has re-wrapped everything.
+    pub master_key_prev: Option<String>,
     pub jwt_private_key_path: Option<String>,
     pub jwt_public_key_path: Option<String>,
     pub jwt_issuer: String,
     pub jwt_audience: String,
     pub db_max_connections: u32,
+    /// INSTALLATION_ENVIRONMENT: development, uat or production. Recorded in
+    /// the database at startup; see `installation::ensure`.
+    pub installation_environment: Option<String>,
+    /// Human-readable installation name recorded in release provenance
+    /// (`INSTALLATION_ID`).
+    pub installation_id: String,
 }
 
 impl Config {
@@ -62,6 +72,10 @@ impl Config {
             master_key: env::var("MASTER_KEY").context(
                 "MASTER_KEY env var (base64 32 bytes) is required for secret encryption",
             )?,
+            master_key_prev: env::var("MASTER_KEY_PREV")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
             jwt_private_key_path: env::var("JWT_PRIVATE_KEY_PATH").ok(),
             jwt_public_key_path: env::var("JWT_PUBLIC_KEY_PATH").ok(),
             jwt_issuer: env_default("JWT_ISSUER", "migration-platform"),
@@ -70,6 +84,11 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(16),
+            installation_environment: env::var("INSTALLATION_ENVIRONMENT")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            installation_id: env_default("INSTALLATION_ID", "local"),
         })
     }
 }

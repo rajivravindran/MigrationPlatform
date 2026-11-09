@@ -25,10 +25,19 @@ type PreprocessStep struct {
 	Code  string         `json:"code,omitempty"`
 }
 
+// Auth names how a destination authenticates. SecretRef names an
+// organization destination secret (for oauth2_client: the client secret).
+// TokenURL, ClientID, Scope, Audience and ClientAuth ("basic" | "post",
+// default basic) configure the OAuth2 client-credentials token request.
 type Auth struct {
 	Type       string `json:"type"`
 	SecretRef  string `json:"secretRef,omitempty"`
 	HeaderName string `json:"headerName,omitempty"`
+	TokenURL   string `json:"tokenUrl,omitempty"`
+	ClientID   string `json:"clientId,omitempty"`
+	Scope      string `json:"scope,omitempty"`
+	Audience   string `json:"audience,omitempty"`
+	ClientAuth string `json:"clientAuth,omitempty"`
 }
 
 // Destination is the HTTP target for each row. URL/path/query/headers may be
@@ -45,6 +54,9 @@ type Destination struct {
 	IdempotencyKey    json.RawMessage `json:"idempotencyKey,omitempty"`
 	IdempotencyHeader string          `json:"idempotencyHeader,omitempty"`
 	Delivery          *Delivery       `json:"delivery,omitempty"`
+	// Quota declares the destination account/contract rate shared by every
+	// worker (architecture review A6). Optional; see Quota.
+	Quota *Quota `json:"quota,omitempty"`
 }
 
 // Delivery modes decide what happens when a call's outcome is unknown
@@ -143,8 +155,86 @@ type RuleTemplate struct {
 	Destination Destination      `json:"destination,omitempty"`
 	Steps       []Step           `json:"steps,omitempty"`
 	Retry       *Retry           `json:"retry,omitempty"`
-	Concurrency int              `json:"concurrency,omitempty"`
-	Export      *ExportSpec      `json:"export,omitempty"`
+	// Concurrency is accepted for compatibility and not enforced; row
+	// parallelism is declared explicitly by Execution.
+	Concurrency int         `json:"concurrency,omitempty"`
+	Execution   *Execution  `json:"execution,omitempty"`
+	Export      *ExportSpec `json:"export,omitempty"`
+	// Reconciliation identifies destination records and optionally declares
+	// a read-only verification call (ADR 0006).
+	Reconciliation *Reconciliation `json:"reconciliation,omitempty"`
+	// Identity declares the entity and business key of the records this
+	// template creates, so other rows and jobs can reach them with $lookup
+	// (ADR 0009).
+	Identity *Identity `json:"identity,omitempty"`
+}
+
+// Reconciliation is the template's reconciliation block.
+type Reconciliation struct {
+	// Step names the step whose receipt identifies the record; empty means
+	// the last step.
+	Step string `json:"step,omitempty"`
+	// IDPath is the JSONPath of the destination id in that step's receipt.
+	IDPath string           `json:"idPath,omitempty"`
+	Verify *ReconcileVerify `json:"verify,omitempty"`
+}
+
+// ReconcileVerify is a read-only request rendered like a destination:
+// {"$from"} reads the source record, {"$fromResponse"} a step's receipt.
+type ReconcileVerify struct {
+	Method        string             `json:"method,omitempty"`
+	URL           string             `json:"url"`
+	PathParams    map[string]any     `json:"pathParams,omitempty"`
+	QueryParams   map[string]any     `json:"queryParams,omitempty"`
+	Headers       map[string]any     `json:"headers,omitempty"`
+	FoundPath     string             `json:"foundPath,omitempty"`
+	Compare       []ReconcileCompare `json:"compare,omitempty"`
+	RatePerSecond float64            `json:"ratePerSecond,omitempty"`
+}
+
+// ReconcileCompare is one field the read-back must carry.
+type ReconcileCompare struct {
+	Path   string `json:"path"`
+	Expect any    `json:"expect"`
+}
+
+// EffectiveMethod is the declared method, GET by default.
+func (v ReconcileVerify) EffectiveMethod() string {
+	if v.Method == "" {
+		return "GET"
+	}
+	return v.Method
+}
+
+// IdentityStep is the step whose receipt identifies the destination record:
+// the declared reconciliation step, otherwise the last step.
+func (rt *RuleTemplate) IdentityStep() *Step {
+	steps := rt.ExecutionSteps()
+	if len(steps) == 0 {
+		return nil
+	}
+	if rt.Reconciliation != nil && rt.Reconciliation.Step != "" {
+		for i := range steps {
+			if steps[i].Name == rt.Reconciliation.Step {
+				return &steps[i]
+			}
+		}
+		return nil
+	}
+	return &steps[len(steps)-1]
+}
+
+// RenderVerify resolves a verification request like a destination.
+func RenderVerify(v ReconcileVerify, ctx *Context) (Rendered, error) {
+	return renderWithoutCrypto(Destination{
+		URL: v.URL, PathParams: v.PathParams, QueryParams: v.QueryParams, Headers: v.Headers,
+	}, ctx, "reconciliation.verify")
+}
+
+// ResolveValue resolves a value expression to a string. ok is false when a
+// {"$from"} field is absent or null.
+func ResolveValue(expr any, ctx *Context) (string, bool, error) {
+	return resolveValueExpr(expr, ctx)
 }
 
 // ExportSpec is the optional results-CSV column projector.

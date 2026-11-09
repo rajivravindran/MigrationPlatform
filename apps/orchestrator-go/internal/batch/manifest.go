@@ -27,13 +27,24 @@ type Manifest struct {
 type ManifestStage struct {
 	ID             string   `json:"id"`
 	File           string   `json:"file"`
-	TemplateKey    string   `json:"templateKey"`
+	TemplateKey    string   `json:"templateKey"`              // optional in plan archives
 	OnStageFailure string   `json:"onStageFailure,omitempty"` // optional override
 	DependsOn      []string `json:"dependsOn,omitempty"`      // optional stage ids (P4a)
 }
 
 // ParseManifest unmarshals and validates a batch manifest.
 func ParseManifest(raw []byte) (*Manifest, error) {
+	return parseManifest(raw, true)
+}
+
+// ParsePlanManifest is ParseManifest for an archive run against a plan, where
+// a stage may omit templateKey: the run then takes the template from an
+// override or from the step's default.
+func ParsePlanManifest(raw []byte) (*Manifest, error) {
+	return parseManifest(raw, false)
+}
+
+func parseManifest(raw []byte, requireTemplate bool) (*Manifest, error) {
 	var m Manifest
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -43,7 +54,7 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return nil, fmt.Errorf("manifest json: trailing content")
 	}
-	if err := m.Validate(); err != nil {
+	if err := m.validate(requireTemplate); err != nil {
 		return nil, err
 	}
 	return &m, nil
@@ -51,6 +62,10 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 
 // Validate checks required fields, path safety, and optional dependsOn DAG.
 func (m *Manifest) Validate() error {
+	return m.validate(true)
+}
+
+func (m *Manifest) validate(requireTemplate bool) error {
 	if m.Version != 1 {
 		return fmt.Errorf("unsupported manifest version %d (want 1)", m.Version)
 	}
@@ -85,7 +100,7 @@ func (m *Manifest) Validate() error {
 		if err := ValidateRelPath(s.File); err != nil {
 			return fmt.Errorf("stages[%d].file: %w", i, err)
 		}
-		if strings.TrimSpace(s.TemplateKey) == "" {
+		if requireTemplate && strings.TrimSpace(s.TemplateKey) == "" {
 			return fmt.Errorf("stages[%d].templateKey is required", i)
 		}
 		ov := strings.ToLower(strings.TrimSpace(s.OnStageFailure))
@@ -280,9 +295,20 @@ func ValidateRelPath(p string) error {
 
 // IsArchive reports whether key basename looks like a supported batch package.
 func IsArchive(key string) bool {
-	base := strings.ToLower(key)
+	return ArchiveExt(key) != ""
+}
+
+// ArchiveExt returns the supported archive extension of name's basename
+// (".tar.gz", ".tgz" or ".zip"), or "" when it is not a batch package.
+func ArchiveExt(name string) string {
+	base := strings.ToLower(name)
 	if i := strings.LastIndex(base, "/"); i >= 0 {
 		base = base[i+1:]
 	}
-	return strings.HasSuffix(base, ".tar.gz") || strings.HasSuffix(base, ".tgz") || strings.HasSuffix(base, ".zip")
+	for _, ext := range []string{".tar.gz", ".tgz", ".zip"} {
+		if strings.HasSuffix(base, ext) {
+			return ext
+		}
+	}
+	return ""
 }

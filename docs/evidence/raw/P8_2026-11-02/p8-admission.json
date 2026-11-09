@@ -1,0 +1,208 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "every queued job is listed under Waiting to start with a position",
+      "passed": true,
+      "detail": [
+        {
+          "id": 189,
+          "priority": "P0",
+          "band": null,
+          "queue_position": 1,
+          "queue_state": "queued"
+        },
+        {
+          "id": 190,
+          "priority": "P0",
+          "band": null,
+          "queue_position": 2,
+          "queue_state": "queued"
+        },
+        {
+          "id": 192,
+          "priority": "P0",
+          "band": null,
+          "queue_position": 3,
+          "queue_state": "queued"
+        },
+        {
+          "id": 193,
+          "priority": "P0",
+          "band": null,
+          "queue_position": 4,
+          "queue_state": "queued"
+        },
+        {
+          "id": 194,
+          "priority": "P0",
+          "band": null,
+          "queue_position": 5,
+          "queue_state": "queued"
+        },
+        {
+          "id": 188,
+          "priority": "P1",
+          "band": null,
+          "queue_position": 6,
+          "queue_state": "queued"
+        },
+        {
+          "id": 191,
+          "priority": "P1",
+          "band": null,
+          "queue_position": 7,
+          "queue_state": "queued"
+        },
+        {
+          "id": 186,
+          "priority": "P2",
+          "band": null,
+          "queue_position": 8,
+          "queue_state": "queued"
+        },
+        {
+          "id": 187,
+          "priority": "P2",
+          "band": null,
+          "queue_position": 9,
+          "queue_state": "queued"
+        },
+        {
+          "id": 195,
+          "priority": "P2",
+          "band": null,
+          "queue_position": 10,
+          "queue_state": "queued"
+        }
+      ]
+    },
+    {
+      "check": "start order matches the documented fair-share rule",
+      "passed": true,
+      "detail": {
+        "actual": [
+          189,
+          190,
+          192,
+          193,
+          186,
+          194,
+          188,
+          191,
+          187,
+          195
+        ],
+        "expected": [
+          189,
+          190,
+          192,
+          193,
+          186,
+          194,
+          188,
+          191,
+          187,
+          195
+        ],
+        "bands": {
+          "186": "P2",
+          "187": "P2",
+          "188": "P1",
+          "189": "P0",
+          "190": "P0",
+          "191": "P1",
+          "192": "P0",
+          "193": "P0",
+          "194": "P0",
+          "195": "P2"
+        }
+      }
+    },
+    {
+      "check": "Jobs page queue positions follow the start rule's head order (band, then age)",
+      "passed": true,
+      "detail": {
+        "listed": [
+          189,
+          190,
+          192,
+          193,
+          194,
+          188,
+          191,
+          186,
+          187,
+          195
+        ],
+        "strict": [
+          189,
+          190,
+          192,
+          193,
+          194,
+          188,
+          191,
+          186,
+          187,
+          195
+        ]
+      }
+    }
+  ],
+  "blocker": 185,
+  "jobs": [
+    186,
+    187,
+    188,
+    189,
+    190,
+    191,
+    192,
+    193,
+    194,
+    195
+  ],
+  "admission_state": "{\"id\":1,\"bypass_starts\":0,\"max_running\":1,\"fair_share_every\":4,\"updated_at\":\"2026-11-02T13:07:21.916193+00:00\"}",
+  "numbers": {
+    "actual_order": [
+      189,
+      190,
+      192,
+      193,
+      186,
+      194,
+      188,
+      191,
+      187,
+      195
+    ],
+    "expected_order": [
+      189,
+      190,
+      192,
+      193,
+      186,
+      194,
+      188,
+      191,
+      187,
+      195
+    ],
+    "bands": [
+      "P2",
+      "P2",
+      "P1",
+      "P0",
+      "P0",
+      "P1",
+      "P0",
+      "P0",
+      "P0",
+      "P2"
+    ]
+  },
+  "check": "admission",
+  "duration_s": 58.6,
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

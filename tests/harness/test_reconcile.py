@@ -146,5 +146,27 @@ class ReconcileTest(unittest.TestCase):
         harness.verify_fixture_checksums()
 
 
+class TotalsAgreeTest(unittest.TestCase):
+    """DEF-019: totals_json carries live-progress fields since WS5/R10; only counters are outcomes."""
+
+    ROWS = [row(0, "K0", "succeeded"), row(1, "K1", "succeeded"), row(2, "K2", "failed")]
+
+    def test_progress_fields_are_ignored(self):
+        totals = {"processed": 2, "failed": 1, "unresolved": 0, "total": 3, "blocked": 0, "expected": 40,
+                  "execution": {"mode": "chunked", "chunks": {"total": 1}}}
+        self.assertTrue(harness.totals_agree("t", totals, self.ROWS)["passed"])
+
+    def test_wrong_counter_still_fails(self):
+        totals = {"processed": 3, "failed": 0, "unresolved": 0, "total": 3, "execution": {}}
+        self.assertFalse(harness.totals_agree("t", totals, self.ROWS)["passed"])
+
+    def test_blocked_counter_must_match_blocked_rows(self):
+        rows = self.ROWS + [row(3, "K3", "blocked")]
+        good = {"processed": 2, "failed": 1, "unresolved": 0, "total": 4, "blocked": 1}
+        self.assertTrue(harness.totals_agree("t", good, rows)["passed"])
+        self.assertFalse(harness.totals_agree("t", {**good, "blocked": 0}, rows)["passed"])
+        self.assertFalse(harness.totals_agree("t", {**good, "blocked": 2}, self.ROWS)["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

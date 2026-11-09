@@ -5,7 +5,7 @@ use tokio::net::TcpListener;
 use tracing::info;
 
 use migration_api::config::Config;
-use migration_api::{build_router, routes, security, state, telemetry, temporal};
+use migration_api::{build_router, installation, routes, security, state, telemetry, temporal};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -47,6 +47,11 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("running migrations")?;
 
+    let installation = installation::ensure(&db_pool, cfg.installation_environment.as_deref())
+        .await
+        .context("recording installation environment")?;
+    info!(environment = %installation.environment, installation_id = %installation.installation_id, "installation");
+
     let redis = redis::Client::open(cfg.redis_url.clone()).context("parsing redis url")?;
     let temporal_client = temporal::TemporalClient::new(
         cfg.orchestrator_bridge_url.as_deref(),
@@ -60,7 +65,19 @@ async fn main() -> anyhow::Result<()> {
     }
     let minio = state::build_s3_client(&cfg).await?;
     let jwt_keys = security::JwtKeys::load(&cfg)?;
-    let master_key = security::MasterKey::from_env_value(&cfg.master_key)?;
+    let master_key = security::MasterKey::from_config(&cfg)?;
+    if master_key.has_previous() {
+        tracing::warn!(
+            "MASTER_KEY_PREV is set: reads fall back to the previous master key; run `migration-admin rotate-secrets`, then remove it"
+        );
+    }
+
+    // Progress sampling, stall/SLA monitoring and notification delivery.
+    migration_api::notifications::worker::spawn(
+        db_pool.clone(),
+        master_key.clone(),
+        migration_api::notifications::config().clone(),
+    );
 
     let state = state::AppState::new(state::AppStateInner {
         cfg: cfg.clone(),
@@ -72,6 +89,9 @@ async fn main() -> anyhow::Result<()> {
         master_key,
         metrics_handle: metrics_handle.clone(),
     });
+
+    // Bulk exception retries queued for jobs whose rows retry one at a time.
+    routes::exception_groups::spawn_retry_drainer(state.clone());
 
     let app = build_router(state);
 

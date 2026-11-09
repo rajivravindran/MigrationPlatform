@@ -8,7 +8,7 @@
 
 use serde_json::{Map, Value};
 
-use super::type_infer::infer_column_type;
+use super::type_infer::infer_column_type_opts;
 use super::{SampleColumn, SampleError, SampleResult};
 
 pub fn sample(
@@ -78,6 +78,7 @@ pub fn sample(
     // contract; that way nested data conservatively shows up as `string`.
     let mut raw: Vec<Vec<String>> = vec![Vec::with_capacity(rows.len()); key_order.len()];
     let mut nullable = vec![false; key_order.len()];
+    let mut typed_numbers = vec![false; key_order.len()];
 
     for row in &rows {
         for (i, key) in key_order.iter().enumerate() {
@@ -88,7 +89,10 @@ pub fn sample(
                 }
                 Some(Value::String(s)) => raw[i].push(s.clone()),
                 Some(Value::Bool(b)) => raw[i].push(b.to_string()),
-                Some(Value::Number(n)) => raw[i].push(n.to_string()),
+                Some(Value::Number(n)) => {
+                    typed_numbers[i] = true;
+                    raw[i].push(n.to_string())
+                }
                 Some(other) => raw[i].push(other.to_string()),
             }
         }
@@ -99,7 +103,7 @@ pub fn sample(
         .enumerate()
         .map(|(i, name)| SampleColumn {
             name: name.clone(),
-            r#type: infer_column_type(raw[i].iter().map(String::as_str)),
+            r#type: infer_column_type_opts(raw[i].iter().map(String::as_str), !typed_numbers[i]),
             nullable: nullable[i],
         })
         .collect();

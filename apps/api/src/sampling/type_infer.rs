@@ -15,6 +15,15 @@ use chrono::NaiveDate;
 /// Inspect every non-empty value in `values` and return one of
 /// `string|integer|number|boolean|datetime`.
 pub fn infer_column_type<'a, I: IntoIterator<Item = &'a str>>(values: I) -> &'static str {
+    infer_column_type_opts(values, true)
+}
+
+/// `infer_column_type`; `text_identifiers` is false when the values are
+/// typed numbers (JSON), which are never phone numbers or padded codes.
+pub fn infer_column_type_opts<'a, I: IntoIterator<Item = &'a str>>(
+    values: I,
+    text_identifiers: bool,
+) -> &'static str {
     let mut all_bool = true;
     let mut all_int = true;
     let mut all_num = true;
@@ -27,6 +36,13 @@ pub fn infer_column_type<'a, I: IntoIterator<Item = &'a str>>(values: I) -> &'st
             continue;
         }
         had_any = true;
+
+        // Identifiers that look numeric (phone numbers, zero-padded codes,
+        // long account numbers) are text: arithmetic on them is meaningless
+        // and coercing them would drop a leading "+" or "0" (DEF-007).
+        if text_identifiers && is_identifier_like(v) {
+            return "string";
+        }
 
         if all_bool && !is_bool(v) {
             all_bool = false;
@@ -63,6 +79,22 @@ pub fn infer_column_type<'a, I: IntoIterator<Item = &'a str>>(values: I) -> &'st
     }
     "string"
 }
+
+/// Digits that are an identifier rather than a quantity: a leading `+`
+/// (`+351912345678`), a leading zero on a multi-digit value (`007`,
+/// `0912345678`), or a long digit string (10 or more digits).
+fn is_identifier_like(v: &str) -> bool {
+    let digits = v.strip_prefix('+').unwrap_or(v);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    v.starts_with('+')
+        || (digits.len() > 1 && digits.starts_with('0'))
+        || digits.len() >= LONG_DIGITS
+}
+
+/// Digit strings this long are identifiers (phone and account numbers).
+const LONG_DIGITS: usize = 10;
 
 fn is_bool(v: &str) -> bool {
     matches!(
@@ -120,6 +152,18 @@ mod tests {
     #[test]
     fn one_bad_value_collapses_to_string() {
         assert_eq!(t(&["1", "2", "N/A"]), "string");
+    }
+
+    #[test]
+    fn phone_numbers_and_padded_codes_are_strings() {
+        // DEF-007: crs_guests.csv phone column.
+        assert_eq!(t(&["+351912345678", "+819012345678"]), "string");
+        assert_eq!(t(&["007", "012"]), "string");
+        assert_eq!(t(&["0912345678"]), "string");
+        assert_eq!(t(&["5551234567", "5559876543"]), "string");
+        assert_eq!(t(&["12", "0", "-4", "123456789"]), "integer");
+        assert_eq!(t(&["0", "1"]), "boolean");
+        assert_eq!(t(&["0.5", "10.25"]), "number");
     }
 
     #[test]

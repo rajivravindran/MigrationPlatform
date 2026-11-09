@@ -9,6 +9,28 @@ import (
 	"fmt"
 )
 
+// MasterKeys is the platform master key (MASTER_KEY) and, during a rolling
+// rotation, the key being retired (MASTER_KEY_PREV). The worker only reads
+// wrapped values, so it never encrypts with either; the API writes with the
+// current key and `migration-admin rotate-secrets` re-wraps old values.
+type MasterKeys struct {
+	Current  string
+	Previous string
+}
+
+// Decrypt opens a value wrapped by the API: with the current key first, then
+// the previous one when it is set.
+func (k MasterKeys) Decrypt(ciphertext, nonce []byte) ([]byte, error) {
+	plain, err := DecryptSecret(k.Current, ciphertext, nonce)
+	if err == nil || k.Previous == "" {
+		return plain, err
+	}
+	if prev, perr := DecryptSecret(k.Previous, ciphertext, nonce); perr == nil {
+		return prev, nil
+	}
+	return nil, err
+}
+
 // DecryptSecret decrypts AES-256-GCM ciphertext produced by the Rust API
 // MasterKey helper (apps/api/src/security/secrets.rs). MASTER_KEY is either
 // standard base64 of 32 raw bytes, or a raw string >= 32 chars (SHA-256 hashed).

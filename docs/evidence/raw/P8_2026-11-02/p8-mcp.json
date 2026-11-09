@@ -1,0 +1,240 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "API key issued once, prefixed mpk_",
+      "passed": true,
+      "detail": {
+        "id": 2,
+        "service_account_id": 2,
+        "name": "p8",
+        "key_prefix": "mpk_cwAOctM5le",
+        "scopes": [
+          "templates:write",
+          "python:read",
+          "dry_run",
+          "files:write",
+          "preflight:write",
+          "jobs:write",
+          "exceptions:read",
+          "batches:read",
+          "schedules:trigger",
+          "mapping_suggestions"
+        ],
+        "expires_at": "2026-11-03T12:04:17.492544Z",
+        "last_used_at": null,
+        "revoked_at": null,
+        "revoked_by": null,
+        "created_by": 1,
+        "created_at": "2026-11-02T12:04:17.492663Z"
+      }
+    },
+    {
+      "check": "the key can create and publish a template (scope templates:write)",
+      "passed": true,
+      "detail": {
+        "status": 200,
+        "body": {
+          "id": 94,
+          "org_id": 1,
+          "template_key": "rt_2c144fb5f3eb43ccad755b4dd5a9096a",
+          "version": 1,
+          "name": "P8 MCP agent-made 6e1cd20f",
+          "schema_json": {
+            "destination": {
+              "headers": {
+                "X-Tenant": "p8-mcp-6e1cd20f"
+              },
+              "idempotencyHeader": "Idempotency-Key",
+              "method": "POST",
+              "type": "http",
+              "url": "http://destination-fixture:8099/v1/mcp"
+            },
+            "id": "p8-mcpa-6e1cd20f",
+            "mapping": {
+              "payload": {
+                "country": {
+                  "$from": "country"
+                },
+                "email": {
+                  "$from": "email"
+                },
+                "external_id": {
+                  "$from": "external_id"
+                },
+                "name": {
+                  "$from": "name"
+                }
+              }
+            },
+            "name": "p8-mcpa-6e1cd20f",
+            "preprocess": [],
+            "retry": {
+              "backoff": "fixed",
+              "initialIntervalMs": 200,
+              "maxAttempts": 3
+            },
+            "source": {
+              "options": {
+                "delimiter": ",",
+                "header": true
+              },
+              "schema": [
+                {
+                  "name": "external_id",
+                  "type": "string"
+                },
+                {
+                  "name": "email",
+                  "type": "string"
+                },
+                {
+                  "name": "name",
+                  "type": "string"
+                },
+                {
+                  "name": "country",
+                  "type": "string"
+                }
+              ],
+              "type": "csv"
+            },
+            "version": 1
+          },
+          "published": true,
+          "created_by": 5,
+          "created_at": "2026-11-02T12:04:17.501185Z"
+        }
+      }
+    },
+    {
+      "check": "a key can never manage service accounts",
+      "passed": true,
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "check": "stdio: lists tools",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "stdio: whoami answers as the service account",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "stdio: dry_run_template returns the payload, sends nothing",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "stdio: start_job (test) starts a job",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "stdio: get_job_progress follows the job to succeeded with x of y",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "stdio: live job refused for a version no person approved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: lists tools",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: whoami answers as the service account",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: dry_run_template returns the payload, sends nothing",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: start_job (test) starts a job",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: get_job_progress follows the job to succeeded with x of y",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: live job refused for a version no person approved",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "http: anonymous call refused",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "Activity shows the service account as the actor of the agent's work",
+      "passed": true,
+      "detail": [
+        {
+          "action": "upload",
+          "summary": "Uploaded mcp-live-http.csv (337 B)",
+          "actor_name": null,
+          "actor_email": null
+        },
+        {
+          "action": "create",
+          "summary": "Started job #131",
+          "actor_name": null,
+          "actor_email": null
+        },
+        {
+          "action": "upload",
+          "summary": "Uploaded mcp-http.csv (307 B)",
+          "actor_name": null,
+          "actor_email": null
+        },
+        {
+          "action": "upload",
+          "summary": "Uploaded mcp-live-stdio.csv (343 B)",
+          "actor_name": null,
+          "actor_email": null
+        },
+        {
+          "action": "create",
+          "summary": "Started job #130",
+          "actor_name": null,
+          "actor_email": null
+        }
+      ]
+    }
+  ],
+  "service_account": 2,
+  "key_prefix": null,
+  "templates": [
+    93,
+    94
+  ],
+  "mcp_jobs": [
+    130,
+    131
+  ],
+  "report": {
+    "api": "http://localhost:8080",
+    "server_stderr_tail": [
+      "migration-mcp 0.1.0 on http://127.0.0.1:18765/mcp, API http://localhost:8080",
+      ""
+    ],
+    "passed": true
+  },
+  "check": "mcp",
+  "duration_s": 3.6,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

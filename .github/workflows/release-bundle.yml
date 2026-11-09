@@ -1,0 +1,154 @@
+name: release-bundle
+
+# Validates and publishes promotion bundles (docs/promotion.md).
+#
+# A Development installation exports a digest-addressed bundle
+# (`migration-admin release-export --out-dir releases/bundles`, or Releases →
+# Export in the UI) and proposes it in a pull request as
+# releases/bundles/sha256-<hex>.json. This workflow:
+#   - on pull requests: verifies every added bundle offline (format version,
+#     JSON Schema, per-item checksums, content digest, file name = digest,
+#     template/plan validity, synthetic fixture tests, credential heuristics,
+#     compatibility with this commit's API) and refuses edits or deletions of
+#     bundles already on the base branch — a published release never changes;
+#   - on main: re-verifies and uploads each bundle with its verification report
+#     as an immutable artifact named by its digest, with a build provenance
+#     attestation binding the digest to this commit.
+# UAT/Production installations import that exact file; their own server-side
+# approval and activation are separate and audited (this workflow cannot
+# activate anything).
+
+on:
+  pull_request:
+    paths:
+      - "releases/bundles/**"
+      - "packages/rule-schema/schema/**"
+      - "apps/api/src/releases/**"
+      - ".github/workflows/release-bundle.yml"
+  push:
+    branches: [main]
+    paths:
+      - "releases/bundles/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-bundle-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      bundles: ${{ steps.list.outputs.bundles }}
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Bundle format unit tests
+        run: cargo test --locked --manifest-path apps/api/Cargo.toml --lib -- releases::bundle
+      - name: Build offline verifier
+        run: cargo build --locked --manifest-path apps/api/Cargo.toml --bin migration-admin
+      - name: Published bundles are immutable
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only --diff-filter=MDR "$BASE_SHA"...HEAD -- releases/bundles || true)
+          if [[ -n "$changed" ]]; then
+            echo "::error::release bundles are immutable; add a new bundle instead of changing:"
+            echo "$changed"
+            exit 1
+          fi
+      - name: List bundles
+        id: list
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "pull_request" ]]; then
+            files=$(git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- 'releases/bundles/*.json' || true)
+          elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            files=$(ls releases/bundles/*.json 2>/dev/null || true)
+          else
+            files=$(git diff --name-only --diff-filter=A "$BEFORE_SHA" HEAD -- 'releases/bundles/*.json' || true)
+          fi
+          # PRs that only change the verifier re-check every existing bundle.
+          if [[ -z "$files" ]]; then
+            files=$(ls releases/bundles/*.json 2>/dev/null || true)
+          fi
+          echo "bundles=$(echo "$files" | xargs)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(printf '%s\n' $files | jq -R . | jq -cs 'map(select(length > 0))')" >> "$GITHUB_OUTPUT"
+          echo "bundles: ${files:-none}"
+      - name: Verify bundles
+        if: steps.list.outputs.bundles != ''
+        env:
+          BUNDLES: ${{ steps.list.outputs.bundles }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for f in $BUNDLES; do
+            name=$(basename "$f" .json)
+            ./target/debug/migration-admin release-verify --file "$f" --digest-addressed
+            ./target/debug/migration-admin release-verify --file "$f" --json > "out/${name}.verification.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: steps.list.outputs.bundles != ''
+        with:
+          name: release-bundle-verification-${{ github.sha }}
+          path: out
+          retention-days: 30
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.verify.outputs.bundles != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        bundle: ${{ fromJSON(needs.verify.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.92.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Re-verify on main
+        id: digest
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path apps/api/Cargo.toml --bin migration-admin
+          ./target/debug/migration-admin release-verify --file "$BUNDLE" --digest-addressed
+          mkdir -p publish
+          name=$(basename "$BUNDLE" .json)
+          cp "$BUNDLE" "publish/${name}.json"
+          ./target/debug/migration-admin release-verify --file "$BUNDLE" --json > "publish/${name}.verification.json"
+          (cd publish && sha256sum "${name}.json" > "${name}.json.sha256")
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+      - name: Attest bundle provenance
+        uses: actions/attest-build-provenance@v1
+        with:
+          subject-path: publish/${{ steps.digest.outputs.name }}.json
+      - name: Publish immutable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          # Artifact name is the release identity; the content cannot be
+          # replaced within a run and each run keeps its own copy.
+          name: release-${{ steps.digest.outputs.name }}
+          path: publish
+          if-no-files-found: error
+          retention-days: 90

@@ -30,6 +30,31 @@ func TestParseManifestValid(t *testing.T) {
 	require.Equal(t, "continue", m.EffectiveOnFailure(m.Stages[0]))
 }
 
+func TestTemplateKeyRequiredForBatchesOptionalForPlans(t *testing.T) {
+	raw := []byte(`{
+		"version": 1,
+		"stages": [
+			{"id": "guests", "file": "guests.csv"},
+			{"id": "stays", "file": "stays.csv", "templateKey": "stay-upsert"}
+		]
+	}`)
+	_, err := batch.ParseManifest(raw)
+	require.ErrorContains(t, err, "stages[0].templateKey is required")
+
+	m, err := batch.ParsePlanManifest(raw)
+	require.NoError(t, err)
+	require.Equal(t, "", m.Stages[0].TemplateKey)
+	require.Equal(t, "stay-upsert", m.Stages[1].TemplateKey)
+
+	// The same rule holds through the package front door archives use.
+	_, err = batch.ParsePackage(raw)
+	require.ErrorContains(t, err, "stages[0].templateKey is required")
+	pkg, err := batch.ParsePlanPackage(raw)
+	require.NoError(t, err)
+	require.Equal(t, "", pkg.Files[0].Template.Key)
+	require.Equal(t, "stay-upsert", pkg.Files[1].Template.Key)
+}
+
 func TestParseManifestRejectsTraversal(t *testing.T) {
 	_, err := batch.ParseManifest([]byte(`{
 		"version": 1,
@@ -83,6 +108,14 @@ func TestIsArchive(t *testing.T) {
 	require.True(t, batch.IsArchive("x.tgz"))
 	require.True(t, batch.IsArchive("x.ZIP"))
 	require.False(t, batch.IsArchive("x.csv"))
+	require.False(t, batch.IsArchive("uploads/1/ab/ab12cd"), "uploaded sources have content-hash keys without an extension")
+}
+
+func TestArchiveExt(t *testing.T) {
+	require.Equal(t, ".tar.gz", batch.ArchiveExt("incoming/Pack.TAR.GZ"))
+	require.Equal(t, ".tgz", batch.ArchiveExt("x.tgz"))
+	require.Equal(t, ".zip", batch.ArchiveExt("../../evil.zip"))
+	require.Equal(t, "", batch.ArchiveExt("x.csv"))
 }
 
 func TestParseManifestDependsOnValid(t *testing.T) {

@@ -69,6 +69,26 @@ pub struct JobRow {
     /// Results export state, separate from the migration outcome.
     pub export_status: Option<String>,
     pub export_error: Option<String>,
+    /// Campaign the job was submitted to (the default campaign for older jobs).
+    pub campaign_id: i64,
+    /// Installation environment the job ran in.
+    pub environment: Option<String>,
+    /// `standard` or `test`, fixed at submission. Only test executions accept
+    /// source corrections (UX-04).
+    pub execution_mode: String,
+    /// Intake priority band (BL-007), `P0`/`P1`/`P2`, fixed at admission.
+    #[serde(serialize_with = "crate::priority::ser_band")]
+    pub priority: i16,
+    /// Where the band came from: `schedule`, `connector`, `pattern`,
+    /// `metadata`, `package`, `request`, `rerun` or `default`.
+    pub priority_source: Option<String>,
+    /// Why, in words.
+    pub priority_reason: Option<String>,
+    /// `queued` while waiting for a running-job slot, `admitted` once it
+    /// could start; `null` when it never went through the gate.
+    pub queue_state: Option<String>,
+    pub queued_at: Option<DateTime<Utc>>,
+    pub admitted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -83,6 +103,9 @@ pub struct JobRowDetail {
     pub payload_json: Option<serde_json::Value>,
     pub response_json: Option<serde_json::Value>,
     pub updated_at: DateTime<Utc>,
+    /// Input revision `row_json` and the outcome came from; `None` is the
+    /// record as read (revision 0).
+    pub input_revision: Option<i32>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -117,6 +140,12 @@ pub struct ScheduleRow {
     pub next_run_at: Option<DateTime<Utc>>,
     pub last_run_at: Option<DateTime<Utc>>,
     pub temporal_schedule_id: Option<String>,
+    pub plan_id: Option<i64>,
+    /// Explicit intake band for everything this schedule picks up
+    /// (BL-007); `null` leaves it to the connector, filename rules, object
+    /// metadata or the default.
+    #[serde(serialize_with = "crate::priority::ser_opt_band")]
+    pub priority: Option<i16>,
     pub created_by: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

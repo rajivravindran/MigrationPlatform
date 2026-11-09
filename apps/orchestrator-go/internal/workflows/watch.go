@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/migration-platform/orchestrator/internal/activities"
 	"github.com/migration-platform/orchestrator/internal/batch"
 	"github.com/migration-platform/orchestrator/internal/connectors"
+	"github.com/migration-platform/orchestrator/internal/priority"
 )
 
 // WatchPrefixWorkflowInput is fired by Temporal Schedules bound to a
@@ -26,7 +28,24 @@ type WatchPrefixWorkflowInput struct {
 	RuleTemplateVersion int32     `json:"ruleTemplateVersion"`
 	ConnectorID         int64     `json:"connectorId"`
 	ScheduledTime       time.Time `json:"scheduledTime,omitempty"`
+	// PlanID routes arrivals into a migration plan: archives become plan
+	// intakes and files matching a step's pattern become plan runs. Files no
+	// step matches keep the schedule's single-template behaviour.
+	PlanID int64 `json:"planId,omitempty"`
 }
+
+// watchActiveTemplateChange gates, via workflow.GetVersion, starting a
+// watched file's MigrationWorkflow with the template binding the job was
+// created with (the template's active version, DEF-016) instead of the
+// schedule's own. Histories recorded before it keep the schedule's binding.
+const watchActiveTemplateChange = "watch-active-template-version"
+
+// watchIntakePriorityChange gates, via workflow.GetVersion, intake
+// priorities (BL-007): loading the schedule's and connector's priority
+// policy, deciding each new object's band, starting a fire's new objects
+// highest band first and recording the band on the job or package.
+// Histories recorded before it start in list order at the default band.
+const watchIntakePriorityChange = "watch-intake-priority"
 
 type WatchPrefixWorkflowResult struct {
 	Listed  int `json:"listed"`
@@ -109,23 +128,44 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 
 	result.Listed = len(listedObjs)
 
-	seen := map[string]string{}
-	if cursor, ok := conn.Config["cursor"].(map[string]any); ok {
-		if prev, ok := cursor["seen"].(map[string]any); ok {
-			for k, v := range prev {
-				if s, ok := v.(string); ok {
-					seen[k] = s
-				}
-			}
+	// Discovery progress is scoped to this schedule (the execution intent);
+	// the legacy connector-wide cursor still counts as seen. See
+	// activities.SeenObjects for the policy.
+	seen := activities.SeenObjects(conn.Config, in.ScheduleID)
+
+	// Intake priority (BL-007): the schedule's and connector's settings
+	// decide a band here; objects they leave undecided get their band from
+	// their metadata (object store only) or the default, in the start
+	// activity. SFTP files are staged copies without metadata.
+	intakePriority := workflow.GetVersion(ctx, watchIntakePriorityChange, workflow.DefaultVersion, 1) >= 1
+	var policy *priority.Policy
+	hasObjectMetadata := !stageFromSFTP
+	if intakePriority {
+		var pol activities.LoadIntakePolicyOutput
+		if err := workflow.ExecuteActivity(ctx, "LoadIntakePolicy", activities.LoadIntakePolicyInput{
+			OrgID: in.OrgID, ScheduleID: in.ScheduleID, ConnectorID: in.ConnectorID,
+		}).Get(ctx, &pol); err != nil {
+			return result, fmt.Errorf("load intake policy: %w", err)
 		}
+		if pol.Warning != "" {
+			log.Warn("connector priority settings ignored", "connectorId", in.ConnectorID, "reason", pol.Warning)
+		}
+		policy = &pol.Policy
 	}
 
 	type workItem struct {
 		remoteKey string // cursor key (remote path or object key)
 		bucket    string
 		key       string // object-store key used by child workflows
-		etag      string
+		etag      string // discovery version (object ETag, or SFTP fingerprint)
 		size      int64
+		// contentETag is the staged object's own ETag when etag is a
+		// fingerprint; empty when etag already is the content version.
+		contentETag string
+		// decided is the band the settings chose (nil: metadata or the
+		// default decides); band orders this fire's starts.
+		decided *priority.Decision
+		band    priority.Band
 	}
 
 	var newObjs []workItem
@@ -146,6 +186,13 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 			key:       obj.Key,
 			etag:      obj.ETag,
 			size:      obj.Size,
+			band:      priority.Default,
+		}
+		if policy != nil {
+			if d, ok := priority.Decide(*policy, path.Base(obj.Key), obj.Key); ok {
+				d := d
+				item.decided, item.band = &d, d.Band
+			}
 		}
 		if stageFromSFTP {
 			var staged activities.StageSftpObjectOutput
@@ -162,6 +209,7 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 			item.key = staged.Key
 			item.etag = staged.ETag
 			item.size = staged.Size
+			item.contentETag = staged.ObjectETag
 		}
 		if batch.IsArchive(obj.Key) {
 			newArchives = append(newArchives, item)
@@ -169,13 +217,35 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 		}
 		newObjs = append(newObjs, item)
 	}
+	if intakePriority {
+		// Within one fire, start the highest band first; list order
+		// (lexical or mtime) holds within a band. Objects whose band only
+		// their metadata decides sort at the default band here; the
+		// admission gate orders them by their recorded band afterwards.
+		byBand := func(items []workItem) {
+			sort.SliceStable(items, func(i, j int) bool { return items[i].band < items[j].band })
+		}
+		byBand(newArchives)
+		byBand(newObjs)
+	}
 
 	advanced := map[string]string{}
 	for _, obj := range newArchives {
+		if in.PlanID != 0 {
+			if err := startPlanIntake(ctx, in, obj.bucket, obj.key, obj.etag, obj.size); err != nil {
+				log.Error("plan intake failed", "key", obj.remoteKey, "err", err)
+				result.Failed++
+				continue
+			}
+			result.Started++
+			advanced[obj.remoteKey] = obj.etag
+			continue
+		}
 		var started activities.StartBatchOutput
 		err := workflow.ExecuteActivity(ctx, "StartBatch", activities.StartBatchInput{
 			OrgID: in.OrgID, ScheduleID: in.ScheduleID, ConnectorID: in.ConnectorID,
 			Bucket: obj.bucket, Key: obj.key, ETag: obj.etag, Size: obj.size, ScheduledTime: scheduled,
+			Priority: obj.decided, HasObjectMetadata: hasObjectMetadata && intakePriority,
 		}).Get(ctx, &started)
 		if err != nil {
 			log.Error("StartBatch failed", "key", obj.remoteKey, "err", err)
@@ -222,12 +292,40 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 	}
 
 	for _, obj := range newObjs {
+		if in.PlanID != 0 {
+			var routed activities.RoutePlanFileOutput
+			if err := workflow.ExecuteActivity(ctx, "RoutePlanFile", activities.RoutePlanFileInput{
+				OrgID: in.OrgID, PlanID: in.PlanID, ScheduleID: in.ScheduleID,
+				Bucket: obj.bucket, Key: obj.key, Filename: path.Base(obj.remoteKey), ETag: obj.etag, Size: obj.size,
+				FallbackTemplateID: in.RuleTemplateID, FallbackTemplateVersion: in.RuleTemplateVersion,
+			}).Get(ctx, &routed); err != nil {
+				log.Error("RoutePlanFile failed", "key", obj.remoteKey, "err", err)
+				result.Failed++
+				continue
+			}
+			if routed.Matched {
+				if routed.WorkflowID != "" {
+					if err := startPlanRunChild(ctx, in.OrgID, activities.PlanRunRef{PlanRunID: routed.PlanRunID, WorkflowID: routed.WorkflowID}); err != nil {
+						log.Error("plan run start failed", "key", obj.remoteKey, "err", err)
+						result.Failed++
+						continue
+					}
+					result.Started++
+				} else {
+					result.Failed++
+				}
+				advanced[obj.remoteKey] = obj.etag
+				continue
+			}
+		}
 		var started activities.StartWatchObjectJobOutput
 		err := workflow.ExecuteActivity(ctx, "StartWatchObjectJob", activities.StartWatchObjectJobInput{
 			OrgID: in.OrgID, ScheduleID: in.ScheduleID,
 			RuleTemplateID: in.RuleTemplateID, RuleTemplateVersion: in.RuleTemplateVersion,
 			ConnectorID: in.ConnectorID, Bucket: obj.bucket,
 			Key: obj.key, ETag: obj.etag, Size: obj.size, ScheduledTime: scheduled,
+			ContentETag: obj.contentETag,
+			Priority:    obj.decided, HasObjectMetadata: hasObjectMetadata && intakePriority,
 		}).Get(ctx, &started)
 		if err != nil {
 			log.Error("StartWatchObjectJob failed", "key", obj.remoteKey, "err", err)
@@ -248,11 +346,19 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 		}
 		childCtx := workflow.WithChildOptions(ctx, cwo)
 
+		// The job row carries the binding StartWatchObjectJob chose (the
+		// template's active version, DEF-016); the child must run the same
+		// one. Histories recorded before this change keep the schedule's
+		// own binding.
+		tplID, tplVer := in.RuleTemplateID, in.RuleTemplateVersion
+		if workflow.GetVersion(ctx, watchActiveTemplateChange, workflow.DefaultVersion, 1) >= 1 && started.RuleTemplateID != 0 {
+			tplID, tplVer = started.RuleTemplateID, started.RuleTemplateVersion
+		}
 		child := workflow.ExecuteChildWorkflow(childCtx, MigrationWorkflow, MigrationWorkflowInput{
 			OrgID:               in.OrgID,
 			JobID:               started.JobID,
-			RuleTemplateID:      in.RuleTemplateID,
-			RuleTemplateVersion: in.RuleTemplateVersion,
+			RuleTemplateID:      tplID,
+			RuleTemplateVersion: tplVer,
 			ScheduleID:          in.ScheduleID,
 			ScheduledTime:       scheduled,
 			SourceRef: map[string]any{
@@ -296,7 +402,7 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 
 	if len(advanced) > 0 {
 		if err := workflow.ExecuteActivity(ctx, "AdvanceConnectorCursor", activities.AdvanceConnectorCursorInput{
-			OrgID: in.OrgID, ConnectorID: in.ConnectorID, Seen: advanced,
+			OrgID: in.OrgID, ConnectorID: in.ConnectorID, ScheduleID: in.ScheduleID, Seen: advanced,
 		}).Get(ctx, nil); err != nil {
 			return result, fmt.Errorf("advance cursor: %w", err)
 		}
@@ -305,4 +411,34 @@ func WatchPrefixWorkflow(ctx workflow.Context, in WatchPrefixWorkflowInput) (*Wa
 	log.Info("WatchPrefixWorkflow done",
 		"listed", result.Listed, "started", result.Started, "skipped", result.Skipped, "failed", result.Failed)
 	return result, nil
+}
+
+// startPlanIntake records a watched archive for the schedule's plan and
+// starts a detached PlanArchiveWorkflow for it.
+func startPlanIntake(ctx workflow.Context, in WatchPrefixWorkflowInput, bucket, key, etag string, size int64) error {
+	var intake activities.CreatePlanIntakeOutput
+	if err := workflow.ExecuteActivity(ctx, "CreatePlanIntake", activities.CreatePlanIntakeInput{
+		OrgID: in.OrgID, PlanID: in.PlanID, ScheduleID: in.ScheduleID, Bucket: bucket, Key: key, ETag: etag, Size: size,
+	}).Get(ctx, &intake); err != nil {
+		return err
+	}
+	childCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
+		WorkflowID:            intake.WorkflowID,
+		TaskQueue:             "migration",
+		ParentClosePolicy:     enums.PARENT_CLOSE_POLICY_ABANDON,
+		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
+		RetryPolicy:           &temporal.RetryPolicy{MaximumAttempts: 1},
+	})
+	child := workflow.ExecuteChildWorkflow(childCtx, PlanArchiveWorkflow, PlanArchiveWorkflowInput{
+		OrgID: in.OrgID, IntakeID: intake.IntakeID, Bucket: bucket, Key: key, Filename: intake.Filename,
+	})
+	if err := child.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
+		var already *temporal.ChildWorkflowExecutionAlreadyStartedError
+		if temporal.IsWorkflowExecutionAlreadyStartedError(err) || errors.As(err, &already) ||
+			strings.Contains(err.Error(), "already started") {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

@@ -1,0 +1,264 @@
+{
+  "checks": [
+    {
+      "check": "every migration of the release candidate is applied and succeeded",
+      "passed": true,
+      "detail": {
+        "applied": "31|1|36|t",
+        "files": 31,
+        "last": "0036_row_status_blocked.sql"
+      }
+    },
+    {
+      "check": "the admin made on 1cb02cf signs in",
+      "passed": true,
+      "detail": {
+        "token": "<redacted>",
+        "role": "admin",
+        "org_id": 1,
+        "user_id": 1
+      }
+    },
+    {
+      "check": "template made on 1cb02cf is intact",
+      "passed": true,
+      "detail": {
+        "id": 1,
+        "name": "Upgrade customers (made on 1cb02cf)",
+        "version": 1,
+        "published": true
+      }
+    },
+    {
+      "check": "Versions page data for the old template (active version backfilled)",
+      "passed": true,
+      "detail": [
+        {
+          "version": 1,
+          "published": true,
+          "active": true
+        }
+      ]
+    },
+    {
+      "check": "job 'succeeded' from 1cb02cf: same status and counts",
+      "passed": true,
+      "detail": {
+        "before": {
+          "id": 1,
+          "status": "succeeded",
+          "totals": {
+            "failed": 0,
+            "processed": 20,
+            "total": 20,
+            "unresolved": 0
+          }
+        },
+        "after": {
+          "status": "succeeded",
+          "totals": {
+            "failed": 0,
+            "processed": 20,
+            "total": 20,
+            "unresolved": 0
+          }
+        }
+      }
+    },
+    {
+      "check": "job 'succeeded': the new job page's progress endpoint answers",
+      "passed": true,
+      "detail": {
+        "status": "succeeded",
+        "expected": null,
+        "done": 20,
+        "expected_basis": null,
+        "counts_source": "totals"
+      }
+    },
+    {
+      "check": "job 'succeeded': records page lists its rows",
+      "passed": true,
+      "detail": {
+        "count": 10,
+        "counts": {
+          "all": 20,
+          "blocked": 0,
+          "failed": 0,
+          "in_flight": 0,
+          "skipped": 0,
+          "succeeded": 20,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "job 'succeeded': Activity tab answers (old audit rows described at read time)",
+      "passed": true,
+      "detail": 3
+    },
+    {
+      "check": "job 'with-failures' from 1cb02cf: same status and counts",
+      "passed": true,
+      "detail": {
+        "before": {
+          "id": 2,
+          "status": "failed",
+          "totals": {
+            "failed": 1,
+            "processed": 4,
+            "total": 5,
+            "unresolved": 0
+          }
+        },
+        "after": {
+          "status": "failed",
+          "totals": {
+            "failed": 1,
+            "processed": 4,
+            "total": 5,
+            "unresolved": 0
+          }
+        }
+      }
+    },
+    {
+      "check": "job 'with-failures': the new job page's progress endpoint answers",
+      "passed": true,
+      "detail": {
+        "status": "failed",
+        "expected": null,
+        "done": 5,
+        "expected_basis": null,
+        "counts_source": "totals"
+      }
+    },
+    {
+      "check": "job 'with-failures': records page lists its rows",
+      "passed": true,
+      "detail": {
+        "count": 5,
+        "counts": {
+          "all": 5,
+          "blocked": 0,
+          "failed": 1,
+          "in_flight": 0,
+          "skipped": 0,
+          "succeeded": 4,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "job 'with-failures': Activity tab answers (old audit rows described at read time)",
+      "passed": true,
+      "detail": 1
+    },
+    {
+      "check": "results file written by 1cb02cf downloads",
+      "passed": true,
+      "detail": {
+        "status": 200,
+        "head": "row_index,status,error\n0,succeeded,\n1,succeeded,\n2,succeeded,\n3,succeeded,\n4,succeeded,\n5,succeeded,\n6,succeeded,\n7,succ"
+      }
+    },
+    {
+      "check": "Jobs list shows the old jobs",
+      "passed": true,
+      "detail": [
+        3,
+        2,
+        1
+      ]
+    },
+    {
+      "check": "Executive overview counts the old jobs",
+      "passed": true,
+      "detail": {
+        "completed_clean": 40,
+        "failed": 1,
+        "jobs_without_known_size": 1,
+        "migrated": 44,
+        "migrated_pct": null,
+        "needs_attention": 1,
+        "not_yet_reconciled": 24,
+        "planned": 40,
+        "processed": 44,
+        "read": 45,
+        "reconciled": 20,
+        "reconciled_pct": null,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "old jobs are in the default campaign",
+      "passed": true,
+      "detail": {
+        "items": [
+          {
+            "batches": 0,
+            "campaign_key": "default",
+            "created_at": "2026-11-02T13:19:26.354535Z",
+            "description": "Work submitted without a campaign, including everything recorded before campaigns existed.",
+            "id": 1,
+            "is_default": true,
+            "jobs": 3,
+            "name": "Default campaign",
+            "org_id": 1,
+            "plans": 0,
+            "updated_at": "2026-11-02T13:19:26.354535Z"
+          }
+        ]
+      }
+    },
+    {
+      "check": "Run again of a job made on 1cb02cf, on the old template and file, succeeds on the new engine",
+      "passed": true,
+      "detail": {
+        "rerun": 4,
+        "status": "succeeded",
+        "totals": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 20,
+              "rowsDispatched": 20,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "chunked",
+            "rows": "sequential",
+            "workerNames": [
+              "aff746111214"
+            ],
+            "workers": 1
+          },
+          "expected": 20,
+          "failed": 0,
+          "processed": 20,
+          "total": 20,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "reconciliation of an old job can start",
+      "passed": true,
+      "detail": {
+        "job_id": 1,
+        "mode": "receipt",
+        "outcome_revision": 0,
+        "revision": 2,
+        "run_id": 2,
+        "workflow_id": "reconcile-1-1"
+      }
+    }
+  ],
+  "passed": true,
+  "migrations": "31|1|36|t"
+}

@@ -34,7 +34,8 @@ type UnpackResult struct {
 }
 
 // UnpackArchive extracts archivePath into destDir with security caps.
-// Supports .tar.gz / .tgz / .zip. Rejects symlinks, absolute paths, and `..`.
+// Supports .tar.gz / .tgz / .zip. Rejects symlinks, absolute paths, `..`, and
+// a path that appears twice (which file a manifest names would be ambiguous).
 func UnpackArchive(archivePath, destDir string, lim UnpackLimits) (*UnpackResult, error) {
 	if lim.MaxCompressedBytes <= 0 {
 		lim = DefaultUnpackLimits()
@@ -99,9 +100,12 @@ func unpackTarGz(archivePath, destDir string, lim UnpackLimits) (*UnpackResult, 
 		if err := ValidateRelPath(name); err != nil {
 			return nil, fmt.Errorf("unsafe tar entry %q: %w", hdr.Name, err)
 		}
+		if _, dup := out.Files[name]; dup {
+			return nil, fmt.Errorf("duplicate archive entry %q", name)
+		}
 		switch hdr.Typeflag {
-		case tar.TypeReg, tar.TypeRegA:
-			// ok
+		case tar.TypeReg:
+			// ok (tar.Reader already reports legacy TypeRegA entries as TypeReg)
 		case tar.TypeDir:
 			continue
 		case tar.TypeSymlink, tar.TypeLink:
@@ -153,6 +157,9 @@ func unpackZip(archivePath, destDir string, lim UnpackLimits) (*UnpackResult, er
 		}
 		if err := ValidateRelPath(name); err != nil {
 			return nil, fmt.Errorf("unsafe zip entry %q: %w", zf.Name, err)
+		}
+		if _, dup := out.Files[name]; dup {
+			return nil, fmt.Errorf("duplicate archive entry %q", name)
 		}
 		if zf.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("symlinks not allowed: %q", zf.Name)

@@ -1,0 +1,104 @@
+wrote 1000 rows to /tmp/claude-1000/-home-rajivravindran-MigrationPlatform/1afe9581-2cbc-44d5-9208-82c946b4e300/scratchpad/smoke.csv
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+     execution: local
+        script: tests/load/smoke_laptop.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1 max VUs, 10m30s max duration (incl. graceful stop):
+              * default: 1 iterations shared among 1 VUs (maxDuration: 10m0s, gracefulStop: 30s)
+
+
+running (00m01.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m01.0s/10m0s  0/1 shared iters
+
+running (00m02.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m02.0s/10m0s  0/1 shared iters
+
+running (00m03.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m03.0s/10m0s  0/1 shared iters
+
+running (00m04.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m04.0s/10m0s  0/1 shared iters
+
+running (00m05.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m05.0s/10m0s  0/1 shared iters
+
+running (00m06.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m06.0s/10m0s  0/1 shared iters
+
+running (00m07.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m07.0s/10m0s  0/1 shared iters
+
+running (00m08.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m08.0s/10m0s  0/1 shared iters
+
+running (00m09.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m09.0s/10m0s  0/1 shared iters
+
+running (00m10.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m10.0s/10m0s  0/1 shared iters
+
+running (00m11.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m11.0s/10m0s  0/1 shared iters
+
+running (00m12.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m12.0s/10m0s  0/1 shared iters
+
+running (00m13.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m13.0s/10m0s  0/1 shared iters
+
+running (00m14.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m14.0s/10m0s  0/1 shared iters
+
+running (00m15.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m15.0s/10m0s  0/1 shared iters
+
+running (00m16.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m16.0s/10m0s  0/1 shared iters
+
+running (00m17.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m17.0s/10m0s  0/1 shared iters
+
+running (00m18.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m18.0s/10m0s  0/1 shared iters
+
+running (00m19.0s), 1/1 VUs, 0 complete and 0 interrupted iterations
+default   [   0% ] 1 VUs  00m19.0s/10m0s  0/1 shared iters
+
+     ✓ smoke template created
+     ✓ smoke template published
+     ✓ upload 2xx
+     ✓ job start 2xx
+     ✓ job succeeded
+     ✓ all rows accounted
+     ✓ low failure rate
+
+   ✓ checks.........................: 100.00% 7 out of 7
+     data_received..................: 61 kB   3.2 kB/s
+     data_sent......................: 66 kB   3.4 kB/s
+     http_req_blocked...............: avg=41.24µs  min=4.75µs  med=9.9µs    max=724.88µs p(90)=14.81µs  p(95)=16.76µs 
+     http_req_connecting............: avg=8.59µs   min=0s      med=0s       max=197.64µs p(90)=0s       p(95)=0s      
+     http_req_duration..............: avg=7.98ms   min=2.35ms  med=5.57ms   max=22.51ms  p(90)=17.65ms  p(95)=20.28ms 
+       { expected_response:true }...: avg=7.98ms   min=2.35ms  med=5.57ms   max=22.51ms  p(90)=17.65ms  p(95)=20.28ms 
+     http_req_failed................: 0.00%   0 out of 23
+     http_req_receiving.............: avg=129.32µs min=55.41µs med=113.03µs max=368.06µs p(90)=184.61µs p(95)=224.05µs
+     http_req_sending...............: avg=41.41µs  min=16.33µs med=32.49µs  max=125.15µs p(90)=57.51µs  p(95)=107.78µs
+     http_req_tls_handshaking.......: avg=0s       min=0s      med=0s       max=0s       p(90)=0s       p(95)=0s      
+     http_req_waiting...............: avg=7.81ms   min=2.27ms  med=5.45ms   max=22.39ms  p(90)=17.41ms  p(95)=19.82ms 
+     http_reqs......................: 23      1.188877/s
+     iteration_duration.............: avg=19.34s   min=19.34s  med=19.34s   max=19.34s   p(90)=19.34s   p(95)=19.34s  
+     iterations.....................: 1       0.05169/s
+   ✓ job_wait_seconds...............: avg=19.12s   min=19.12s  med=19.12s   max=19.12s   p(90)=19.12s   p(95)=19.12s  
+   ✓ smoke_jobs_checked.............: 1       0.05169/s
+     vus............................: 1       min=1       max=1
+     vus_max........................: 1       min=1       max=1
+
+
+running (00m19.3s), 0/1 VUs, 1 complete and 0 interrupted iterations
+default ✓ [ 100% ] 1 VUs  00m19.3s/10m0s  1/1 shared iters

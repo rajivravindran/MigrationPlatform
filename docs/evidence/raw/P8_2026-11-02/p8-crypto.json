@@ -1,0 +1,213 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "data keys created; no key material returned",
+      "passed": true,
+      "detail": {
+        "name": "p8-pii-98b1cbca",
+        "label": "P8 PII field key",
+        "current_version": 1,
+        "versions": [
+          {
+            "created_at": "2026-11-02T12:02:56.255271+00:00",
+            "created_by_email": "admin@example.com",
+            "version": 1
+          }
+        ],
+        "token_count": 0,
+        "created_at": "2026-11-02T12:02:56.255271Z",
+        "updated_at": "2026-11-02T12:02:56.255271Z",
+        "updated_by_email": "admin@example.com",
+        "revoked_at": null,
+        "used_by": []
+      }
+    },
+    {
+      "check": "job 1 succeeded",
+      "passed": true,
+      "detail": {
+        "status": "succeeded",
+        "totals": {
+          "blocked": 0,
+          "execution": {
+            "chunks": {
+              "active": 0,
+              "created": 1,
+              "done": 1,
+              "rows": 10,
+              "rowsDispatched": 10,
+              "total": 1
+            },
+            "ingestDone": true,
+            "maxActiveChunks": 1,
+            "maxParallelRows": 1,
+            "mode": "workflow",
+            "rows": "sequential"
+          },
+          "expected": 10,
+          "failed": 0,
+          "processed": 10,
+          "total": 10,
+          "unresolved": 0
+        }
+      }
+    },
+    {
+      "check": "destination holds ciphertext (mpenc1:...) for ssn, never the plaintext",
+      "passed": true,
+      "detail": {
+        "P-98b1cbca-00": "mpenc1:1:RwTROw5y2aAq1SxmKPDMDClNaTUqL1KA0r6TeJmLrhikBJzgQyQ0",
+        "P-98b1cbca-01": "mpenc1:1:0-d9MgbGdPNWCuG0RQ67XjAmTp3DqUwFnvMKjbBvGzZt0yguJ7mP"
+      }
+    },
+    {
+      "check": "destination holds a token (tok1_...) for mrn",
+      "passed": true,
+      "detail": {
+        "P-98b1cbca-00": "tok1_awwuzufppilhthup5ifaw6dlai",
+        "P-98b1cbca-01": "tok1_gjif3nx6di33qhk74ywbukgqvm"
+      }
+    },
+    {
+      "check": "a later step decrypted ssn and detokenized mrn from the response",
+      "passed": true,
+      "detail": {
+        "P-98b1cbca-00": {
+          "external_id": "P-98b1cbca-00",
+          "mrn_plain": "MRN00000",
+          "ssn_plain": "123-45-6700"
+        },
+        "P-98b1cbca-01": {
+          "external_id": "P-98b1cbca-01",
+          "mrn_plain": "MRN00001",
+          "ssn_plain": "123-45-6701"
+        }
+      }
+    },
+    {
+      "check": "no plaintext ssn in job row payload views",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "no plaintext ssn in step request/response or attempt views",
+      "passed": true,
+      "detail": []
+    },
+    {
+      "check": "request views show the placeholder",
+      "passed": true,
+      "detail": "[{\"items\": [{\"attempts\": 1, \"job_id\": 115, \"last_error\": null, \"request_json\": {\"external_id\": \"P-98b1cbca-00\", \"mrn_token\": \"<tokenized with p8-vault-98b1cbca>\", \"name\": \"Patient 0\", \"ssn\": \"<encrypted with p8-pii-98b1cbca>\"}, \"request_url\": \"http://destination-fixture:8099/v1/patients\", \"response_json\": {\"entity\": \"patients\", \"external_id\": \"P-98b1cbca-00\", \"id\": \"pati_000001\", \"receipt_seq\": 1}, \"response_status\": 201, \"row_index\": 0, \"status\": \"succeeded\", \"step_index\": 0, \"step_name\": \"register\", \"updated_at\": \"2026-11-02T12:02:56.758059Z\"}, {\"attempts\": 1, \"job_id\": 115, \"last_error\": nu"
+    },
+    {
+      "check": "job 2 (after rotation) succeeded",
+      "passed": true,
+      "detail": {
+        "blocked": 0,
+        "execution": {
+          "chunks": {
+            "active": 0,
+            "created": 1,
+            "done": 1,
+            "rows": 10,
+            "rowsDispatched": 10,
+            "total": 1
+          },
+          "ingestDone": true,
+          "maxActiveChunks": 1,
+          "maxParallelRows": 1,
+          "mode": "workflow",
+          "rows": "sequential"
+        },
+        "expected": 10,
+        "failed": 0,
+        "processed": 10,
+        "total": 10,
+        "unresolved": 0
+      }
+    },
+    {
+      "check": "tokens are stable across key rotation",
+      "passed": true,
+      "detail": {
+        "before": "tok1_awwuzufppilhthup5ifaw6dlai",
+        "after": "tok1_awwuzufppilhthup5ifaw6dlai"
+      }
+    },
+    {
+      "check": "ciphertext after rotation uses the new key version",
+      "passed": true,
+      "detail": {
+        "before": "1",
+        "after": "2"
+      }
+    },
+    {
+      "check": "decrypt after rotation still returns the plaintext",
+      "passed": true,
+      "detail": {
+        "P-98b1cbca-00": {
+          "external_id": "P-98b1cbca-00",
+          "mrn_plain": "MRN00000",
+          "ssn_plain": "123-45-6700"
+        }
+      }
+    }
+  ],
+  "job_ids": [
+    115,
+    116
+  ],
+  "template_id": 82,
+  "keys": [
+    "p8-pii-98b1cbca",
+    "p8-vault-98b1cbca"
+  ],
+  "rotate": {
+    "name": "p8-vault-98b1cbca",
+    "label": "P8 MRN vault",
+    "current_version": 2,
+    "versions": [
+      {
+        "created_at": "2026-11-02T12:03:04.585535+00:00",
+        "created_by_email": "admin@example.com",
+        "version": 2
+      },
+      {
+        "created_at": "2026-11-02T12:02:56.276871+00:00",
+        "created_by_email": "admin@example.com",
+        "version": 1
+      }
+    ],
+    "token_count": 10,
+    "created_at": "2026-11-02T12:02:56.276871Z",
+    "updated_at": "2026-11-02T12:03:04.585535Z",
+    "updated_by_email": "admin@example.com",
+    "revoked_at": null,
+    "used_by": [
+      {
+        "name": "P8 patients crypto 98b1cbca",
+        "template_id": 82,
+        "version": 1
+      }
+    ]
+  },
+  "note_source_in_rows": true,
+  "example": {
+    "patient": {
+      "external_id": "P-98b1cbca-00",
+      "mrn_token": "tok1_awwuzufppilhthup5ifaw6dlai",
+      "name": "Patient 0",
+      "ssn": "mpenc1:1:RwTROw5y2aAq1SxmKPDMDClNaTUqL1KA0r6TeJmLrhikBJzgQyQ0"
+    },
+    "link": {
+      "external_id": "P-98b1cbca-00",
+      "mrn_plain": "MRN00000",
+      "ssn_plain": "123-45-6700"
+    }
+  },
+  "check": "crypto",
+  "duration_s": 16.5,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

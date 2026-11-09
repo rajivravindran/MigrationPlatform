@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Upload a file to process</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2a4fbf}a:hover{color:#22409f}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; position: relative; display: flex; flex-direction: column; background: #f8fafc; color: #0f172a; font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; overflow: hidden">
+
+  <header style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: #ffffff; border-bottom: 1px solid #e2e8f0">
+    <div style="display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600">
+      <span style="width: 28px; height: 28px; border-radius: 6px; background: #eef5ff; border: 1px solid #c7d7fb; display: grid; place-items: center">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2a4fbf" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="18" r="3"></circle><path d="M6 9v3a6 6 0 0 0 6 6h3"></path></svg>
+      </span>
+      Migration Platform
+    </div>
+    <span style="font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: #22409f; background: #eef5ff; border: 1px solid #c7d7fb; border-radius: 4px; padding: 3px 8px">DEVELOPMENT</span>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #475569">
+      <span style="width: 28px; height: 28px; border-radius: 50%; background: #e2e8f0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #334155">AD</span>
+      admin · Operator
+    </div>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+    <nav aria-label="Workspace" style="width: 188px; flex-shrink: 0; background: #ffffff; border-right: 1px solid #e2e8f0; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; box-sizing: border-box">
+      <sc-for list="{{ nav }}" as="n" hint-placeholder-count="6">
+        <a href="#" style="{{ n.style }}">{{ n.label }}</a>
+      </sc-for>
+    </nav>
+    <main style="flex: 1; min-width: 0; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; align-items: center; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 600">Jobs</h1>
+          <div style="font-size: 13px; color: #475569">Every run of a template against a source file. Running jobs first, then history.</div>
+        </div>
+        <span style="margin-left: auto; font-size: 14px; font-weight: 600; padding: 10px 16px; border-radius: 6px; background: #2a4fbf; color: #ffffff">Upload a file</span>
+      </div>
+      <div style="height: 250px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px"></div>
+      <div style="flex: 1; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px"></div>
+    </main>
+  </div>
+
+  <div style="position: absolute; inset: 0; background: rgba(15, 23, 42, 0.45); display: grid; place-items: center">
+    <div role="dialog" aria-label="Upload a file to process" style="width: 680px; background: #ffffff; border-radius: 12px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.3); display: flex; flex-direction: column; overflow: hidden">
+
+      <div style="display: flex; align-items: center; padding: 16px 20px; border-bottom: 1px solid #e2e8f0">
+        <h2 style="margin: 0; font-size: 19px; font-weight: 600">Upload a file to process</h2>
+        <a href="Migrations.dc.html" aria-label="Close" style="margin-left: auto; font-size: 20px; color: #64748b; text-decoration: none">×</a>
+      </div>
+
+      <div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px">
+
+        <div style="border: 2px dashed #94a3b8; border-radius: 10px; padding: 14px 16px; display: flex; align-items: center; gap: 14px; background: #f8fafc">
+          <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.6"><path d="M12 16V4"></path><path d="M7 9l5-5 5 5"></path><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>
+          <div style="flex: 1; min-width: 0">
+            <div style="font-size: 15px; font-weight: 600">{{ f.name }}</div>
+            <div style="font-size: 12.5px; color: #64748b">{{ f.meta }}</div>
+          </div>
+          <button type="button" style="font-size: 13px; padding: 7px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; cursor: pointer">Choose another</button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #64748b; margin-top: -6px">
+          <span>Accepts CSV, XML, JSON or a .tar.gz package. Try:</span>
+          <sc-for list="{{ files }}" as="x" hint-placeholder-count="4">
+            <button type="button" onClick="{{ x.pick }}" style="{{ x.style }}">{{ x.label }}</button>
+          </sc-for>
+        </div>
+
+        <sc-if value="{{ f.single }}" hint-placeholder-val="{{ true }}">
+          <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600">What is this file?
+            <select style="font-family: inherit; font-size: 14px; font-weight: 400; padding: 9px 10px; border: 1px solid #2a4fbf; border-radius: 8px; background: #ffffff">
+              <sc-for list="{{ f.options }}" as="o" hint-placeholder-count="3">
+                <option>{{ o }}</option>
+              </sc-for>
+            </select>
+            <span style="font-size: 12.5px; font-weight: 400; color: #047857">{{ f.match }}</span>
+          </label>
+        </sc-if>
+
+        <sc-if value="{{ f.package }}" hint-placeholder-val="{{ false }}">
+          <div style="font-size: 13px">
+            <div style="font-weight: 600; margin-bottom: 6px">Package contents · each file is matched to its template</div>
+            <table style="width: 100%; border-collapse: collapse; font-size: 12.5px">
+              <tbody>
+                <sc-for list="{{ f.parts }}" as="p" hint-placeholder-count="3">
+                  <tr style="border-top: 1px solid #f1f5f9">
+                    <td style="padding: 6px 0; font-family: 'JetBrains Mono', Menlo, monospace">{{ p.file }}</td>
+                    <td style="padding: 6px 8px">
+                      <select aria-label="Template for this file" style="font-family: inherit; font-size: 12.5px; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff"><option>{{ p.template }}</option></select>
+                    </td>
+                    <td style="padding: 6px 0; color: #475569; text-align: right">{{ p.note }}</td>
+                  </tr>
+                </sc-for>
+              </tbody>
+            </table>
+          </div>
+        </sc-if>
+
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center">
+          <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px"><div style="font-size: 20px; font-weight: 600">{{ f.records }}</div><div style="font-size: 12px; color: #64748b">records</div></div>
+          <div style="border: 1px solid #a7f3d0; background: #ecfdf5; border-radius: 8px; padding: 8px"><div style="font-size: 20px; font-weight: 600; color: #047857">0</div><div style="font-size: 12px; color: #047857">errors</div></div>
+          <div style="border: 1px solid #fde68a; background: #fffbeb; border-radius: 8px; padding: 8px"><div style="font-size: 20px; font-weight: 600; color: #b45309">{{ f.warnings }}</div><div style="font-size: 12px; color: #b45309">warnings · <a href="#">view</a></div></div>
+        </div>
+
+        <div role="radiogroup" aria-label="Run type" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+          <sc-for list="{{ modes }}" as="m" hint-placeholder-count="2">
+            <button type="button" role="radio" onClick="{{ m.pick }}" style="{{ m.style }}">
+              <span style="display: block; font-size: 14px; font-weight: 600">{{ m.title }}</span>
+              <span style="display: block; font-size: 12px; color: #475569">{{ m.detail }}</span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid #e2e8f0; background: #f8fafc">
+        <span style="font-size: 13px; color: #475569">Estimated time: <strong style="color: #0f172a">{{ estimate }}</strong></span>
+        <a href="Migrations.dc.html" style="margin-left: auto; font-size: 14px; padding: 9px 14px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; color: #0f172a; text-decoration: none">Cancel</a>
+        <a href="Main.dc.html" style="font-size: 14px; font-weight: 600; padding: 9px 16px; border-radius: 6px; background: #2a4fbf; color: #ffffff; text-decoration: none">{{ startLabel }}</a>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { file: 'csv', mode: 'full' };
+  }
+  renderVals() {
+    const FILES = {
+      csv: { label: 'guests.csv', name: 'crs_guests_full.csv', meta: 'CSV · 2.1 MB · 11 columns', single: true, package: false, records: '20,000', warnings: '2', mins: 13,
+        options: ['CRS Guest Migration · 11 of 11 columns match', 'Loyalty accounts · 4 of 11 columns match', 'Choose another template…'],
+        match: 'Matched automatically by column names. Change it if this file is something else.', parts: [] },
+      json: { label: 'bookings.json', name: 'bookings_export.json', meta: 'JSON · 6.4 MB · array of objects', single: true, package: false, records: '48,210', warnings: '0', mins: 33,
+        options: ['CRS Reservations · 9 of 10 fields match', 'CRS Guest Migration · 3 of 10 fields match', 'Choose another template…'],
+        match: 'Matched by field names; 1 field (promo_code) is not used by the template.', parts: [] },
+      xml: { label: 'rates.xml', name: 'rates_2026.xml', meta: 'XML · 340 KB · record tag <rate>', single: true, package: false, records: '2,400', warnings: '0', mins: 2,
+        options: ['Rate plans · record tag and 7 of 7 fields match', 'Choose another template…'],
+        match: 'Matched by record tag and field names.', parts: [] },
+      pkg: { label: 'wave1.tar.gz', name: 'wave1_package.tar.gz', meta: 'Package · 3 files · manifest.json found', single: false, package: true, records: '650,600', warnings: '5', mins: 260,
+        options: [], match: '',
+        parts: [
+          { file: 'guests.csv', template: 'CRS Guest Migration', note: 'runs first' },
+          { file: 'reservations.csv', template: 'CRS Reservations', note: 'after guests' },
+          { file: 'loyalty.json', template: 'Loyalty accounts', note: 'in parallel' }
+        ] }
+    };
+    const f = FILES[this.state.file];
+    const pill = (on) => 'font-size: 12px; padding: 2px 8px; border-radius: 999px; cursor: pointer; border: 1px solid ' + (on ? '#2a4fbf; background: #eef5ff; color: #22409f; font-weight: 600' : '#e2e8f0; background: #ffffff; color: #475569');
+    const files = Object.keys(FILES).map((k) => ({ label: FILES[k].label, style: pill(this.state.file === k), pick: () => this.setState({ file: k }) }));
+    const opt = (on) => 'text-align: left; padding: 9px 12px; border-radius: 8px; cursor: pointer; background: ' + (on ? '#eef5ff; border: 2px solid #2a4fbf' : '#ffffff; border: 1px solid #e2e8f0');
+    const modes = [
+      ['test', 'Test run', 'First 100 records, marked as a test'],
+      ['full', 'Full run', 'All ' + f.records + ' records']
+    ].map(([id, title, detail]) => ({ title, detail, style: opt(this.state.mode === id), pick: () => this.setState({ mode: id }) }));
+    const full = this.state.mode === 'full';
+    const est = full ? (f.mins >= 60 ? 'about ' + Math.round(f.mins / 60 * 10) / 10 + ' hours' : 'about ' + f.mins + ' minutes') : 'under 10 seconds';
+    const navStyle = (on) => 'display: block; font-size: 14px; padding: 8px 12px; border-radius: 6px; text-decoration: none; ' + (on ? 'background: #eef5ff; color: #22409f; font-weight: 600; border: 1px solid #c7d7fb' : 'color: #334155; border: 1px solid transparent');
+    const nav = ['Overview', 'Plans', 'Jobs', 'Exceptions', 'Packages', 'Schedules'].map((label) => ({ label, style: navStyle(label === 'Jobs') }));
+    return { f, files, modes, nav, estimate: est, startLabel: full ? 'Start job' : 'Start test run' };
+  }
+}
+</script>
+</body>
+</html>

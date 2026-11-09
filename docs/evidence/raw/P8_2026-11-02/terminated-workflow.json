@@ -1,0 +1,73 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "job failed",
+      "passed": true,
+      "detail": {
+        "got": "failed",
+        "want": "failed"
+      }
+    },
+    {
+      "check": "the job says its workflow was terminated",
+      "passed": true,
+      "detail": "workflow was terminated before recording its outcome"
+    },
+    {
+      "check": "repaired by the reconciler within 90s",
+      "passed": true,
+      "detail": 24.3
+    },
+    {
+      "check": "the reconciler logged the repair",
+      "passed": true,
+      "detail": null
+    },
+    {
+      "check": "job totals agree with persisted rows",
+      "passed": true,
+      "detail": {
+        "got": {
+          "processed": 3,
+          "failed": 0,
+          "unresolved": 0,
+          "total": 3
+        },
+        "want": {
+          "processed": 3,
+          "failed": 0,
+          "unresolved": 0,
+          "total": 3
+        }
+      }
+    },
+    {
+      "check": "A-CUS-0003: no effect",
+      "passed": true,
+      "detail": {
+        "got": 0,
+        "want": 0
+      }
+    },
+    {
+      "check": "no destination effects after termination",
+      "passed": true,
+      "detail": {
+        "got": 3,
+        "want": 3
+      }
+    }
+  ],
+  "job": {
+    "id": 169,
+    "status": "failed",
+    "last_error": "workflow was terminated before recording its outcome",
+    "temporal_workflow_id": "mig-1-e0c4cec8-a609-4371-9027-27eecb777d78"
+  },
+  "repaired_after_s": 24.3,
+  "scenario": "terminated-workflow",
+  "duration_s": 25.8,
+  "api": "http://localhost:8080",
+  "git_sha": "fe81919e56339e7040ba53ba71c653e360a3bed7"
+}

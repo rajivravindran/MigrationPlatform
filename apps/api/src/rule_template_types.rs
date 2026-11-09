@@ -89,6 +89,24 @@ pub struct Auth {
         rename = "headerName"
     )]
     pub header_name: Option<String>,
+    /// oauth2_client: token endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "tokenUrl")]
+    pub token_url: Option<String>,
+    /// oauth2_client: client id (not a secret; `secretRef` names the
+    /// client secret).
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "clientId")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// oauth2_client: `basic` (client_secret_basic, default) or `post`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "clientAuth"
+    )]
+    pub client_auth: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,6 +162,46 @@ pub struct Destination {
     pub idempotency_header: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota: Option<Quota>,
+}
+
+/// Request rate a destination account/contract allows across all workers
+/// (coordinated by the orchestrator; architecture review A6).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Quota {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "requestsPerSecond"
+    )]
+    pub requests_per_second: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst: Option<u32>,
+}
+
+/// Row scheduling for a job.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RowOrder {
+    Sequential,
+    Independent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Execution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<RowOrder>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "maxParallelRows"
+    )]
+    pub max_parallel_rows: Option<u16>,
 }
 
 /// What the platform may do when a call's outcome is unknown (ADR 0003).
@@ -274,7 +332,137 @@ pub struct RuleTemplate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<Execution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export: Option<ExportSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation: Option<Reconciliation>,
+    /// Business-key identity of the records this template creates, so other
+    /// rows and jobs can reach them with `{"$lookup"}` (ADR 0009).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<Identity>,
+}
+
+/// What happens when a second row claims a business key already migrated.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicatePolicy {
+    /// Refuse before sending; the row fails (default).
+    Fail,
+    /// Skip the row; the first record represents it.
+    FirstWins,
+    /// Send it; its confirmed record replaces the mapping.
+    LatestWins,
+}
+
+/// The records a template creates, by entity and source business key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Identity {
+    pub entity: String,
+    /// `{"$from"}`, a literal, or a list of these (a composite key).
+    pub key: Value,
+    /// Step whose confirmed receipt carries the destination id; defaults to
+    /// `reconciliation.step`, then the last step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// JSONPath of the destination id in that receipt; defaults to
+    /// `reconciliation.idPath`.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "idPath")]
+    pub id_path: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "onDuplicate"
+    )]
+    pub on_duplicate: Option<DuplicatePolicy>,
+}
+
+impl RuleTemplate {
+    /// The step whose receipt confirms the identity: `identity.step`, then
+    /// `reconciliation.step`, then the last step.
+    pub fn identity_step_name(&self) -> Option<String> {
+        let id = self.identity.as_ref()?;
+        id.step
+            .clone()
+            .or_else(|| self.reconciliation.as_ref().and_then(|r| r.step.clone()))
+            .or_else(|| self.execution_steps().last().map(|s| s.name.clone()))
+    }
+
+    /// The JSONPath of the destination id: `identity.idPath`, then
+    /// `reconciliation.idPath`.
+    pub fn identity_id_path(&self) -> Option<String> {
+        let id = self.identity.as_ref()?;
+        id.id_path
+            .clone()
+            .or_else(|| self.reconciliation.as_ref().and_then(|r| r.id_path.clone()))
+    }
+}
+
+/// How a run's destination records are identified and, optionally, verified
+/// by a read-only call in a separate reconciliation pass (ADR 0006).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Reconciliation {
+    /// Step whose receipt identifies the record; defaults to the last step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// JSONPath of the destination id in that step's receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "idPath")]
+    pub id_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<ReconcileVerify>,
+}
+
+/// A read-only verification request, rendered like a destination.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileVerify {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    pub url: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "pathParams"
+    )]
+    pub path_params: Option<std::collections::BTreeMap<String, Value>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "queryParams"
+    )]
+    pub query_params: Option<std::collections::BTreeMap<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<std::collections::BTreeMap<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "foundPath")]
+    pub found_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compare: Option<Vec<ReconcileCompare>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "ratePerSecond"
+    )]
+    pub rate_per_second: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileCompare {
+    pub path: String,
+    pub expect: Value,
+}
+
+impl RuleTemplate {
+    /// Name of the step whose receipt identifies the destination record:
+    /// the declared `reconciliation.step`, otherwise the last step.
+    pub fn identity_step(&self) -> Option<String> {
+        if let Some(step) = self.reconciliation.as_ref().and_then(|r| r.step.clone()) {
+            return Some(step);
+        }
+        self.execution_steps().last().map(|s| s.name.clone())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -327,6 +515,26 @@ mod tests {
         include_str!("../../../packages/rule-schema/fixtures/golden_url_templating.json");
     const GOLDEN_STEPS: &str =
         include_str!("../../../packages/rule-schema/fixtures/golden_steps.json");
+    const GOLDEN_OAUTH2: &str =
+        include_str!("../../../packages/rule-schema/fixtures/golden_oauth2.json");
+    const GOLDEN_RELATIONSHIPS: &str =
+        include_str!("../../../packages/rule-schema/fixtures/golden_relationships.json");
+
+    #[test]
+    fn golden_relationships_roundtrips() {
+        let original: Value = serde_json::from_str(GOLDEN_RELATIONSHIPS).expect("parse value");
+        let typed: RuleTemplate = serde_json::from_value(original.clone()).expect("parse typed");
+        let id = typed.identity.as_ref().expect("identity");
+        assert_eq!(id.entity, "subscription");
+        assert_eq!(id.on_duplicate, Some(DuplicatePolicy::Fail));
+        assert_eq!(
+            typed.identity_step_name().as_deref(),
+            Some("createSubscription")
+        );
+        assert_eq!(typed.identity_id_path().as_deref(), Some("$.data.id"));
+        let back: Value = serde_json::to_value(&typed).expect("serialize");
+        assert_eq!(original, back);
+    }
 
     #[test]
     fn golden_parses() {
@@ -353,6 +561,31 @@ mod tests {
             .as_ref()
             .unwrap()
             .contains_key("contactId"));
+        let back: Value = serde_json::to_value(&typed).expect("serialize");
+        assert_eq!(original, back);
+        let rec = typed.reconciliation.as_ref().expect("reconciliation block");
+        assert_eq!(rec.id_path.as_deref(), Some("$.data.id"));
+        assert_eq!(typed.identity_step().as_deref(), Some("createContact"));
+    }
+
+    #[test]
+    fn identity_step_defaults_to_last_step() {
+        let mut typed: RuleTemplate = serde_json::from_str(GOLDEN_STEPS).expect("parse");
+        typed.reconciliation = None;
+        assert_eq!(typed.identity_step().as_deref(), Some("attachAddress"));
+        let single: RuleTemplate = serde_json::from_str(GOLDEN).expect("parse");
+        assert_eq!(single.identity_step().as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn golden_oauth2_roundtrips() {
+        let original: Value = serde_json::from_str(GOLDEN_OAUTH2).expect("parse value");
+        let typed: RuleTemplate = serde_json::from_value(original.clone()).expect("parse typed");
+        let steps = typed.execution_steps();
+        let auth = steps[0].destination.auth.as_ref().expect("auth");
+        assert_eq!(auth.auth_type, AuthType::Oauth2Client);
+        assert_eq!(auth.client_id.as_deref(), Some("migration-platform"));
+        assert_eq!(auth.client_auth.as_deref(), Some("post"));
         let back: Value = serde_json::to_value(&typed).expect("serialize");
         assert_eq!(original, back);
     }

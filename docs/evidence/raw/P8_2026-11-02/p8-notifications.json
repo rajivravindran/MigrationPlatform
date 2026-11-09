@@ -1,0 +1,154 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "Send test reaches the receiver",
+      "passed": true,
+      "detail": {
+        "test": [
+          200,
+          {
+            "attempt_log": [
+              {
+                "attempt": 1,
+                "error": null,
+                "finished_at": "2026-11-02T12:04:03.689056Z",
+                "http_status": 200,
+                "outcome": "delivered",
+                "started_at": "2026-11-02T12:04:03.686435Z"
+              }
+            ],
+            "attempts": 1,
+            "channel": {
+              "id": 3,
+              "kind": "webhook",
+              "name": "P8 webhook 639438f7"
+            },
+            "created_at": "2026-11-02T12:04:03.680738Z",
+            "delivered_at": "2026-11-02T12:04:03.689056Z",
+            "event": {
+              "event_id": "c4d48692-a3a9-86c4-6015-43d7fedb831b",
+              "event_type": "test",
+              "occurred_at": "2026-11-02T12:04:03.680738Z",
+              "subject": {
+                "id": 3,
+                "kind": "channel"
+              }
+            },
+            "id": 30,
+            "last_error": null,
+            "last_http_status": 200,
+            "next_attempt_at": null,
+            "status": "delivered",
+            "updated_at": "2026-11-02T12:04:03.689056Z"
+          }
+        ],
+        "hits": 1
+      }
+    },
+    {
+      "check": "job.failed delivered to the webhook",
+      "passed": true,
+      "detail": {
+        "job": 128,
+        "hits": [
+          "{\"event_id\":\"5b08aed2-9327-e9c2-7af2-8d97582562a6\",\"event_type\":\"job.failed\",\"facts\":{\"execution_error\":false,\"failed\":3,\"processed\":0,\"source_filename\":\"ntf-639438f7.csv\",\"status\":\"failed\",\"template\":\"P8 notify 639438f7\",\"template_key\":\"rt_7587523a1c194fde99a28575c8d85e0c\",\"template_version\":1,\"tot",
+          "{\"event_id\":\"5b08aed2-9327-e9c2-7af2-8d97582562a6\",\"event_type\":\"job.failed\",\"facts\":{\"execution_error\":false,\"failed\":3,\"processed\":0,\"source_filename\":\"ntf-639438f7.csv\",\"status\":\"failed\",\"template\":\"P8 notify 639438f7\",\"template_key\":\"rt_7587523a1c194fde99a28575c8d85e0c\",\"template_version\":1,\"tot",
+          "{\"event_id\":\"5b08aed2-9327-e9c2-7af2-8d97582562a6\",\"event_type\":\"job.failed\",\"facts\":{\"execution_error\":false,\"failed\":3,\"processed\":0,\"source_filename\":\"ntf-639438f7.csv\",\"status\":\"failed\",\"template\":\"P8 notify 639438f7\",\"template_key\":\"rt_7587523a1c194fde99a28575c8d85e0c\",\"template_version\":1,\"tot"
+        ]
+      }
+    },
+    {
+      "check": "delivery is signed",
+      "passed": true,
+      "detail": {
+        "x-mp-event-id": "5b08aed2-9327-e9c2-7af2-8d97582562a6",
+        "x-mp-event-type": "job.failed",
+        "x-mp-signature": "t=1793621052,v1=1c950dea1945df1417d9b224010b3c29695997950b01e7c3a37e8f77cddcaf56"
+      }
+    },
+    {
+      "check": "delivery recorded as delivered",
+      "passed": true,
+      "detail": [
+        {
+          "id": 33,
+          "status": "delivered",
+          "event_type": null,
+          "attempts": 1,
+          "last_error": null
+        },
+        {
+          "id": 32,
+          "status": "delivered",
+          "event_type": null,
+          "attempts": 1,
+          "last_error": null
+        },
+        {
+          "id": 31,
+          "status": "delivered",
+          "event_type": null,
+          "attempts": 1,
+          "last_error": null
+        },
+        {
+          "id": 30,
+          "status": "delivered",
+          "event_type": null,
+          "attempts": 1,
+          "last_error": null
+        }
+      ]
+    },
+    {
+      "check": "evidence CSV downloads (200) for a reconciled job",
+      "passed": true,
+      "detail": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": "attachment; filename=\"job-129-reconciliation-r1.csv\"",
+          "x-evidence-sha256": "c9895a1066be95747eb5f21d01fd777646736b2cf62c8d97724d364251f40675",
+          "x-evidence-current": "true",
+          "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'",
+          "content-length": "717"
+        },
+        "bytes": 717
+      }
+    },
+    {
+      "check": "the first download seals the rows section; it matches the downloaded CSV",
+      "passed": true,
+      "detail": {
+        "downloaded": "c9895a1066be95747eb5f21d01fd777646736b2cf62c8d97724d364251f40675",
+        "sealed": "c9895a1066be95747eb5f21d01fd777646736b2cf62c8d97724d364251f40675",
+        "sealed_at": "2026-11-02T12:04:17.407618Z"
+      }
+    },
+    {
+      "check": "a second download reproduces the sealed bytes",
+      "passed": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "check": "the JSON bundle downloads and carries the sealed checksum",
+      "passed": true,
+      "detail": {
+        "status": 200,
+        "bytes": 4420
+      }
+    }
+  ],
+  "evidence_job": 129,
+  "reconciliation": {
+    "revision": 1,
+    "verdict": "clean",
+    "evidence_sha256": "c9895a1066be95747eb5f21d01fd777646736b2cf62c8d97724d364251f40675"
+  },
+  "check": "notifications",
+  "duration_s": 13.8,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

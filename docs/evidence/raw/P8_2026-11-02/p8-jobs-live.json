@@ -1,0 +1,531 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "total known within 10 s (x of y)",
+      "passed": true,
+      "detail": {
+        "first_total_at_s": 2.020991563796997,
+        "progress": {
+          "admitted_at": "2026-11-02T12:04:21.277398Z",
+          "batch_id": null,
+          "campaign_name": "Default campaign",
+          "capacity": [
+            {
+              "declared_limit": true,
+              "destination": "p8-live-2a32feae",
+              "jobs": [
+                {
+                  "job_id": 134,
+                  "name": "P8 live 2a32feae #2",
+                  "rps": 0.0
+                },
+                {
+                  "job_id": 133,
+                  "name": "P8 live 2a32feae #1",
+                  "rps": 0.0
+                },
+                {
+                  "job_id": 132,
+                  "name": "P8 live 2a32feae #0",
+                  "rps": 0.0
+                }
+              ],
+              "limit_rps": 30.0,
+              "used_pct": 0.0,
+              "used_rps": 0.0
+            }
+          ],
+          "completes_at": null,
+          "counts_source": "totals",
+          "created_at": "2026-11-02T12:04:21.187224Z",
+          "created_by_email": "admin@example.com",
+          "destination": "p8-live-2a32feae",
+          "destinations": [
+            {
+              "calls_per_record": 1,
+              "declared_limit": true,
+              "destination": "p8-live-2a32feae",
+              "limit_rps": 30.0
+            }
+          ],
+          "done": 283,
+          "elapsed_seconds": 20,
+          "eta_reason": "throughput has not been measured long enough",
+          "eta_seconds": null,
+          "eta_status": "unavailable",
+          "execution_mode": "standard",
+          "expected": 1500,
+          "expected_basis": "run",
+          "failed": 0,
+          "file": "live-2a32feae-0.csv",
+          "finished_at": null,
+          "id": 132,
+          "in_flight": 0,
+          "last_error": null,
+          "mode": {
+            "chunks": {
+              "active": 3,
+              "created": 3,
+              "done": 0,
+              "rows": 500,
+              "rowsDispatched": 1500,
+              "total": 3
+            },
+            "engine": "chunked",
+            "ingest_done": true,
+            "max_parallel_rows": 8,
+            "rows": "independent",
+            "source": "run"
+          },
+          "priority": "P1",
+          "priority_reason": "default band; no priority was given",
+          "priority_source": "default",
+          "processed": 283,
+          "queue_state": "admitted",
+          "queue_wait_seconds": 0,
+          "queued": false,
+          "queued_at": "2026-11-02T12:04:21.277398Z",
+          "rate_rps": null,
+          "read": 283,
+          "remaining": 1217,
+          "series": [],
+          "source_size": 45421,
+          "started_at": "2026-11-02T12:04:21.214432Z",
+          "status": "running",
+          "template_id": 95,
+          "template_key": "rt_3b6d3d0cedc04febad53505283ca4da1",
+          "template_name": "P8 live 2a32feae #0",
+          "template_version": 1,
+          "throughput": {
+            "committed_rows_per_sec": null,
+            "measured_seconds": 0,
+            "reason": "measuring: 0 s of progress samples so far, at least 60 s needed",
+            "settled_rows_per_sec": null,
+            "status": "measuring",
+            "window_seconds": 300
+          },
+          "unresolved": 0,
+          "window_seconds": 300
+        }
+      }
+    },
+    {
+      "check": "rate and ETA within 30 s",
+      "passed": true,
+      "detail": {
+        "rate_at_s": 26.290185689926147,
+        "eta_at_s": 26.290185689926147
+      }
+    },
+    {
+      "check": "ETA (30-60 s in) within 20% of the actual finish",
+      "passed": true,
+      "detail": {
+        "finish_s": 145.5,
+        "predictions": [
+          [
+            30.322477340698242,
+            109.0
+          ],
+          [
+            32.3396635055542,
+            107.0
+          ],
+          [
+            34.355374813079834,
+            105.0
+          ],
+          [
+            36.369279861450195,
+            104.0
+          ],
+          [
+            38.3825466632843,
+            101.0
+          ]
+        ],
+        "max_error": 0.042
+      }
+    },
+    {
+      "check": "Running now lists the parallel jobs",
+      "passed": true,
+      "detail": {
+        "listed": [
+          132,
+          133,
+          134
+        ],
+        "jobs": [
+          132,
+          133,
+          134
+        ]
+      }
+    },
+    {
+      "check": "destination capacity shows the shared limit and each job's share",
+      "passed": true,
+      "detail": {
+        "declared_limit": true,
+        "destination": "p8-live-2a32feae",
+        "jobs": [
+          {
+            "job_id": 134,
+            "name": "P8 live 2a32feae #2",
+            "rps": 0.0
+          },
+          {
+            "job_id": 133,
+            "name": "P8 live 2a32feae #1",
+            "rps": 0.0
+          },
+          {
+            "job_id": 132,
+            "name": "P8 live 2a32feae #0",
+            "rps": 0.0
+          }
+        ],
+        "limit_rps": 30.0,
+        "used_pct": 0.0,
+        "used_rps": 0.0
+      }
+    },
+    {
+      "check": "every row of the three jobs arrived exactly once",
+      "passed": true,
+      "detail": {
+        "receipts": 4500
+      }
+    }
+  ],
+  "jobs": [
+    132,
+    133,
+    134
+  ],
+  "running": {
+    "combined_rps": -0.0,
+    "items": [
+      {
+        "admitted_at": "2026-11-02T12:04:21.393997Z",
+        "batch_id": null,
+        "campaign_name": "Default campaign",
+        "completes_at": null,
+        "counts_source": "totals",
+        "created_at": "2026-11-02T12:04:21.313030Z",
+        "created_by_email": "admin@example.com",
+        "destination": "p8-live-2a32feae",
+        "destinations": [
+          {
+            "calls_per_record": 1,
+            "declared_limit": true,
+            "destination": "p8-live-2a32feae",
+            "limit_rps": 30.0
+          }
+        ],
+        "done": 205,
+        "elapsed_seconds": 20,
+        "eta_reason": "throughput has not been measured long enough",
+        "eta_seconds": null,
+        "eta_status": "unavailable",
+        "execution_mode": "standard",
+        "expected": 1500,
+        "expected_basis": "run",
+        "failed": 0,
+        "file": "live-2a32feae-2.csv",
+        "finished_at": null,
+        "id": 134,
+        "in_flight": 0,
+        "last_error": null,
+        "mode": {
+          "chunks": {
+            "active": 3,
+            "created": 3,
+            "done": 0,
+            "rows": 500,
+            "rowsDispatched": 1500,
+            "total": 3
+          },
+          "engine": "chunked",
+          "ingest_done": true,
+          "max_parallel_rows": 8,
+          "rows": "independent",
+          "source": "run"
+        },
+        "priority": "P1",
+        "priority_reason": "default band; no priority was given",
+        "priority_source": "default",
+        "processed": 205,
+        "queue_state": "admitted",
+        "queue_wait_seconds": 0,
+        "queued": false,
+        "queued_at": "2026-11-02T12:04:21.393997Z",
+        "rate_rps": null,
+        "read": 205,
+        "remaining": 1295,
+        "source_size": 45421,
+        "started_at": "2026-11-02T12:04:21.322466Z",
+        "status": "running",
+        "template_id": 97,
+        "template_key": "rt_3cb82135495a4e7fa351edc89337cd48",
+        "template_name": "P8 live 2a32feae #2",
+        "template_version": 1,
+        "throughput": {
+          "committed_rows_per_sec": null,
+          "measured_seconds": 0,
+          "reason": "measuring: 0 s of progress samples so far, at least 60 s needed",
+          "settled_rows_per_sec": null,
+          "status": "measuring",
+          "window_seconds": 300
+        },
+        "unresolved": 0
+      },
+      {
+        "admitted_at": "2026-11-02T12:04:21.348004Z",
+        "batch_id": null,
+        "campaign_name": "Default campaign",
+        "completes_at": null,
+        "counts_source": "totals",
+        "created_at": "2026-11-02T12:04:21.250876Z",
+        "created_by_email": "admin@example.com",
+        "destination": "p8-live-2a32feae",
+        "destinations": [
+          {
+            "calls_per_record": 1,
+            "declared_limit": true,
+            "destination": "p8-live-2a32feae",
+            "limit_rps": 30.0
+          }
+        ],
+        "done": 213,
+        "elapsed_seconds": 20,
+        "eta_reason": "throughput has not been measured long enough",
+        "eta_seconds": null,
+        "eta_status": "unavailable",
+        "execution_mode": "standard",
+        "expected": 1500,
+        "expected_basis": "run",
+        "failed": 0,
+        "file": "live-2a32feae-1.csv",
+        "finished_at": null,
+        "id": 133,
+        "in_flight": 0,
+        "last_error": null,
+        "mode": {
+          "chunks": {
+            "active": 3,
+            "created": 3,
+            "done": 0,
+            "rows": 500,
+            "rowsDispatched": 1500,
+            "total": 3
+          },
+          "engine": "chunked",
+          "ingest_done": true,
+          "max_parallel_rows": 8,
+          "rows": "independent",
+          "source": "run"
+        },
+        "priority": "P1",
+        "priority_reason": "default band; no priority was given",
+        "priority_source": "default",
+        "processed": 213,
+        "queue_state": "admitted",
+        "queue_wait_seconds": 0,
+        "queued": false,
+        "queued_at": "2026-11-02T12:04:21.348004Z",
+        "rate_rps": null,
+        "read": 213,
+        "remaining": 1287,
+        "source_size": 45421,
+        "started_at": "2026-11-02T12:04:21.260395Z",
+        "status": "running",
+        "template_id": 96,
+        "template_key": "rt_ff030aba883d464b8c4905a9db14824e",
+        "template_name": "P8 live 2a32feae #1",
+        "template_version": 1,
+        "throughput": {
+          "committed_rows_per_sec": null,
+          "measured_seconds": 0,
+          "reason": "measuring: 0 s of progress samples so far, at least 60 s needed",
+          "settled_rows_per_sec": null,
+          "status": "measuring",
+          "window_seconds": 300
+        },
+        "unresolved": 0
+      },
+      {
+        "admitted_at": "2026-11-02T12:04:21.277398Z",
+        "batch_id": null,
+        "campaign_name": "Default campaign",
+        "completes_at": null,
+        "counts_source": "totals",
+        "created_at": "2026-11-02T12:04:21.187224Z",
+        "created_by_email": "admin@example.com",
+        "destination": "p8-live-2a32feae",
+        "destinations": [
+          {
+            "calls_per_record": 1,
+            "declared_limit": true,
+            "destination": "p8-live-2a32feae",
+            "limit_rps": 30.0
+          }
+        ],
+        "done": 284,
+        "elapsed_seconds": 20,
+        "eta_reason": "throughput has not been measured long enough",
+        "eta_seconds": null,
+        "eta_status": "unavailable",
+        "execution_mode": "standard",
+        "expected": 1500,
+        "expected_basis": "run",
+        "failed": 0,
+        "file": "live-2a32feae-0.csv",
+        "finished_at": null,
+        "id": 132,
+        "in_flight": 0,
+        "last_error": null,
+        "mode": {
+          "chunks": {
+            "active": 3,
+            "created": 3,
+            "done": 0,
+            "rows": 500,
+            "rowsDispatched": 1500,
+            "total": 3
+          },
+          "engine": "chunked",
+          "ingest_done": true,
+          "max_parallel_rows": 8,
+          "rows": "independent",
+          "source": "run"
+        },
+        "priority": "P1",
+        "priority_reason": "default band; no priority was given",
+        "priority_source": "default",
+        "processed": 284,
+        "queue_state": "admitted",
+        "queue_wait_seconds": 0,
+        "queued": false,
+        "queued_at": "2026-11-02T12:04:21.277398Z",
+        "rate_rps": null,
+        "read": 284,
+        "remaining": 1216,
+        "source_size": 45421,
+        "started_at": "2026-11-02T12:04:21.214432Z",
+        "status": "running",
+        "template_id": 95,
+        "template_key": "rt_3b6d3d0cedc04febad53505283ca4da1",
+        "template_name": "P8 live 2a32feae #0",
+        "template_version": 1,
+        "throughput": {
+          "committed_rows_per_sec": null,
+          "measured_seconds": 0,
+          "reason": "measuring: 0 s of progress samples so far, at least 60 s needed",
+          "settled_rows_per_sec": null,
+          "status": "measuring",
+          "window_seconds": 300
+        },
+        "unresolved": 0
+      }
+    ],
+    "queue": {
+      "capped": false,
+      "fair_share_every": 4,
+      "items": [],
+      "max_running": 0,
+      "reported_at": "2026-11-02T12:04:21.393997Z",
+      "total_queued": 0
+    },
+    "sample_seconds": 15
+  },
+  "capacity": {
+    "items": [
+      {
+        "declared_limit": true,
+        "destination": "p8-live-2a32feae",
+        "jobs": [
+          {
+            "job_id": 134,
+            "name": "P8 live 2a32feae #2",
+            "rps": 0.0
+          },
+          {
+            "job_id": 133,
+            "name": "P8 live 2a32feae #1",
+            "rps": 0.0
+          },
+          {
+            "job_id": 132,
+            "name": "P8 live 2a32feae #0",
+            "rps": 0.0
+          }
+        ],
+        "limit_rps": 30.0,
+        "used_pct": 0.0,
+        "used_rps": 0.0
+      }
+    ]
+  },
+  "numbers": {
+    "finish_s": 145.5,
+    "first_total_at_s": 2.020991563796997,
+    "first_rate_at_s": 26.290185689926147,
+    "first_eta_at_s": 26.290185689926147,
+    "eta_samples": [
+      [
+        26.290185689926147,
+        113.0
+      ],
+      [
+        28.305904150009155,
+        111.0
+      ],
+      [
+        30.322477340698242,
+        109.0
+      ],
+      [
+        32.3396635055542,
+        107.0
+      ],
+      [
+        34.355374813079834,
+        105.0
+      ],
+      [
+        36.369279861450195,
+        104.0
+      ],
+      [
+        38.3825466632843,
+        101.0
+      ],
+      [
+        40.39775514602661,
+        100.0
+      ],
+      [
+        42.41576552391052,
+        98.0
+      ],
+      [
+        44.43247103691101,
+        95.0
+      ],
+      [
+        46.44992542266846,
+        95.0
+      ],
+      [
+        48.46408987045288,
+        93.0
+      ]
+    ]
+  },
+  "check": "jobs-live",
+  "duration_s": 148.9,
+  "git_sha": "2241651ef58d07f795bdc1f49b14e4e3f9b553c1"
+}

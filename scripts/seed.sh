@@ -41,7 +41,7 @@ EOF
 SRC_REF=$(curl -fsS -X POST "$API/files" \
   -H "authorization: Bearer $TOKEN" \
   -F "file=@/tmp/sample.csv" \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["source_ref"])')
+  | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["source_ref"]))')
 echo "    source_ref: $SRC_REF"
 
 echo "==> Creating rule template..."
@@ -104,5 +104,5 @@ Seed complete.
     curl -X POST $API/jobs \\
       -H "authorization: Bearer $TOKEN" \\
       -H 'content-type: application/json' \\
-      -d '{"rule_template_id": $TID, "source_ref": "$SRC_REF"}'
+      -d '{"rule_template_id": $TID, "source_ref": $SRC_REF}'
 EOF

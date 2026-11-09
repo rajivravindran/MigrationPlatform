@@ -15,6 +15,15 @@ open http://localhost:3000   # admin@example.com / admin123
 
 Images pull from `rajivravindran/migration-*:demo`. The zip only has Compose + scripts.
 
+> **Check the image date before sharing.** On 2 November 2026 the `:demo`
+> images on Docker Hub were the 13 August 2026 build (amd64 only, 6 database
+> migrations against 31 in the current tree), and the zip's compose file is
+> from the same day: this quick start then installs that old build, not the
+> current release candidate (DEF-037). Republish first (`make hub-push`,
+> multi-arch, then `make demo-pack`). The ports the pack uses (3000, 8080,
+> 7233, 8233, 9000, 9001) must be free: `up.sh` waits for
+> `http://localhost:8080/healthz` and seeds whatever answers there.
+
 ---
 
 Self-hosted Migration Platform is a **conditional-release MVP** distributed as versioned container images (GHCR)
@@ -135,6 +144,103 @@ Without `--licensee` the revocation applies to every license for that install
 hourly, so after `unrevoke` it recovers on its own within an hour (or immediately
 on API restart). Air-gapped licenses without `requires_heartbeat` cannot be
 revoked remotely — that is the trade-off of issuing them.
+
+## MCP server for agents (BL-009)
+
+Optional. `apps/mcp-server` is a small Node.js/TypeScript program that lets
+AI agents use the platform through the Model Context Protocol, over
+**stdio** (an agent host starts it as a subprocess) or **streamable HTTP**
+(a shared service). It calls the REST API with a service-account API key and
+has no other access. Why TypeScript, the tool list and the rules agents
+follow: [agents.md](agents.md).
+
+### 1. Create a service account and key
+
+In the UI: **Settings → Service accounts → New service account**, then
+**Issue key** and copy the key (shown once). Or from a trusted shell:
+
+```bash
+# compose
+docker compose -f infra/docker-compose.yml exec -T api /app/migration-admin \
+  create-service-account --org 1 --name mcp-agent --role editor \
+  --scopes templates:write,python:read,dry_run,files:write,preflight:write,jobs:write,exceptions:read,batches:read,schedules:trigger,mapping_suggestions \
+  --expires-days 90
+# prints: service account id=… / api key id=… prefix=mpk_… / the key, once
+```
+
+`--scopes` defaults to `*` and `--expires-days` to no expiry; prefer explicit
+scopes and an expiry. `--no-key` creates only the account. Recorded in
+Activity as done by `migration-admin ($USER)`.
+
+### 2. Build
+
+```bash
+cd apps/mcp-server && npm ci && npm run build
+# or the image (build from the repository root):
+docker build -f apps/mcp-server/Dockerfile -t migration-mcp .
+```
+
+Node.js 20.10 or later.
+
+### 3a. Run over stdio (desktop agents, IDEs)
+
+Configure the agent host to start the server, for example (Claude Desktop /
+Claude Code style `mcpServers` entry):
+
+```json
+{
+  "mcpServers": {
+    "migration-platform": {
+      "command": "node",
+      "args": ["/path/to/MigrationPlatform/apps/mcp-server/dist/apps/mcp-server/src/index.js"],
+      "env": {
+        "MIGRATION_API_URL": "http://localhost:8080",
+        "MIGRATION_API_KEY": "mpk_…"
+      }
+    }
+  }
+}
+```
+
+stdout carries only protocol messages; logs go to stderr.
+
+### 3b. Run over streamable HTTP (shared service)
+
+```bash
+MIGRATION_API_URL=http://localhost:8080 node apps/mcp-server/dist/apps/mcp-server/src/index.js --transport http
+# MCP endpoint: http://127.0.0.1:8765/mcp   health: /healthz
+```
+
+With compose (opt-in profile; builds the image):
+
+```bash
+docker compose -f infra/docker-compose.yml --profile mcp up -d mcp
+```
+
+The HTTP endpoint is stateless (`POST /mcp`; each request gets its own
+server, so it can run behind a load balancer) and refuses anonymous calls.
+Each caller either sends **its own key** as
+`Authorization: Bearer mpk_…` (passed through to the API, so each agent is
+its own service account in Activity), or sends a **shared host token**
+(`MIGRATION_MCP_HTTP_TOKEN`) and acts as the server's `MIGRATION_API_KEY`.
+It binds to `127.0.0.1` by default; put TLS in front of it before exposing
+it on a network.
+
+### Settings
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `MIGRATION_API_URL` | `http://localhost:8080` | API base URL |
+| `MIGRATION_API_KEY` | — | Service-account key (`mpk_…`). Required for stdio; for HTTP only with a host token |
+| `MIGRATION_MCP_ALLOW_LIVE` | `true` | `false` makes `start_job` refuse live jobs. The API independently refuses live jobs from keys on versions no person approved |
+| `MIGRATION_MCP_MAX_UPLOAD_MB` | `25` | Largest file `upload_file` / `start_job` / `preflight_file` accept |
+| `MIGRATION_MCP_UPLOAD_DIR` | unset | Directory agents may name files in (`file.path`); unset = local paths refused |
+| `MIGRATION_MCP_HOST`, `MIGRATION_MCP_PORT` | `127.0.0.1`, `8765` | HTTP bind address (the image uses `0.0.0.0`) |
+| `MIGRATION_MCP_HTTP_TOKEN` | unset | Shared token for HTTP callers without their own key; needs `MIGRATION_API_KEY` |
+| `MIGRATION_MCP_ALLOWED_HOSTS` | unset | Comma list of accepted `Host` headers (DNS-rebinding guard) |
+
+To stop an agent at once: revoke its key or disable its service account in
+**Settings → Service accounts**; the next call fails.
 
 ## Environment reference
 

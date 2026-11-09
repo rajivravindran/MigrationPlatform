@@ -1,6 +1,7 @@
 //! Jobs: create, pause, resume, cancel, retry-row. Plus an SSE stream that
 //! bridges Redis pub/sub channel `job:{id}:progress` to clients.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use futures::stream::StreamExt;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::{Postgres, QueryBuilder};
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::db::{JobRow, JobRowDetail, JobRowStepDetail};
@@ -43,9 +45,9 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Columns on `jobs` that map to [`JobRow`], including batch provenance.
-const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error";
+const JOB_COLS: &str = "id, org_id, rule_template_id, rule_template_version, schedule_id, source_ref, status::text AS status, totals_json, temporal_workflow_id, temporal_run_id, started_at, paused_at, finished_at, created_by, created_at, updated_at, batch_id, batch_stage_id, results_ref, last_error, export_status, export_error, campaign_id, environment, execution_mode, priority, priority_source, priority_reason, queue_state, queued_at, admitted_at";
 
-const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file";
+const JOB_JOIN_COLS: &str = "j.id, j.org_id, j.rule_template_id, j.rule_template_version, j.schedule_id, j.source_ref, j.status::text AS status, j.totals_json, j.temporal_workflow_id, j.temporal_run_id, j.started_at, j.paused_at, j.finished_at, j.created_by, j.created_at, j.updated_at, j.batch_id, j.batch_stage_id, j.results_ref, j.last_error, j.export_status, j.export_error, j.campaign_id, j.environment, j.execution_mode, j.priority, j.priority_source, j.priority_reason, j.queue_state, j.queued_at, j.admitted_at, c.name AS campaign_name, b.source_ref AS batch_source_ref, s.stage_key AS batch_stage_key, s.file_path AS batch_stage_file, t.name AS template_name, t.template_key, j.expected_rows";
 
 #[derive(sqlx::FromRow)]
 struct JobJoinRow {
@@ -54,16 +56,33 @@ struct JobJoinRow {
     batch_source_ref: Option<Value>,
     batch_stage_key: Option<String>,
     batch_stage_file: Option<String>,
+    campaign_name: Option<String>,
+    template_name: Option<String>,
+    template_key: Option<String>,
+    expected_rows: Option<i64>,
 }
+
+/// Joins that [`JOB_JOIN_COLS`] reads from, after `FROM jobs j`.
+const JOB_JOINS: &str = "LEFT JOIN batches b ON b.id = j.batch_id
+             LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
+             LEFT JOIN campaigns c ON c.id = j.campaign_id
+             LEFT JOIN rule_templates t ON t.id = j.rule_template_id";
 
 impl JobJoinRow {
     fn into_json(self) -> Value {
-        job_json_with_source(
+        let mut v = job_json_with_source(
             &self.job,
             self.batch_source_ref.as_ref(),
             self.batch_stage_key.as_deref(),
             self.batch_stage_file.as_deref(),
-        )
+        );
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("campaign_name".into(), json!(self.campaign_name));
+            obj.insert("template_name".into(), json!(self.template_name));
+            obj.insert("template_key".into(), json!(self.template_key));
+            obj.insert("expected_rows".into(), json!(self.expected_rows));
+        }
+        v
     }
 }
 
@@ -71,6 +90,92 @@ impl JobJoinRow {
 pub struct JobCreate {
     pub rule_template_id: i64,
     pub source_ref: Value,
+    /// Campaign to record the job in; the organization's default when omitted.
+    #[serde(default)]
+    pub campaign_id: Option<i64>,
+    /// `standard` (default) or `test`. A test execution allows failed rows
+    /// to be corrected and retried one at a time (UX-04); the mode cannot be
+    /// changed after submission.
+    #[serde(default)]
+    pub execution_mode: Option<String>,
+    /// Run only the first N records of the uploaded file (a test run from
+    /// the Upload dialog). The API stores those records as their own source,
+    /// so the job, its results and any retry read exactly them.
+    #[serde(default)]
+    pub limit_records: Option<u32>,
+    /// Intake band (BL-007): `P0`, `P1` (default) or `P2`. Fixed once the
+    /// job is admitted.
+    #[serde(default)]
+    pub priority: Option<Value>,
+}
+
+/// Most records a limited (test) run may take.
+const MAX_LIMIT_RECORDS: u32 = 10_000;
+/// Bytes read from the start of a file to cut its first records.
+const HEAD_BYTES: usize = 16 << 20;
+
+/// A new source holding the first `n` records of an uploaded file.
+async fn first_records(
+    state: &AppState,
+    org: i64,
+    created_by: i64,
+    rule_template_id: i64,
+    resolved: &sources::ResolvedSource,
+    n: u32,
+) -> ApiResult<sources::ResolvedSource> {
+    if n == 0 || n > MAX_LIMIT_RECORDS {
+        return Err(ApiError::BadRequest(format!(
+            "limit_records must be between 1 and {MAX_LIMIT_RECORDS}"
+        )));
+    }
+    let sources::ResolvedSource::Object(src) = resolved else {
+        return Err(ApiError::BadRequest(
+            "limit_records needs an uploaded file, not a connector".into(),
+        ));
+    };
+    let filename = src.filename.clone().unwrap_or_else(|| {
+        src.object_key
+            .rsplit('/')
+            .next()
+            .unwrap_or("source")
+            .to_string()
+    });
+    let format = crate::routes::template_match::data_format(&filename).unwrap_or("csv");
+    let record_tag: Option<String> = sqlx::query_scalar(
+        "SELECT schema_json->'source'->'options'->>'recordTag' FROM rule_templates WHERE id = $1",
+    )
+    .bind(rule_template_id)
+    .fetch_one(&state.db)
+    .await?;
+    let (bytes, truncated) = crate::routes::template_match::read_object(
+        state,
+        &src.bucket,
+        &src.object_key,
+        Some(HEAD_BYTES),
+    )
+    .await?;
+    let (head, records) = crate::archive::head_records(
+        format,
+        &bytes,
+        n as usize,
+        record_tag.as_deref().unwrap_or("record"),
+        truncated,
+    )
+    .map_err(|e| ApiError::ValidationFailed(format!("{filename}: {e}")))?;
+    if records == 0 {
+        return Err(ApiError::ValidationFailed(format!(
+            "{filename}: no records found to run"
+        )));
+    }
+    let (stem, ext) = match filename.rsplit_once('.') {
+        Some((stem, ext)) => (stem.to_string(), format!(".{ext}")),
+        None => (filename.clone(), String::new()),
+    };
+    let name = format!("{stem} (first {records}){ext}");
+    let stored =
+        crate::routes::template_match::store_derived(state, org, Some(created_by), &name, head)
+            .await?;
+    Ok(sources::ResolvedSource::Object(stored))
 }
 
 async fn create_job(
@@ -80,28 +185,64 @@ async fn create_job(
 ) -> ApiResult<Json<JobRow>> {
     require_role(&claims, &["admin", "editor", "operator"])?;
     crate::security::license::require_licensed()?;
+    let execution_mode =
+        crate::row_corrections::parse_execution_mode(req.execution_mode.as_deref())?;
+    let priority = crate::priority::decide_for_request(req.priority.as_ref(), None)?;
 
-    let (tpl_version,): (i32,) = sqlx::query_as(
-        "SELECT version FROM rule_templates WHERE id = $1 AND org_id = $2 AND published = true",
+    let tpl_version =
+        crate::admission::admit_template(&state.db, claims.org, req.rule_template_id, None)
+            .await?
+            .version;
+    crate::service_accounts::require_human_approval_for_live(
+        &state.db,
+        &claims,
+        req.rule_template_id,
+        execution_mode,
     )
-    .bind(req.rule_template_id)
-    .bind(claims.org)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| ApiError::BadRequest("template not found or not published".to_string()))?;
+    .await?;
+    let campaign =
+        crate::routes::campaigns::admit_campaign(&state.db, claims.org, req.campaign_id).await?;
 
     let created_by: i64 = claims.sub.parse().map_err(|_| ApiError::Unauthorized)?;
     let source_req = sources::parse_source_request(&req.source_ref)?;
-    let source_ref = sources::resolve(&state.db, claims.org, &source_req)
-        .await?
-        .source_ref();
+    let mut resolved = sources::resolve(&state.db, claims.org, &source_req).await?;
+    if let sources::ResolvedSource::Object(src) = &resolved {
+        let template_type: String = sqlx::query_scalar(
+            "SELECT COALESCE(schema_json->'source'->>'type', '') FROM rule_templates WHERE id = $1",
+        )
+        .bind(req.rule_template_id)
+        .fetch_one(&state.db)
+        .await?;
+        let filename = src.filename.clone().unwrap_or_default();
+        let format = src
+            .format
+            .clone()
+            .unwrap_or_else(|| sources::format_from_filename(&filename).to_string());
+        if let Some(msg) = crate::routes::plans::format_mismatch(&template_type, &format, &filename)
+        {
+            return Err(ApiError::BadRequest(msg));
+        }
+    }
+    if let Some(n) = req.limit_records {
+        resolved = first_records(
+            &state,
+            claims.org,
+            created_by,
+            req.rule_template_id,
+            &resolved,
+            n,
+        )
+        .await?;
+    }
+    let source_ref = resolved.source_ref();
     let workflow_id = format!("mig-{}-{}", claims.org, uuid::Uuid::new_v4());
 
     // Insert the job first so the workflow input can carry the real job id
     // (row/step outcomes are keyed by it).
     let mut row: JobRow = sqlx::query_as(&format!(
-        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by)
-         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6)
+        "INSERT INTO jobs (org_id, rule_template_id, rule_template_version, source_ref, status, temporal_workflow_id, created_by, campaign_id, execution_mode,
+                           priority, priority_source, priority_reason)
+         VALUES ($1, $2, $3, $4, 'pending'::job_status, $5, $6, $7, $8, $9, $10, $11)
          RETURNING {JOB_COLS}"
     ))
     .bind(claims.org)
@@ -110,6 +251,11 @@ async fn create_job(
     .bind(&source_ref)
     .bind(&workflow_id)
     .bind(created_by)
+    .bind(campaign.id)
+    .bind(execution_mode)
+    .bind(priority.band)
+    .bind(priority.source)
+    .bind(&priority.reason)
     .fetch_one(&state.db)
     .await?;
 
@@ -148,7 +294,7 @@ async fn create_job(
 /// Starts the workflow for a pending job and records the run. Transitions
 /// are conditional on `pending`: a fast workflow may already have finalized
 /// the job, and that terminal state must not be overwritten.
-async fn start_job(
+pub(crate) async fn start_job(
     state: &AppState,
     job_id: i64,
     workflow_id: &str,
@@ -197,58 +343,188 @@ async fn start_job(
 }
 
 /// True when the bridge refused the connection, so no workflow can exist.
-fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
+pub(crate) fn start_never_reached_bridge(e: &anyhow::Error) -> bool {
     e.downcast_ref::<reqwest::Error>()
         .is_some_and(reqwest::Error::is_connect)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct JobsListQuery {
+    /// One status, or `running` for pending and running jobs, or `all`.
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<i64>,
+    /// Only jobs recorded in this campaign.
+    pub campaign_id: Option<i64>,
+    /// Template name, source file name, or a job id (`48` or `#48`).
+    pub q: Option<String>,
+    /// Jobs of one template, any version: a template id or template key.
+    pub template_id: Option<String>,
+    /// Alias of `template_id` (Executive links use `?template=`).
+    pub template: Option<String>,
+    /// 1-based page; with it the list is paged by offset instead of cursor.
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
 }
+
+const JOB_STATUSES: [&str; 6] = [
+    "pending",
+    "running",
+    "paused",
+    "succeeded",
+    "failed",
+    "cancelled",
+];
+
+/// The statuses a list filter selects; `running` includes jobs still starting.
+fn status_filter(status: Option<&str>) -> ApiResult<Option<Vec<String>>> {
+    match status.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("running") => Ok(Some(vec!["pending".into(), "running".into()])),
+        Some(s) if JOB_STATUSES.contains(&s) => Ok(Some(vec![s.to_string()])),
+        Some(s) => Err(ApiError::BadRequest(format!(
+            "status {s:?} is not one of all, {}",
+            JOB_STATUSES.join(", ")
+        ))),
+    }
+}
+
+/// `%needle%` for ILIKE, with LIKE metacharacters escaped.
+pub(crate) fn like_pattern(q: &str) -> String {
+    let escaped = q
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// Filters shared by the page and its counts: $1 org, $2 campaign,
+/// $3 template key, $4 search pattern, $5 job id searched for.
+const LIST_FILTERS: &str = "j.org_id = $1
+           AND ($2::bigint IS NULL OR j.campaign_id = $2)
+           AND ($3::text IS NULL OR t.template_key = $3)
+           AND ($4::text IS NULL OR j.id = $5
+                OR t.name ILIKE $4
+                OR j.source_ref->>'filename' ILIKE $4
+                OR j.source_ref->>'key' ILIKE $4
+                OR s.file_path ILIKE $4
+                OR b.source_ref->>'filename' ILIKE $4)";
 
 async fn list_jobs(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
     Query(q): Query<JobsListQuery>,
 ) -> ApiResult<Json<Value>> {
-    let limit = q.limit.unwrap_or(50).min(200);
-    let cursor = q.cursor.unwrap_or(i64::MAX);
-    let rows: Vec<JobJoinRow> = if let Some(status) = q.status {
-        sqlx::query_as(&format!(
-            "SELECT {JOB_JOIN_COLS}
-             FROM jobs j
-             LEFT JOIN batches b ON b.id = j.batch_id
-             LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
-             WHERE j.org_id = $1 AND j.id < $2 AND j.status = $3::job_status
-             ORDER BY j.id DESC LIMIT $4"
-        ))
-        .bind(claims.org)
-        .bind(cursor)
-        .bind(status)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
+    let statuses = status_filter(q.status.as_deref())?;
+    let paged = q.page.is_some();
+    let limit = if paged {
+        q.page_size.unwrap_or(25).clamp(1, 200)
     } else {
-        sqlx::query_as(&format!(
-            "SELECT {JOB_JOIN_COLS}
-             FROM jobs j
-             LEFT JOIN batches b ON b.id = j.batch_id
-             LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
-             WHERE j.org_id = $1 AND j.id < $2
-             ORDER BY j.id DESC LIMIT $3"
-        ))
-        .bind(claims.org)
-        .bind(cursor)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
+        q.limit.unwrap_or(50).clamp(1, 200)
     };
-    let next = rows.last().map(|r| r.job.id);
+    let page = q.page.unwrap_or(1).max(1);
+    let cursor = if paged {
+        i64::MAX
+    } else {
+        q.cursor.unwrap_or(i64::MAX)
+    };
+    let offset = if paged { (page - 1) * limit } else { 0 };
+
+    let template_key: Option<String> = match q
+        .template_id
+        .as_deref()
+        .or(q.template.as_deref())
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        None => None,
+        Some(t) => match t.parse::<i64>() {
+            Ok(id) => Some(
+                sqlx::query_scalar::<_, String>(
+                    "SELECT template_key FROM rule_templates WHERE id = $1 AND org_id = $2",
+                )
+                .bind(id)
+                .bind(claims.org)
+                .fetch_optional(&state.db)
+                .await?
+                .unwrap_or_else(|| format!("missing template {id}")),
+            ),
+            Err(_) => Some(t.to_string()),
+        },
+    };
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let pattern = needle.map(like_pattern);
+    let job_id: Option<i64> = needle.and_then(|n| n.trim_start_matches('#').parse().ok());
+
+    let rows: Vec<JobJoinRow> = sqlx::query_as(&format!(
+        "SELECT {JOB_JOIN_COLS}
+         FROM jobs j
+         {JOB_JOINS}
+         WHERE {LIST_FILTERS}
+           AND j.id < $6
+           AND ($7::job_status[] IS NULL OR j.status = ANY($7::job_status[]))
+         ORDER BY j.id DESC LIMIT $8 OFFSET $9"
+    ))
+    .bind(claims.org)
+    .bind(q.campaign_id)
+    .bind(&template_key)
+    .bind(&pattern)
+    .bind(job_id)
+    .bind(cursor)
+    .bind(&statuses)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&state.db)
+    .await?;
+
+    // Counts per status under the same template, campaign and search
+    // filters (the status chips).
+    let by_status: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "SELECT j.status::text, count(*)
+         FROM jobs j
+         {JOB_JOINS}
+         WHERE {LIST_FILTERS}
+         GROUP BY 1"
+    ))
+    .bind(claims.org)
+    .bind(q.campaign_id)
+    .bind(&template_key)
+    .bind(&pattern)
+    .bind(job_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut counts = json!({"all": 0});
+    for s in JOB_STATUSES {
+        counts[s] = json!(0);
+    }
+    let mut all = 0;
+    for (s, n) in &by_status {
+        counts[s.as_str()] = json!(n);
+        all += n;
+    }
+    counts["all"] = json!(all);
+    let n = |s: &str| counts[s].as_i64().unwrap_or(0);
+    let running = n("pending") + n("running");
+    let total = match &statuses {
+        None => all,
+        Some(list) => list.iter().map(|s| n(s)).sum(),
+    };
+    let active = running + n("paused");
+    counts["running"] = json!(running);
+    counts["active"] = json!(active);
+
+    let next = (rows.len() as i64 == limit)
+        .then(|| rows.last().map(|r| r.job.id))
+        .flatten();
     let items: Vec<Value> = rows.into_iter().map(JobJoinRow::into_json).collect();
-    Ok(Json(json!({"items": items, "next_cursor": next})))
+    Ok(Json(json!({
+        "items": items,
+        "next_cursor": next,
+        "total": total,
+        "counts": counts,
+        "page": page,
+        "page_size": limit,
+    })))
 }
 
 async fn get_job(
@@ -259,15 +535,39 @@ async fn get_job(
     let row: Option<JobJoinRow> = sqlx::query_as(&format!(
         "SELECT {JOB_JOIN_COLS}
          FROM jobs j
-         LEFT JOIN batches b ON b.id = j.batch_id
-         LEFT JOIN batch_stages s ON s.id = j.batch_stage_id
+         {JOB_JOINS}
          WHERE j.id = $1 AND j.org_id = $2"
     ))
     .bind(id)
     .bind(claims.org)
     .fetch_optional(&state.db)
     .await?;
-    row.map(|r| Json(r.into_json())).ok_or(ApiError::NotFound)
+    let mut job = row.map(JobJoinRow::into_json).ok_or(ApiError::NotFound)?;
+    // Place in the admission queue while waiting for a slot (BL-007).
+    let waiting = job["queue_state"] == "queued"
+        && matches!(
+            job["status"].as_str(),
+            Some("pending" | "running" | "paused")
+        );
+    if waiting {
+        let queue = crate::priority::load_queue(&state.db).await?;
+        if let Some(obj) = job.as_object_mut() {
+            obj.insert("queue_position".into(), json!(queue.position(id)));
+            obj.insert("queue".into(), queue.settings_json());
+        }
+    }
+    // Throughput, ETA, SLA and stall state (BL-008); additive field.
+    let progress = crate::progress::load_job_progress(
+        &state.db,
+        claims.org,
+        id,
+        crate::notifications::config().sample_secs,
+    )
+    .await?;
+    if let (Some(obj), Some(p)) = (job.as_object_mut(), progress) {
+        obj.insert("progress".to_string(), p);
+    }
+    Ok(Json(job))
 }
 
 #[derive(Deserialize, Default)]
@@ -282,19 +582,24 @@ async fn download_results(
     Path(id): Path<i64>,
     Query(q): Query<ResultsQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    let row: Option<(Option<Value>, Option<String>)> =
-        sqlx::query_as("SELECT results_ref, export_status FROM jobs WHERE id = $1 AND org_id = $2")
-            .bind(id)
-            .bind(claims.org)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((results_ref, export_status)) = row else {
+    let row: Option<(Option<Value>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT results_ref, export_status, outcome_revision FROM jobs WHERE id = $1 AND org_id = $2",
+    )
+    .bind(id)
+    .bind(claims.org)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((results_ref, export_status, outcome_revision)) = row else {
         return Err(ApiError::NotFound);
     };
     // Exported files are current only while the latest export succeeded
-    // (NULL: exported before export_status existed). Otherwise read rows.
-    let results_ref =
-        results_ref.filter(|_| export_status.as_deref().map_or(true, |s| s == "succeeded"));
+    // (NULL: exported before export_status existed) and describe the job's
+    // current outcome revision (F5); an export without a revision predates
+    // revisions and is trusted only when nothing has changed since
+    // (revision 0). Otherwise read rows.
+    let results_ref = results_ref
+        .filter(|_| export_status.as_deref().map_or(true, |s| s == "succeeded"))
+        .filter(|r| r.get("revision").and_then(Value::as_i64).unwrap_or(0) == outcome_revision);
 
     let filename = if q.failed {
         format!("job-{id}-results-failed.csv")
@@ -365,7 +670,7 @@ async fn stream_results_from_db(
     let rows: Vec<(i64, String, Option<String>)> = if failed_only {
         sqlx::query_as(
             "SELECT row_index, status::text, last_error FROM job_rows
-             WHERE job_id = $1 AND status IN ('failed'::row_status, 'unresolved'::row_status)
+             WHERE job_id = $1 AND status IN ('failed'::row_status, 'unresolved'::row_status, 'blocked'::row_status)
              ORDER BY row_index",
         )
         .bind(job_id)
@@ -439,6 +744,22 @@ async fn transition_lost(state: &AppState, org: i64, id: i64, action: &str) -> A
     ))
 }
 
+/// Pause/resume as a control command with a stable identity (architecture
+/// review A3). The request is recorded on the job before the signal is sent
+/// and cleared once the workflow confirms it, so an HTTP response can never
+/// claim both effects at once:
+///
+/// 1. record `control_requested` / `control_command_id` (conditional on the
+///    job being in a state the command applies to, or on the same command
+///    being retried);
+/// 2. signal the workflow with that command id (idempotent in the workflow);
+/// 3. confirm the workflow's pause state through its query and persist the
+///    status it reports, clearing the request.
+///
+/// If any step after 1 fails, the request stays recorded and the reconciler
+/// converges the job from the workflow's own pause state, re-sending the
+/// signal if it never arrived. Retrying the same command from the API is
+/// safe at every point.
 async fn signal_and_record(
     state: &AppState,
     claims: &crate::security::Claims,
@@ -451,31 +772,84 @@ async fn signal_and_record(
     let Some(workflow_id) = action_target(state, claims.org, id, action, from).await? else {
         return Err(ApiError::NotFound);
     };
+    let requested = if new_status == "paused" {
+        "pause"
+    } else {
+        "resume"
+    };
+    let from_states: Vec<String> = from.iter().map(|s| s.to_string()).collect();
 
+    // 1. Record the intent. A retry of an unconfirmed request of the same
+    //    kind keeps its command id so the workflow sees one decision.
+    let command_id: Option<String> = sqlx::query_scalar(
+        "UPDATE jobs SET
+           control_command_id = CASE WHEN control_requested = $4 AND control_command_id IS NOT NULL
+                                     THEN control_command_id ELSE $5 END,
+           control_requested = $4,
+           control_requested_at = now(),
+           updated_at = now()
+         WHERE id = $1 AND org_id = $2
+           AND (status::text = ANY($3) OR control_requested = $4)
+         RETURNING control_command_id",
+    )
+    .bind(id)
+    .bind(claims.org)
+    .bind(&from_states)
+    .bind(requested)
+    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(command_id) = command_id else {
+        return Err(transition_lost(state, claims.org, id, action).await);
+    };
+
+    // 2. Deliver the command.
     if let Err(e) = state
         .temporal
-        .signal_workflow(&workflow_id, signal_name, &json!({}))
+        .signal_workflow(&workflow_id, signal_name, &json!({"commandId": command_id}))
         .await
     {
         return Err(match e.downcast_ref::<WorkflowNotFound>() {
             Some(_) => ApiError::Conflict(format!(
                 "job {id}'s workflow has ended; it will be reconciled"
             )),
-            None => ApiError::External(format!("temporal: {e}")),
+            None => ApiError::External(format!(
+                "temporal: {e}; the {action} request is recorded and will be reconciled"
+            )),
         });
     }
 
-    let from: Vec<String> = from.iter().map(|s| s.to_string()).collect();
+    // 3. Confirm from the workflow's own state. The query may lag the signal
+    //    by a workflow task; an unconfirmed request is left recorded for the
+    //    reconciler rather than guessed.
+    let acknowledged = match state.temporal.query_pause_state(&workflow_id).await {
+        Ok(pause) => {
+            pause.last_command_id.as_deref() == Some(command_id.as_str())
+                || pause.paused == (new_status == "paused")
+        }
+        Err(e) => {
+            tracing::warn!(job_id = id, error = %e, "pause state query failed; leaving the request for the reconciler");
+            false
+        }
+    };
+    if !acknowledged {
+        return Err(ApiError::Conflict(format!(
+            "job {id}: the {action} request is recorded but the workflow has not confirmed it yet; retry or wait for reconciliation"
+        )));
+    }
+
     let row: Option<JobRow> = sqlx::query_as(&format!(
         "UPDATE jobs SET status = $1::job_status, updated_at = now(),
-           paused_at = CASE WHEN $1 = 'paused' THEN now() ELSE paused_at END
-         WHERE id = $2 AND org_id = $3 AND status::text = ANY($4)
+           paused_at = CASE WHEN $1 = 'paused' THEN now() ELSE paused_at END,
+           control_requested = NULL, control_command_id = NULL, control_requested_at = NULL
+         WHERE id = $2 AND org_id = $3 AND control_command_id = $4
+           AND status IN ('running'::job_status, 'paused'::job_status)
          RETURNING {JOB_COLS}"
     ))
     .bind(new_status)
     .bind(id)
     .bind(claims.org)
-    .bind(&from)
+    .bind(&command_id)
     .fetch_optional(&state.db)
     .await?;
     let Some(row) = row else {
@@ -490,7 +864,7 @@ async fn signal_and_record(
         Some(id.to_string()),
         action,
         None,
-        Some(&serde_json::to_value(&row)?),
+        Some(&json!({"command_id": command_id, "status": row.status})),
     )
     .await?;
     Ok(row)
@@ -545,6 +919,7 @@ async fn cancel_job(
                'processed', count(*) FILTER (WHERE status = 'succeeded'::row_status),
                'failed', count(*) FILTER (WHERE status = 'failed'::row_status),
                'unresolved', count(*) FILTER (WHERE status = 'unresolved'::row_status),
+               'blocked', count(*) FILTER (WHERE status = 'blocked'::row_status),
                'total', count(*))
              FROM job_rows WHERE job_id = $1)
          WHERE id = $1 AND org_id = $2
@@ -633,17 +1008,99 @@ async fn retry_export(
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct RowsQuery {
+    /// A row status, or `in_flight` (pending or running), or `all`.
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub cursor: Option<i64>,
+    /// Row number, or text found in the source record or its error.
+    pub q: Option<String>,
+    /// 1-based page; with it (or `q`, or `sort=recent`) the response is a
+    /// page with a total and counts instead of a cursor slice.
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+    /// `row` (default) or `recent` (latest outcome first).
+    pub sort: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct RowsResponse {
     pub items: Vec<JobRowDetail>,
     pub next_cursor: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts_exact: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_size: Option<i64>,
+}
+
+const ROW_STATUSES: [&str; 7] = [
+    "pending",
+    "running",
+    "succeeded",
+    "failed",
+    "unresolved",
+    "blocked",
+    "skipped",
+];
+
+fn row_status_filter(status: Option<&str>) -> ApiResult<Option<Vec<String>>> {
+    match status.map(str::trim) {
+        None | Some("") | Some("all") => Ok(None),
+        Some("in_flight") => Ok(Some(vec!["pending".into(), "running".into()])),
+        Some(s) if ROW_STATUSES.contains(&s) => Ok(Some(vec![s.to_string()])),
+        Some(s) => Err(ApiError::BadRequest(format!(
+            "status {s:?} is not one of all, in_flight, {}",
+            ROW_STATUSES.join(", ")
+        ))),
+    }
+}
+
+/// Above this many rows the status counts come from the job's totals
+/// (maintained by the orchestrator) instead of counting `job_rows`.
+const EXACT_COUNT_ROWS: i64 = 200_000;
+
+const ROW_COLS: &str = "job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at, input_revision";
+
+/// The WHERE clause of a rows query, built with only the conditions in use
+/// so each shape gets a plan that uses `job_rows_status_row_idx`.
+fn rows_where(
+    qb: &mut QueryBuilder<'_, Postgres>,
+    id: i64,
+    statuses: &Option<Vec<String>>,
+    pattern: Option<&str>,
+    row_no: Option<i64>,
+) {
+    qb.push(" WHERE job_id = ").push_bind(id);
+    match statuses.as_deref() {
+        Some([one]) => {
+            qb.push(" AND status = ")
+                .push_bind(one.clone())
+                .push("::row_status");
+        }
+        Some(list) => {
+            qb.push(" AND status = ANY(")
+                .push_bind(list.to_vec())
+                .push("::row_status[])");
+        }
+        None => {}
+    }
+    if let Some(p) = pattern {
+        qb.push(" AND (row_json::text ILIKE ")
+            .push_bind(p.to_string())
+            .push(" OR last_error ILIKE ")
+            .push_bind(p.to_string());
+        if let Some(n) = row_no {
+            qb.push(" OR row_index = ").push_bind(n);
+        }
+        qb.push(")");
+    }
 }
 
 async fn list_rows(
@@ -653,43 +1110,110 @@ async fn list_rows(
     Query(q): Query<RowsQuery>,
 ) -> ApiResult<Json<RowsResponse>> {
     // Confirm job belongs to caller's org before returning rows.
-    let owned: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id = $1 AND org_id = $2)")
+    let totals: Option<Value> =
+        sqlx::query_scalar("SELECT totals_json FROM jobs WHERE id = $1 AND org_id = $2")
             .bind(id)
             .bind(claims.org)
-            .fetch_one(&state.db)
+            .fetch_optional(&state.db)
             .await?;
-    if !owned {
+    let Some(totals) = totals else {
         return Err(ApiError::NotFound);
-    }
-    let limit = q.limit.unwrap_or(100).min(1000);
-    let cursor = q.cursor.unwrap_or(-1);
-    let items: Vec<JobRowDetail> = if let Some(status) = q.status {
-        sqlx::query_as(
-            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at
-             FROM job_rows WHERE job_id = $1 AND row_index > $2 AND status = $3::row_status ORDER BY row_index ASC LIMIT $4",
-        )
-        .bind(id)
-        .bind(cursor)
-        .bind(status)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT job_id, row_index, status::text AS status, attempts, last_error, idempotency_key, row_json, payload_json, response_json, updated_at
-             FROM job_rows WHERE job_id = $1 AND row_index > $2 ORDER BY row_index ASC LIMIT $3",
-        )
-        .bind(id)
-        .bind(cursor)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
     };
+    let statuses = row_status_filter(q.status.as_deref())?;
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let recent = q.sort.as_deref() == Some("recent");
+
+    if q.page.is_none() && needle.is_none() && !recent {
+        let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+        let cursor = q.cursor.unwrap_or(-1);
+        let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {ROW_COLS} FROM job_rows"));
+        rows_where(&mut qb, id, &statuses, None, None);
+        qb.push(" AND row_index > ")
+            .push_bind(cursor)
+            .push(" ORDER BY row_index ASC LIMIT ")
+            .push_bind(limit);
+        let items: Vec<JobRowDetail> = qb.build_query_as().fetch_all(&state.db).await?;
+        let next = items.last().map(|r| r.row_index);
+        return Ok(Json(RowsResponse {
+            items,
+            next_cursor: next,
+            total: None,
+            counts: None,
+            counts_exact: None,
+            page: None,
+            page_size: None,
+        }));
+    }
+
+    let size = q.page_size.or(q.limit).unwrap_or(25).clamp(1, 200);
+    let page = q.page.unwrap_or(1).max(1);
+    let pattern = needle.map(like_pattern);
+    let row_no: Option<i64> = needle.and_then(|n| n.replace(',', "").parse().ok());
+
+    // Counts by status: exact for jobs up to EXACT_COUNT_ROWS rows,
+    // otherwise the orchestrator's running totals.
+    let read = totals.get("total").and_then(Value::as_i64).unwrap_or(0);
+    let exact = read <= EXACT_COUNT_ROWS;
+    let mut c: HashMap<String, i64> = HashMap::new();
+    if exact {
+        let by: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT status::text, count(*) FROM job_rows WHERE job_id = $1 GROUP BY 1",
+        )
+        .bind(id)
+        .fetch_all(&state.db)
+        .await?;
+        c.extend(by);
+    } else {
+        let t = |k: &str| totals.get(k).and_then(Value::as_i64).unwrap_or(0);
+        c.insert("succeeded".into(), t("processed"));
+        c.insert("failed".into(), t("failed"));
+        c.insert("unresolved".into(), t("unresolved"));
+        c.insert("blocked".into(), t("blocked"));
+        let settled = t("processed") + t("failed") + t("unresolved") + t("blocked");
+        c.insert("running".into(), (read - settled).max(0));
+    }
+    let g = |k: &str| c.get(k).copied().unwrap_or(0);
+    let all: i64 = c.values().sum();
+    let counts = json!({
+        "all": all,
+        "succeeded": g("succeeded"),
+        "failed": g("failed"),
+        "unresolved": g("unresolved"),
+        "blocked": g("blocked"),
+        "in_flight": g("pending") + g("running"),
+        "skipped": g("skipped"),
+    });
+
+    let total: i64 = match (&pattern, &statuses) {
+        (None, None) => all,
+        (None, Some(list)) => list.iter().map(|s| g(s)).sum(),
+        (Some(_), _) => {
+            let mut qb = QueryBuilder::<Postgres>::new("SELECT count(*) FROM job_rows");
+            rows_where(&mut qb, id, &statuses, pattern.as_deref(), row_no);
+            qb.build_query_scalar().fetch_one(&state.db).await?
+        }
+    };
+    let mut qb = QueryBuilder::<Postgres>::new(format!("SELECT {ROW_COLS} FROM job_rows"));
+    rows_where(&mut qb, id, &statuses, pattern.as_deref(), row_no);
+    qb.push(if recent {
+        " ORDER BY updated_at DESC, row_index DESC"
+    } else {
+        " ORDER BY row_index ASC"
+    })
+    .push(" LIMIT ")
+    .push_bind(size)
+    .push(" OFFSET ")
+    .push_bind((page - 1) * size);
+    let items: Vec<JobRowDetail> = qb.build_query_as().fetch_all(&state.db).await?;
     let next = items.last().map(|r| r.row_index);
     Ok(Json(RowsResponse {
         items,
         next_cursor: next,
+        total: Some(total),
+        counts: Some(counts),
+        counts_exact: Some(exact),
+        page: Some(page),
+        page_size: Some(size),
     }))
 }
 
@@ -764,7 +1288,7 @@ async fn retry_target(state: &AppState, org: i64, id: i64) -> ApiResult<RetryTar
     })
 }
 
-fn retry_workflow_id(job_workflow_id: &str) -> String {
+pub(crate) fn retry_workflow_id(job_workflow_id: &str) -> String {
     format!("{job_workflow_id}-retry")
 }
 
@@ -846,8 +1370,9 @@ async fn retry_row(
     })))
 }
 
-/// Retries `failed` rows. `unresolved` rows are excluded: each needs an
-/// operator decision through the single-row retry.
+/// Retries `failed` and `blocked` rows (a blocked row sent nothing and looks
+/// its parent up again, ADR 0009). `unresolved` rows are excluded: each
+/// needs an operator decision through the single-row retry.
 async fn retry_all_failed(
     State(state): State<AppState>,
     AuthUser(claims): AuthUser,
@@ -865,7 +1390,8 @@ async fn retry_all_failed(
     let target = retry_target(&state, claims.org, id).await?;
 
     let n: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM job_rows WHERE job_id = $1 AND status = 'failed'::row_status",
+        "SELECT COUNT(*) FROM job_rows WHERE job_id = $1
+           AND status IN ('failed'::row_status, 'blocked'::row_status)",
     )
     .bind(id)
     .fetch_one(&state.db)

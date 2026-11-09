@@ -15,6 +15,10 @@ pub enum ApiError {
     NotFound,
     #[error("forbidden")]
     Forbidden,
+    /// A policy refusal the caller can act on (e.g. editing a row of a
+    /// non-test execution); the reason is returned.
+    #[error("forbidden: {0}")]
+    ForbiddenBecause(String),
     #[error("license required: {0}")]
     LicenseRequired(String),
     #[error("unauthorized")]
@@ -25,6 +29,9 @@ pub enum ApiError {
     Conflict(String),
     #[error("validation failed: {0}")]
     ValidationFailed(String),
+    /// 422 with structured details (e.g. per-field errors) in `error.details`.
+    #[error("validation failed: {0}")]
+    ValidationDetails(String, serde_json::Value),
     #[error("database error")]
     Database(#[from] sqlx::Error),
     #[error("json error")]
@@ -41,11 +48,13 @@ impl ApiError {
     fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
-            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            ApiError::Forbidden | ApiError::ForbiddenBecause(_) => {
+                (StatusCode::FORBIDDEN, "forbidden")
+            }
             ApiError::LicenseRequired(_) => (StatusCode::PAYMENT_REQUIRED, "license_required"),
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
-            ApiError::ValidationFailed(_) => {
+            ApiError::ValidationFailed(_) | ApiError::ValidationDetails(..) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "validation_failed")
             }
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
@@ -73,10 +82,12 @@ impl IntoResponse for ApiError {
             }
             other => other.to_string(),
         };
-        (
-            status,
-            Json(json!({ "error": { "code": code, "message": message } })),
-        )
-            .into_response()
+        let body = match &self {
+            ApiError::ValidationDetails(_, details) => {
+                json!({ "error": { "code": code, "message": message, "details": details } })
+            }
+            _ => json!({ "error": { "code": code, "message": message } }),
+        };
+        (status, Json(body)).into_response()
     }
 }

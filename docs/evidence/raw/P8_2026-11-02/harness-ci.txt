@@ -1,0 +1,188 @@
+python3 tests/harness/harness.py run source-authz ordinary python-transforms forced-failure throttle-recovers ambiguous-idempotent ambiguous-lookup ambiguous-manual destination-auth retry-serialized ingest-failure terminated-workflow export-recovery
+==> source-authz: org B cannot start, sample or batch org A's source; path/url refs refused
+    [PASS] job: org A source_ref
+    [PASS] job: org A source_id
+    [PASS] job: local path
+    [PASS] job: metadata url
+    [PASS] job: JSON string
+    [PASS] sample: org A key
+    [PASS] sample: org A source_id
+    [PASS] batch: org A source_id
+    [PASS] watched connector over org A uploads
+    [PASS] no org B job row created
+    [PASS] no org B destination receipts
+    => PASSED (0.4s)
+==> ordinary: 40 customers, no faults: one receipt per record
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    => PASSED (2.3s)
+==> python-transforms: python preprocess and $py row subscripting produce expected payloads
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [PASS] python-transformed fields match independently computed values
+    => PASSED (13.2s)
+==> forced-failure: destination rejects row 0 and row 7: failed rows have no receipts
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    => PASSED (2.1s)
+==> throttle-recovers: 429 twice for one record, retried to exactly one receipt
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [PASS] destination saw [429, 429, 201] for A-CUS-0003 under one idempotency key
+    => PASSED (4.2s)
+==> ambiguous-idempotent: response lost after commit, verified dedup: re-sent once, one effect
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [PASS] destination saw [0, 200] for A-CUS-0005 under one idempotency key
+    => PASSED (2.3s)
+==> ambiguous-lookup: response lost after commit, lookup by business key: no re-send, one effect
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [PASS] the destination saw one create for A-CUS-0005 (the lookup supplied the receipt)
+    => PASSED (2.1s)
+==> ambiguous-manual: unknown outcomes without a policy are unresolved; only confirmed retries re-send
+    [PASS] every source record has a platform row
+    [PASS] no duplicate platform rows per source record
+    [PASS] platform row count equals source count
+    [PASS] dispositions match expectations and destination receipts
+    [PASS] no destination effect without a source record
+    [PASS] no effect written to another tenant
+    [PASS] job terminal status agrees with row outcomes
+    [PASS] job totals agree with persisted rows and source
+    [PASS] A-CUS-0005: sent once, effect kept, never re-sent
+    [PASS] A-CUS-0011: sent once and not re-sent
+    [PASS] retrying an unresolved row without confirm_not_applied is refused (409)
+    [PASS] a confirmed retry is accepted
+    [PASS] the confirmed retry workflow completed
+    [PASS] A-CUS-0011: confirmed retry sent it once more
+    [PASS] A-CUS-0011: exactly one effect
+    [PASS] A-CUS-0011: row succeeded after the confirmed retry
+    [PASS] job stays failed while a row is unresolved
+    [PASS] job totals count the remaining unresolved row
+    [PASS] A-CUS-0005: still exactly one effect
+    => PASSED (3.3s)
+==> destination-auth: secretRef: missing, other-org, rotated, revoked; values never in history/logs
+    [PASS] authorized: every source record has a platform row
+    [PASS] authorized: no duplicate platform rows per source record
+    [PASS] authorized: platform row count equals source count
+    [PASS] authorized: dispositions match expectations and destination receipts
+    [PASS] authorized: no destination effect without a source record
+    [PASS] authorized: no effect written to another tenant
+    [PASS] authorized: job terminal status agrees with row outcomes
+    [PASS] authorized: job totals agree with persisted rows and source
+    [PASS] missing secret: every source record has a platform row
+    [PASS] missing secret: no duplicate platform rows per source record
+    [PASS] missing secret: platform row count equals source count
+    [PASS] missing secret: dispositions match expectations and destination receipts
+    [PASS] missing secret: no destination effect without a source record
+    [PASS] missing secret: no effect written to another tenant
+    [PASS] missing secret: job terminal status agrees with row outcomes
+    [PASS] missing secret: job totals agree with persisted rows and source
+    [PASS] missing secret: nothing was sent to the destination
+    [PASS] other org's secret: every source record has a platform row
+    [PASS] other org's secret: no duplicate platform rows per source record
+    [PASS] other org's secret: platform row count equals source count
+    [PASS] other org's secret: dispositions match expectations and destination receipts
+    [PASS] other org's secret: no destination effect without a source record
+    [PASS] other org's secret: no effect written to another tenant
+    [PASS] other org's secret: job terminal status agrees with row outcomes
+    [PASS] other org's secret: job totals agree with persisted rows and source
+    [PASS] other org's secret: nothing was sent to the destination
+    [PASS] rotated (same template): every source record has a platform row
+    [PASS] rotated (same template): no duplicate platform rows per source record
+    [PASS] rotated (same template): platform row count equals source count
+    [PASS] rotated (same template): dispositions match expectations and destination receipts
+    [PASS] rotated (same template): no destination effect without a source record
+    [PASS] rotated (same template): no effect written to another tenant
+    [PASS] rotated (same template): job terminal status agrees with row outcomes
+    [PASS] rotated (same template): job totals agree with persisted rows and source
+    [PASS] revoked (same template): every source record has a platform row
+    [PASS] revoked (same template): no duplicate platform rows per source record
+    [PASS] revoked (same template): platform row count equals source count
+    [PASS] revoked (same template): dispositions match expectations and destination receipts
+    [PASS] revoked (same template): no destination effect without a source record
+    [PASS] revoked (same template): no effect written to another tenant
+    [PASS] revoked (same template): job terminal status agrees with row outcomes
+    [PASS] revoked (same template): job totals agree with persisted rows and source
+    [PASS] revoked (same template): nothing was sent to the destination
+    [PASS] missing secret: rows say the secret is unavailable
+    [PASS] other org's secret: rows say the secret is unavailable
+    [PASS] revoked (same template): rows say the secret is unavailable
+    [PASS] service logs were collected
+    [PASS] secret values absent from workflow history, job rows and service logs
+    => PASSED (6.4s)
+==> retry-serialized: retry refused while the job runs; concurrent retries start one workflow
+    [PASS] retry while the job is pending or running is refused (409)
+    [PASS] two concurrent retries: one accepted, one refused (409)
+    [PASS] the accepted retry completed
+    [PASS] exactly one retry workflow ran
+    [PASS] A-CUS-0000: still rejected, no effect
+    [PASS] A-CUS-0007: still rejected, no effect
+    => PASSED (2.2s)
+==> ingest-failure: source object missing at start: job fails with the cause, nothing sent
+    [PASS] job failed
+    [PASS] the job records the ingest failure
+    [PASS] nothing was sent to the destination
+    [PASS] job totals agree with persisted rows
+    => PASSED (3.5s)
+==> terminated-workflow: workflow terminated mid-row: reconciler marks the job failed
+    [PASS] job failed
+    [PASS] the job says its workflow was terminated
+    [PASS] repaired by the reconciler within 90s
+    [PASS] the reconciler logged the repair
+    [PASS] job totals agree with persisted rows
+    [PASS] A-CUS-0003: no effect
+    [PASS] no destination effects after termination
+    => PASSED (25.8s)
+==> export-recovery: results upload fails: outcome stands; export-only retry makes zero writes
+    [PASS] migration succeeded despite the export failure
+    [PASS] export failure is visible on the job
+    [PASS] results still download (from the database)
+    [PASS] export retry accepted (202)
+    [PASS] the export workflow completed
+    [PASS] export retry succeeded
+    [PASS] job outcome unchanged
+    [PASS] results file covers every row
+    [PASS] results download from the exported file
+    [PASS] export retry made zero destination calls
+    [PASS] destination effects unchanged
+    [PASS] one export workflow ran
+    => PASSED (19.0s)
+
+13/13 scenarios passed; evidence in tests/harness/out/

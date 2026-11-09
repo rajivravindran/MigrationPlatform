@@ -35,10 +35,13 @@ Guard policy
 from __future__ import annotations
 
 import datetime
+import decimal
 import json
+import math
 import operator
 import re
 import resource
+import string
 import sys
 import types
 from typing import Any
@@ -96,6 +99,12 @@ def guarded_inplacevar(op: str, target: Any, operand: Any) -> Any:
     return func(target, operand)
 
 
+def guarded_apply(func: Any, *args: Any, **kwargs: Any) -> Any:
+    """Calls with ``*args``/``**kwargs`` (library steps pass their settings
+    this way). The callee is already a guarded value; arguments are data."""
+    return func(*args, **kwargs)
+
+
 def _namespace(module: types.ModuleType, names: tuple[str, ...]) -> types.SimpleNamespace:
     return types.SimpleNamespace(**{name: getattr(module, name) for name in names})
 
@@ -113,6 +122,50 @@ RE_NAMESPACE = _namespace(
 DATETIME_NAMESPACE = _namespace(
     datetime, ("date", "datetime", "time", "timedelta", "timezone", "MINYEAR", "MAXYEAR")
 )
+MATH_NAMESPACE = _namespace(
+    math, tuple(n for n in dir(math) if not n.startswith("_"))
+)
+DECIMAL_NAMESPACE = _namespace(
+    decimal,
+    (
+        "Decimal", "InvalidOperation", "DivisionByZero",
+        "ROUND_05UP", "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR", "ROUND_HALF_DOWN",
+        "ROUND_HALF_EVEN", "ROUND_HALF_UP", "ROUND_UP",
+    ),
+)
+JSON_NAMESPACE = _namespace(json, ("dumps", "loads", "JSONDecodeError"))
+# No Formatter/Template: format strings would bypass the attribute guard.
+STRING_NAMESPACE = _namespace(
+    string,
+    (
+        "ascii_letters", "ascii_lowercase", "ascii_uppercase", "capwords", "digits",
+        "hexdigits", "octdigits", "printable", "punctuation", "whitespace",
+    ),
+)
+
+# Modules a snippet or library module may import. Importing one yields the
+# curated namespace above, never the real module; anything else raises
+# ImportError. Keep in step with ``migration_worker.library.ALLOWED_IMPORTS``.
+IMPORTABLE = {
+    "re": RE_NAMESPACE,
+    "datetime": DATETIME_NAMESPACE,
+    "math": MATH_NAMESPACE,
+    "decimal": DECIMAL_NAMESPACE,
+    "json": JSON_NAMESPACE,
+    "string": STRING_NAMESPACE,
+}
+
+
+def guarded_import(
+    name: str,
+    globals: Any = None,  # noqa: A002 - mirrors the __import__ signature
+    locals: Any = None,  # noqa: A002
+    fromlist: Any = (),
+    level: int = 0,
+) -> types.SimpleNamespace:
+    if level != 0 or name not in IMPORTABLE:
+        raise ImportError(f"import of {name!r} is not allowed")
+    return IMPORTABLE[name]
 
 _REMOVED_BUILTINS = ("__build_class__", "_getattr_", "setattr", "delattr")
 _ADDED_BUILTINS = {
@@ -130,6 +183,7 @@ _ADDED_BUILTINS = {
 BUILTINS = {
     **{k: v for k, v in safe_builtins.items() if k not in _REMOVED_BUILTINS},
     **_ADDED_BUILTINS,
+    "__import__": guarded_import,
 }
 
 
@@ -143,13 +197,20 @@ def build_globals() -> dict[str, Any]:
         "_unpack_sequence_": guarded_unpack_sequence,
         "_write_": full_write_guard,
         "_inplacevar_": guarded_inplacevar,
+        "_apply_": guarded_apply,
         "re": RE_NAMESPACE,
         "datetime": DATETIME_NAMESPACE,
     }
 
 
-def execute(code: str, value: Any, row: dict[str, Any]) -> dict[str, Any]:
-    """Compile and run ``code`` under the guard policy; never raises."""
+def execute(
+    code: str, value: Any, row: dict[str, Any], params: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Compile and run ``code`` under the guard policy; never raises.
+
+    ``params`` are the settings of a library step, passed to the function as
+    keyword arguments through the ``mp_step_args`` name.
+    """
     try:
         compiled = compile_restricted_exec(code)
         if compiled.errors:
@@ -157,7 +218,7 @@ def execute(code: str, value: Any, row: dict[str, Any]) -> dict[str, Any]:
         # A single namespace keeps snippet-level names visible inside
         # generator expressions and lambdas.
         env = build_globals()
-        env.update({"value": value, "row": row, "result": None})
+        env.update({"value": value, "row": row, "result": None, "mp_step_args": params or {}})
         exec(compiled.code, env)  # noqa: S102
         return {"ok": True, "value": env.get("result")}
     except BaseException as exc:  # noqa: BLE001 - every failure is reported to the parent
@@ -188,7 +249,7 @@ def apply_limits(limits: dict[str, int]) -> None:
 def main() -> int:
     request = json.loads(sys.stdin.buffer.read())
     apply_limits(request["limits"])
-    response = execute(request["code"], request["value"], request["row"])
+    response = execute(request["code"], request["value"], request["row"], request.get("params"))
     sys.stdout.buffer.write(encode_response(response))
     sys.stdout.buffer.flush()
     return 0

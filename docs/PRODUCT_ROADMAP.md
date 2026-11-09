@@ -1,5 +1,7 @@
 # MigrationPlatform — executable product roadmap
 
+> Product direction update — 17 October 2026: [Product vision and delivery plan](PRODUCT_VISION_AND_DELIVERY_PLAN.md) records the expanded, user-confirmed scope: all existing features, role-specific workspaces, campaign/environment/version-scoped dependencies, separate installations promoted through GitHub, and scalable million-row processing. Use its delivery sequence for current planning. Retain the engineering requirements and historical evidence below; later principal and architecture reviews reopen relevant integrity guarantees, so historical M0 closure is not current production approval.
+
 Date: 3 October 2026. Owner: Rajiv Ravindran. Implementation owners: unassigned.
 Planning baseline: local `2395f5d`; underlying reviewed application commit `18160097d3e95994bf8018838c9b43b719bcac49`.
 M0 closed locally on `965c01d` (2026-10-10). Evidence: [docs/evidence/R07_INTEGRITY.md](evidence/R07_INTEGRITY.md).
@@ -71,12 +73,12 @@ M0 statuses below are from the local integrated commit `965c01d`. Later tasks st
 | R06 | CI release gate and truthful capability docs | R01–R05 | verified locally (`965c01d`); GitHub run of this SHA is unimplemented |
 | R07 | Integrated integrity acceptance | R00–R06 | verified locally ([R07](evidence/R07_INTEGRITY.md)); not published |
 | R08 | Immutable migration plan and run manifest | R07 | ready |
-| R09 | Preflight and rehearsal | R08 | blocked |
-| R10 | Persistent business-key relationships | R08, R04 | blocked |
-| R11 | Business reconciliation and evidence bundle | R09, R10 | blocked |
-| R12 | Exception queue and audited correction | R11 | blocked |
+| R09 | Preflight and rehearsal | R08 | partial: preview, fixtures and full-source preflight implemented-unverified (P2 slice); sandbox rehearsal not started |
+| R10 | Persistent business-key relationships | R08, R04 | implemented-unverified ([ADR 0009](adr/0009-business-key-relationships.md), [evidence](evidence/R10_RELATIONSHIPS.md)); no live-stack run |
+| R11 | Business reconciliation and evidence bundle | R09, R10 | implemented-unverified (first P6 slice; ADR 0006; parent-link checks from R10, ADR 0009). No field-level masking yet; no live-stack run |
+| R12 | Exception queue and audited correction | R11 | implemented-unverified (queue, assign, audited resolve/reopen; ADR 0006; blocked records with the parent reason from R10). Source override and correction are UX-04, not in this slice |
 | R13 | Cutover approval and execution controls | R11, R12 | blocked |
-| R14 | Failure and unresolved-outcome notifications | R05, R12 | blocked |
+| R14 | Failure and unresolved-outcome notifications | R05, R12 | implemented-unverified (P7, [evidence](evidence/P7_NOTIFICATIONS_THROUGHPUT.md)); reconciliation-failed events wait on R11 |
 | R15 | Bounded throughput and measured recovery | R07; final regression after R13 | blocked |
 | R16 | Installation, retention and restore readiness | R11, R14, R15 | blocked |
 | R17 | Reusable billing-migration reference pack | R09–R16 | blocked |
@@ -159,6 +161,8 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Deliver:** Extend the existing dry-run path. Validate required fields, types, duplicate/missing business keys, references, payload schemas and configured destination limits. Distinguish sample validation, whole-source validation and rehearsal against a sandbox destination. Dependent response values require declared fixtures or sandbox execution, not invented IDs.
 **Acceptance:** Preflight issues no destination writes; reports scanned coverage and unvalidated checks. Invalid records have actionable locations. A changed plan invalidates prior validation. Sandbox rehearsal is visibly distinct from production execution. Never label a sampled pass as whole-file validation.
 
+**Progress (P2 slice, implemented-unverified):** `POST /dry-run` renders samples through `PreviewWorkflow` (real preprocessing, rendering and `$py` on the transform worker; fixture responses or labelled placeholders for `$fromResponse`); fixtures are saved per template key with expected payloads (`template_fixtures`); `POST /preflight` runs `PreflightWorkflow` over the whole file (parse errors with record/line, columns, required, types, Python/mapping errors, coverage and unvalidated checks) into `preflight_runs`. Unit/route tests only; not exercised on the integrated stack. Not done: duplicate/missing business keys, references, payload schemas, destination limits, sandbox rehearsal, and invalidating a preflight when job start uses a different template version (preflight is bound to a version row but job start does not yet consult it). See [`sampling.md`](sampling.md#preview-dry-run).
+
 ### R10 — Preserve relationships across records and stages
 
 **Outcome:** Subscriptions and invoices reference the correct migrated customer.
@@ -166,12 +170,15 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Deliver:** Design an organization/run-scoped mapping from entity type + source business key to confirmed destination ID/receipt. Add or extend a validated lookup expression. Reuse existing `$fromResponse` for same-row chains; do not mistake that for durable cross-row relationships. Define stage dependencies and unresolved-parent behaviour.
 **Acceptance:** Input reordering and restart preserve relationships. Duplicate business keys fail deterministically or follow an explicit approved rule. A child cannot write with an absent, failed or unresolved parent. Tenant/run lookups cannot cross boundaries. No N+1 unbounded scans; benchmark representative lookup volume.
 
+**Status (2 Nov 2026): implemented-unverified; no live-stack run.** [ADR 0009](adr/0009-business-key-relationships.md), migrations `0032` and `0036`, [evidence](evidence/R10_RELATIONSHIPS.md). Done: organization- and campaign-scoped business-key map (entity + source business key → confirmed destination id and receipt), confirmed only in the operation ledger's receipt transaction; `identity` declaration with a duplicate policy (`fail` default, `first_wins`, `latest_wins`) applied when the identity call is claimed; validated `$lookup` expression (body, pipeline input, path/query/header, delivery lookup, verify/compare); parents batched per chunk or ingest batch (one statement per 5,000 references); a child with an absent, failed, unresolved or pending parent is `blocked` (nothing sent, reason recorded, swept at the end of the run, retried by retry-all and Exceptions); links recorded per record; designer field input and record-identity settings. Tested: Go unit/workflow tests, Go Postgres integration (ledger confirmation, duplicate policies and race, tenant and campaign isolation, reordering and restart, reconciliation links, throughput), API route tests, rule-schema, transform-worker, web lint/build/unit. Open: live-stack run with a real destination; preflight detection of duplicate or missing keys in a file (R09); per-campaign retention of the map (R16); the end-of-run sweep is bounded (2 × 250 rows), the rest waits for retry-all.
+
 ### R11 — Reconcile business outcomes and export evidence
 
 **Outcome:** An analyst can establish what actually migrated.
 **Inspect:** `apps/orchestrator-go/internal/export/project.go`, `internal/activities/export.go`, Rust job routes, job/batch UI, existing BL-001 projection.
 **Deliver:** Extend current export into a versioned evidence bundle: run manifest, source inventory, record dispositions, destination receipts, relationship checks, errors, unresolved operations and field-level reconciliation results. Support a destination read-back adapter for the reference fixture; label receipt-only checks as such. Include checksums and generation time without claiming a cryptographic signature unless implemented.
 **Acceptance:** Equal counts with missing/duplicated IDs fail reconciliation. Expected-versus-actual IDs, parent links and selected values are compared. Evidence generation is repeatable and never mutates the destination. Unauthorized download is rejected; sensitive fields follow configured masking/retention. Every source record has one current disposition and an append-only attempt history. Unresolved records prevent a clean sign-off.
+**Status (22 Oct 2026): implemented-unverified, first slice.** [ADR 0006](adr/0006-reconciliation-and-exceptions.md), migration `0016`. Done: per-job reconciliation runs with a revision, fenced by the job's outcome revision; one verdict per admitted row (matched/missing/mismatched/unverifiable) with its basis (receipt/readback/outcome); duplicate destination ids fail; optional template-declared read-only verification pass (GET/HEAD, rate limited); sealed, repeatable CSV/JSON evidence with SHA-256 checksums; unauthorized download rejected; unresolved rows block a clean verdict. Tested: Go unit/workflow tests, Go Postgres integration (counting, duplicates, fence), API route tests on Postgres. Parent-link checks added with R10 (2 Nov 2026, ADR 0009): a record whose recorded parent link no longer matches the confirmed parent is `mismatched` with basis `relationship`, and `verify.compare` may expect a `$lookup`. Open: no masking/retention of evidence fields; attempt history is counted, not stored per attempt; bundles are built in memory (not yet streamed or stored in object storage); no live-stack or real-destination run.
 
 ### R12 — Exception queue and safe correction
 
@@ -179,6 +186,7 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Inspect:** Existing row retry API/workflow, `apps/web/app/jobs/[id]/page.tsx`, audit code, BL-004.
 **Deliver:** Filter failed, blocked and unresolved records. Permit validated source overrides for definitively rejected operations, with actor, reason, before/after redacted diff and new attempt identity. Preserve original input and history. Route ambiguous external effects through reconciliation before permitting replay.
 **Acceptance:** Correction affects only selected intent. Successful parent effects are not repeated unintentionally; dependent payloads are reevaluated under explicit rules. Two operators cannot overwrite each other's resolution. Viewers cannot mutate. No editing saved response history or automatic reissue of an unresolved create. Test stale UI actions and overlapping retry-all.
+**Status (22 Oct 2026): implemented-unverified, queue slice.** [ADR 0006](adr/0006-reconciliation-and-exceptions.md). Done: `/exceptions` across jobs (failed, unresolved, and current-reconciliation missing/mismatched/unverifiable) with filters; assign; resolve and reopen with a required reason, audited in the same transaction; optimistic versions so two operators cannot overwrite each other (`409`); viewers cannot mutate; a resolution reopens on a new attempt; resolving never retries or confirms an unknown outcome; Exceptions page linking to the row inspector. Blocked records added with R10 (2 Nov 2026): kind `blocked` with the parent reason, grouped as *Waiting for a parent record*, retryable singly, in bulk and by retry-all. Open: validated source overrides and correction with new attempt identity (UX-04, separate work); stale-UI and overlapping retry-all tests in the browser.
 
 ### R13 — Cutover approval and controls
 
@@ -203,6 +211,7 @@ R00 fixture preparation, R02, documentation corrections, and owner-led discovery
 **Deliver:** Format-aware resumable reading or immutable chunks; stable partitions; bounded row concurrency; explicit per-row ordering and destination limits; fair admission across jobs. Honor 429/Retry-After where applicable. Keep retry storms and Temporal history/payload sizes bounded.
 **Acceptance:** Run repeatable 1k/10k/100k synthetic cases, plus two continuation boundaries using a test-configurable threshold. Record record width, steps, destination latency, concurrency, hardware, memory, source bytes parsed, history size, reconciliation and recovery time. Tenfold input growth must not require repeated quadratic prefix parsing. Larger volume claims need separate measurements. Run integrity regressions after introducing concurrency.
 **Success measure:** Reconciled records per second and time to recover, never just API request acceptance rate. No unmeasured production SLA.
+**Status (2026-10-22): first slice implemented-unverified** — coordinated per-account destination quota with fairness, 429/Retry-After backoff and a recorded Redis fallback; bounded parallelism for templates that declare independent rows; committed-rows vs API-attempt metrics. See [P5 evidence](evidence/P5_QUOTA_ROW_PARALLELISM.md). Format-aware resume/immutable chunks, the 1k/10k/100k/1M measurements, multi-pod worker loss and throughput under a fixed quota remain open.
 
 ### R16 — Operable self-hosted installation
 

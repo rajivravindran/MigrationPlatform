@@ -26,6 +26,12 @@ services:
   # ---------- Data plane ----------
   postgres:
     image: postgres:16
+    # One Postgres serves the platform and Temporal. Each orchestrator
+    # replica opens up to DB_MAX_CONNECTIONS (32) connections, the API 16,
+    # Temporal about 45: the default limit of 100 was exhausted at two
+    # orchestrator replicas (DEF-029). 300 leaves room for --scale
+    # orchestrator=4 and the tests.
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -267,7 +273,7 @@ services:
       ACTIVITY_CONCURRENCY: "64"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       MASTER_KEY: "dev-master-key-change-me-000000000000000000000000"
-      METRICS_BIND: 0.0.0.0:9464
+      METRICS_ADDR: ":9464"
       BRIDGE_ADDR: ":7070"
       BRIDGE_TOKEN: "dev-bridge-token-change-me"
       API_INTERNAL_URL: http://api:8080
@@ -277,7 +283,11 @@ services:
       MINIO_BUCKET: migration
       # Dev only: compose-network destinations resolve to private IPs.
       ALLOW_PRIVATE_DESTINATIONS: "true"
-    ports: ["9465:9464"]
+    # A host port range, not one port, so `docker compose up -d --scale
+    # orchestrator=N` can start more replicas (DEF-025): each replica's
+    # metrics get the next free port from 9470 (`docker compose ps` shows
+    # which). Prometheus scrapes orchestrator:9464 on the compose network.
+    ports: ["9470-9479:9464"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       temporal: { condition: service_healthy }
@@ -291,7 +301,7 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_NAMESPACE: default
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      METRICS_ADDR: ":9464"
+      METRICS_PORT: "9464"
     ports: ["9466:9464"]
     depends_on:
       temporal: { condition: service_healthy }
@@ -305,5 +315,23 @@ services:
       NEXT_PUBLIC_API_URL: http://localhost:8080
       API_INTERNAL_URL: http://api:8080
     ports: ["3000:3000"]
+    depends_on: [api]
+    networks: [migration]
+
+  # Optional MCP server for agents (BL-009, docs/agents.md). Opt in with
+  #   docker compose -f infra/docker-compose.yml --profile mcp up -d mcp
+  # Callers send their own service-account key (Authorization: Bearer mpk_...);
+  # set MIGRATION_API_KEY + MIGRATION_MCP_HTTP_TOKEN to share one key instead.
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: ..
+      dockerfile: apps/mcp-server/Dockerfile
+    environment:
+      MIGRATION_API_URL: http://api:8080
+      MIGRATION_API_KEY: "${MIGRATION_API_KEY:-}"
+      MIGRATION_MCP_HTTP_TOKEN: "${MIGRATION_MCP_HTTP_TOKEN:-}"
+      MIGRATION_MCP_ALLOW_LIVE: "${MIGRATION_MCP_ALLOW_LIVE:-true}"
+    ports: ["127.0.0.1:8765:8765"]
     depends_on: [api]
     networks: [migration]

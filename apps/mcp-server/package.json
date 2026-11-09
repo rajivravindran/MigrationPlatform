@@ -1,0 +1,29 @@
+{
+  "name": "migration-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Model Context Protocol server for the Migration Platform API (BL-009): stdio and streamable HTTP, authenticated with a service-account API key.",
+  "type": "module",
+  "bin": {
+    "migration-mcp": "dist/apps/mcp-server/src/index.js"
+  },
+  "engines": {
+    "node": ">=20.10"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/apps/mcp-server/test/schemas.test.js dist/apps/mcp-server/test/integration.test.js",
+    "start": "node dist/apps/mcp-server/src/index.js",
+    "start:http": "node dist/apps/mcp-server/src/index.js --transport http"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "8.17.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "^5.7.3"
+  }
+}

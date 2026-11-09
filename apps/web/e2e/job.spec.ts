@@ -21,19 +21,27 @@ test.describe("job lifecycle", () => {
     await page.getByRole("button", { name: /sign in/i }).click();
     await page.waitForURL((url) => !url.pathname.startsWith("/login"));
 
-    await page.goto("/jobs/new");
-    const tplSelect = page.locator("select").first();
+    // Jobs → Upload a file: the template is matched from the file's columns
+    // and can be changed in the dialog (DEF-001, WS2).
+    await page.goto("/jobs");
+    await page.getByTestId("upload-a-file").click();
+    await page.getByTestId("upload-input").setInputFiles(csv);
+    const tplSelect = page.getByLabel("Template for this file");
+    await expect(tplSelect).toBeVisible({ timeout: 30_000 });
     await tplSelect.selectOption(String(seed.templateId));
-
-    await page.locator('input[type="file"]').setInputFiles(csv);
-    await page.getByRole("button", { name: /start job/i }).click();
+    await page.getByRole("radio", { name: /full run/i }).click();
+    await page.getByTestId("start-job").click();
 
     await page.waitForURL(/\/jobs\/\d+/);
-    await expect(page.getByText(/processed/i)).toBeVisible();
+    // Live progress band: x of y, rate and ETA (DEF-008).
+    await expect(page.getByTestId("job-progress")).toBeVisible();
+    await expect(page.getByTestId("job-eta")).toBeVisible();
 
+    // The chip shows operator wording (Reconciled / Needs attention / Cancelled);
+    // the raw job status is on data-status.
     await expect
       .poll(
-        async () => (await page.getByTestId("job-status").textContent())?.trim().toLowerCase(),
+        async () => (await page.getByTestId("job-status").getAttribute("data-status"))?.trim().toLowerCase(),
         { timeout: 60_000, intervals: [1000, 2000, 5000] }
       )
       .toMatch(/succeeded|failed|cancelled/);

@@ -74,6 +74,8 @@ async fn create_connector(
         claims.org,
         &allowed_buckets,
     )?;
+    // Intake priority settings (BL-007): `priority`, `priority_rules`.
+    crate::priority::validate_connector_config(connector_kind, &req.config_json)?;
 
     let mut tx = state.db.begin().await?;
     let secret_id: Option<i64> = if let Some(secret) = req.secret {

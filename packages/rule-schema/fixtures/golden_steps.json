@@ -30,7 +30,8 @@
         "method": "POST",
         "url": "https://api.example.com/v1/contacts",
         "auth": {"type": "bearer", "secretRef": "crm_token"},
-        "idempotencyHeader": "Idempotency-Key"
+        "idempotencyHeader": "Idempotency-Key",
+        "quota": {"key": "crm-prod", "requestsPerSecond": 12.5, "burst": 25}
       }
     },
     {
@@ -55,5 +56,22 @@
     }
   ],
   "retry": {"maxAttempts": 5, "backoff": "exponential", "initialIntervalMs": 100},
-  "concurrency": 16
+  "concurrency": 16,
+  "execution": {"rows": "independent", "maxParallelRows": 8},
+  "reconciliation": {
+    "step": "createContact",
+    "idPath": "$.data.id",
+    "verify": {
+      "method": "GET",
+      "url": "https://api.example.com/v1/contacts/{contactId}",
+      "pathParams": {
+        "contactId": {"$fromResponse": "createContact", "path": "$.data.id"}
+      },
+      "foundPath": "$.data.id",
+      "compare": [
+        {"path": "$.data.email", "expect": {"$from": "email"}}
+      ],
+      "ratePerSecond": 2.5
+    }
+  }
 }

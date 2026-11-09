@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -77,17 +79,56 @@ func main() {
 	}
 	defer c.Close()
 
-	deps := activities.Deps{
-		DB:               pg,
-		Redis:            rds,
-		HTTP:             security.NewEgressHTTPClient(30*time.Second, cfg.AllowPrivateDestinations),
-		LicenseHTTP:      &http.Client{Timeout: 10 * time.Second},
-		SecretsMasterKey: cfg.SecretsMasterKey,
-		RateLimiter:      security.NewHostLimiter(cfg.DestinationRPS, cfg.DestinationBurst),
-		MaxResponseBytes: cfg.MaxResponseBytes,
-		LicenseCheckURL:  cfg.APIInternalURL + "/internal/license/authorize",
-		BridgeToken:      cfg.BridgeToken,
+	destQuota, closeQuota, err := newDestinationQuota(logger)
+	if err != nil {
+		logger.Error("destination quota config invalid", "err", err)
+		os.Exit(1)
 	}
+	defer closeQuota()
+
+	// The interim per-process share of DESTINATION_RPS (A6) applies only
+	// when the coordinated quota is off. With the quota on, its fallback
+	// enforces the same rate / DESTINATION_RATE_WORKERS share per process
+	// during a Redis outage, and dividing again here would cap every worker
+	// at a fraction of the destination budget.
+	var hostLimiter *security.HostLimiter
+	if destQuota == nil {
+		shareRPS, shareBurst := cfg.WorkerRateShare()
+		hostLimiter = security.NewHostLimiter(shareRPS, shareBurst)
+		if cfg.DestinationRPS > 0 {
+			logger.Info("destination rate budget per host",
+				"deploymentRPS", cfg.DestinationRPS, "deploymentBurst", cfg.DestinationBurst,
+				"rateWorkers", cfg.DestinationRateWorkers, "thisWorkerRPS", shareRPS, "thisWorkerBurst", shareBurst,
+				"note", "per-process limiter; aggregate holds only while at most rateWorkers orchestrator processes run")
+		}
+	}
+	deps := activities.Deps{
+		Quota:                destQuota,
+		DB:                   pg,
+		Redis:                rds,
+		HTTP:                 security.NewEgressHTTPClient(30*time.Second, cfg.AllowPrivateDestinations),
+		LicenseHTTP:          &http.Client{Timeout: 10 * time.Second},
+		SecretsMasterKey:     cfg.SecretsMasterKey,
+		SecretsMasterKeyPrev: cfg.SecretsMasterKeyPrev,
+		RateLimiter:          hostLimiter,
+		MaxResponseBytes:     cfg.MaxResponseBytes,
+		LicenseCheckURL:      cfg.APIInternalURL + "/internal/license/authorize",
+		BridgeToken:          cfg.BridgeToken,
+		ChunkRowSlots:        cfg.RowChunkRowSlots,
+
+		AllowPrivateDestinations: cfg.AllowPrivateDestinations,
+		Admission: &activities.AdmissionConfig{
+			MaxRunning: cfg.AdmissionMaxRunning, FairShareEvery: cfg.AdmissionFairShareEvery,
+			PollInterval: cfg.AdmissionPollInterval,
+		},
+	}
+	logger.Info("intake admission", "maxRunning", cfg.AdmissionMaxRunning, "fairShareEvery", cfg.AdmissionFairShareEvery,
+		"pollInterval", cfg.AdmissionPollInterval, "note", "maxRunning 0 admits every job at once")
+	if cfg.RowChunks {
+		deps.Chunking = &activities.RowChunking{Enabled: true, MaxActiveChunks: cfg.RowChunksMaxActive}
+	}
+	logger.Info("row chunks", "enabled", cfg.RowChunks, "maxActiveChunks", cfg.RowChunksMaxActive,
+		"chunksPerWorker", cfg.RowChunksPerWorker, "rowSlots", cfg.RowChunkRowSlots)
 	acts := activities.NewActivities(deps)
 	if cfg.AllowPrivateDestinations {
 		logger.Warn("ALLOW_PRIVATE_DESTINATIONS is enabled; SSRF egress guard is OFF (dev only)")
@@ -96,6 +137,11 @@ func main() {
 	w := worker.New(c, taskQueueMigration, worker.Options{
 		MaxConcurrentActivityExecutionSize: cfg.ActivityConcurrency,
 		WorkerStopTimeout:                  30 * time.Second,
+		// Activities always go through the shared task queue, so a job's
+		// row chunks are picked up by every worker, not handed back to the
+		// worker that holds the workflow (eager dispatch, when a server
+		// enables it). DEF-012.
+		DisableEagerActivities: true,
 	})
 
 	w.RegisterWorkflow(workflows.MigrationWorkflow)
@@ -105,6 +151,14 @@ func main() {
 	w.RegisterWorkflow(workflows.WatchPrefixWorkflow)
 	w.RegisterWorkflow(workflows.BatchWorkflow)
 	w.RegisterWorkflow(workflows.ExportResultsWorkflow)
+	w.RegisterWorkflow(workflows.ReconcileJobWorkflow)
+	w.RegisterWorkflow(workflows.PlanRunWorkflow)
+	w.RegisterWorkflow(workflows.PlanArchiveWorkflow)
+	w.RegisterWorkflow(workflows.PreviewWorkflow)
+	w.RegisterWorkflow(workflows.PreflightWorkflow)
+	w.RegisterWorkflow(workflows.LoadPythonModulesWorkflow)
+	w.RegisterWorkflow(workflows.InspectPythonModuleWorkflow)
+	w.RegisterActivityWithOptions(acts.LoadPythonModules, activities.RegisterOptions("LoadPythonModules"))
 
 	w.RegisterActivityWithOptions(acts.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
 	w.RegisterActivityWithOptions(acts.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -116,6 +170,8 @@ func main() {
 	w.RegisterActivityWithOptions(acts.StageSftpObject, activities.RegisterOptions("StageSftpObject"))
 	w.RegisterActivityWithOptions(acts.AdvanceConnectorCursor, activities.RegisterOptions("AdvanceConnectorCursor"))
 	w.RegisterActivityWithOptions(acts.StartWatchObjectJob, activities.RegisterOptions("StartWatchObjectJob"))
+	w.RegisterActivityWithOptions(acts.LoadIntakePolicy, activities.RegisterOptions("LoadIntakePolicy"))
+	w.RegisterActivityWithOptions(acts.AdmitJob, activities.RegisterOptions("AdmitJob"))
 	w.RegisterActivityWithOptions(acts.MarkJobRunning, activities.RegisterOptions("MarkJobRunning"))
 	w.RegisterActivityWithOptions(acts.StartBatch, activities.RegisterOptions("StartBatch"))
 	w.RegisterActivityWithOptions(acts.MarkBatchRunning, activities.RegisterOptions("MarkBatchRunning"))
@@ -130,17 +186,48 @@ func main() {
 	w.RegisterActivityWithOptions(acts.PersistStepOutcome, activities.RegisterOptions("PersistStepOutcome"))
 	w.RegisterActivityWithOptions(acts.LoadRowState, activities.RegisterOptions("LoadRowState"))
 	w.RegisterActivityWithOptions(acts.ListFailedRows, activities.RegisterOptions("ListFailedRows"))
+	// Business-key relationships (R10, ADR 0009).
+	w.RegisterActivityWithOptions(acts.ResolveLookups, activities.RegisterOptions("ResolveLookups"))
+	w.RegisterActivityWithOptions(acts.ListResolvableBlockedRows, activities.RegisterOptions("ListResolvableBlockedRows"))
 	w.RegisterActivityWithOptions(acts.PublishProgress, activities.RegisterOptions("PublishProgress"))
 	w.RegisterActivityWithOptions(acts.FinalizeJob, activities.RegisterOptions("FinalizeJob"))
 	w.RegisterActivityWithOptions(acts.ExportJobResults, activities.RegisterOptions("ExportJobResults"))
 	w.RegisterActivityWithOptions(acts.RecordExportStarted, activities.RegisterOptions("RecordExportStarted"))
 	w.RegisterActivityWithOptions(acts.RecordExportFailure, activities.RegisterOptions("RecordExportFailure"))
+	for name, fn := range map[string]any{
+		"CheckPlanRunGate":     acts.CheckPlanRunGate,
+		"StartPlanRunJob":      acts.StartPlanRunJob,
+		"FinalizePlanRun":      acts.FinalizePlanRun,
+		"CancelPlanRun":        acts.CancelPlanRun,
+		"StagePlanArchive":     acts.StagePlanArchive,
+		"CreatePlanIntakeRuns": acts.CreatePlanIntakeRuns,
+		"FailPlanIntake":       acts.FailPlanIntake,
+		"CreatePlanIntake":     acts.CreatePlanIntake,
+		"RoutePlanFile":        acts.RoutePlanFile,
+		// Cross-package prerequisites (P4, ADR 0008).
+		"ClaimStagePrerequisites": acts.ClaimStagePrerequisites,
+		// Reconciliation (R11, ADR 0006).
+		"StartReconciliation":    acts.StartReconciliation,
+		"ReconcilePage":          acts.ReconcilePage,
+		"FinalizeReconciliation": acts.FinalizeReconciliation,
+		"FailReconciliation":     acts.FailReconciliation,
+	} {
+		w.RegisterActivityWithOptions(fn, activities.RegisterOptions(name))
+	}
+	w.RegisterActivityWithOptions(acts.PreflightScan, activities.RegisterOptions("PreflightScan"))
+	w.RegisterActivityWithOptions(acts.RecordPreflight, activities.RegisterOptions("RecordPreflight"))
 
 	// Internal Temporal bridge for the Rust API (start/signal/cancel/schedules).
 	bridgeSrv := &http.Server{
 		Addr: cfg.BridgeAddr,
 		Handler: bridge.NewServer(c, cfg.BridgeToken, logger, func(ctx context.Context, orgID, connectorID int64) error {
 			return acts.TestSFTPConnector(ctx, orgID, connectorID)
+		}).WithDestinationTest(func(ctx context.Context, orgID int64, raw json.RawMessage) (any, error) {
+			var probe activities.DestinationProbe
+			if err := json.Unmarshal(raw, &probe); err != nil {
+				return nil, fmt.Errorf("destination: %w", err)
+			}
+			return acts.TestDestination(ctx, orgID, probe)
 		}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -161,16 +248,34 @@ func main() {
 	}
 	go reconciler.Run(ctx)
 
+	// Row chunks run on their own task queue with their own slots, so a
+	// job's chunks spread over every replica and never crowd out the
+	// control-plane activities above (DEF-012). The queue is polled even
+	// with ROW_CHUNKS=off: runs started while chunks were on finish the
+	// way they started.
+	wc := worker.New(c, activities.TaskQueueRowChunks, worker.Options{
+		MaxConcurrentActivityExecutionSize: cfg.RowChunksPerWorker,
+		WorkerStopTimeout:                  30 * time.Second,
+		DisableWorkflowWorker:              true,
+	})
+	wc.RegisterActivityWithOptions(acts.ProcessRowChunk, activities.RegisterOptions("ProcessRowChunk"))
+	if err := wc.Start(); err != nil {
+		logger.Error("row chunk worker failed to start", "err", err)
+		os.Exit(1)
+	}
+
 	go func() {
 		<-ctx.Done()
 		logger.Info("shutdown signal received; stopping worker")
 		w.Stop()
 	}()
 
-	logger.Info("worker starting", "taskQueue", taskQueueMigration)
+	logger.Info("worker starting", "taskQueue", taskQueueMigration, "chunkTaskQueue", activities.TaskQueueRowChunks)
 	if err := w.Run(worker.InterruptCh()); err != nil && !errors.Is(err, context.Canceled) {
+		wc.Stop()
 		logger.Error("worker exited with error", "err", err)
 		os.Exit(1)
 	}
+	wc.Stop()
 	logger.Info("worker stopped cleanly")
 }

@@ -1,0 +1,9 @@
+jobs 196
+job_rows 133120
+templates 142
+audit 1049
+recon_runs 15
+schedules 1
+schedules_enabled 1
+batches 26
+max_job 196

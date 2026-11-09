@@ -110,3 +110,7 @@ Thumbs.db
 
 # Integrity harness evidence output
 tests/harness/out/
+
+# Playwright output (local e2e runs)
+apps/web/test-results/
+apps/web/playwright-report/

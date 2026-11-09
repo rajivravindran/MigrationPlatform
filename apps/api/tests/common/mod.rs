@@ -1,12 +1,15 @@
 //! Route-level test harness: the real router, real Postgres
-//! (testcontainers), and wiremock standing in for S3 and the orchestrator's
-//! Temporal bridge so dispatched workflow input can be asserted.
+//! (testcontainers, or a server named by TEST_DATABASE_URL — each test gets
+//! its own database there), and wiremock standing in for S3 and the
+//! orchestrator's Temporal bridge so dispatched workflow input can be
+//! asserted.
 #![allow(dead_code)]
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use migration_api::config::Config;
+use migration_api::installation::Environment;
 use migration_api::security::{JwtKeys, MasterKey};
 use migration_api::state::{AppState, AppStateInner};
 use migration_api::temporal::TemporalClient;
@@ -29,15 +32,19 @@ pub struct Org {
 }
 
 pub struct Harness {
-    _pg: testcontainers::ContainerAsync<PgImage>,
+    _pg: Option<testcontainers::ContainerAsync<PgImage>>,
     pub db: PgPool,
     pub router: axum::Router,
     pub mocks: MockServer,
     pub a: Org,
     pub b: Org,
+    /// Signs extra tokens (other users and roles) for authorization tests.
+    pub jwt: JwtKeys,
+    /// The router's state, for driving background work (e.g. queue drains).
+    pub state: AppState,
 }
 
-fn config(mock_uri: &str) -> Config {
+fn config(mock_uri: &str, environment: Environment) -> Config {
     Config {
         api_bind: "127.0.0.1:0".into(),
         metrics_bind: "127.0.0.1:0".into(),
@@ -54,11 +61,14 @@ fn config(mock_uri: &str) -> Config {
         minio_bucket: BUCKET.into(),
         watch_allowed_buckets: vec![],
         master_key: "0123456789abcdef0123456789abcdef".into(),
+        master_key_prev: None,
         jwt_private_key_path: None,
         jwt_public_key_path: None,
         jwt_issuer: "test".into(),
         jwt_audience: "test".into(),
         db_max_connections: 4,
+        installation_environment: Some(environment.as_str().into()),
+        installation_id: format!("test-{}", environment.as_str()),
     }
 }
 
@@ -92,7 +102,32 @@ pub async fn seed_org(db: &PgPool, jwt: &JwtKeys, name: &str) -> Org {
     }
 }
 
-pub async fn setup() -> Harness {
+/// Connect to a fresh database: a testcontainers Postgres, or, when
+/// TEST_DATABASE_URL names a running server, a new database created there so
+/// tests stay isolated without Docker.
+async fn fresh_database() -> (Option<testcontainers::ContainerAsync<PgImage>>, PgPool) {
+    if let Ok(base) = std::env::var("TEST_DATABASE_URL") {
+        let admin = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&base)
+            .await
+            .expect("connect TEST_DATABASE_URL");
+        let name = format!("mp_test_{}", uuid::Uuid::new_v4().simple());
+        sqlx::query(&format!("CREATE DATABASE {name}"))
+            .execute(&admin)
+            .await
+            .expect("create test database");
+        let url = match base.rfind('/') {
+            Some(i) if !base[i + 1..].contains('@') => format!("{}/{name}", &base[..i]),
+            _ => format!("{base}/{name}"),
+        };
+        let db = PgPoolOptions::new()
+            .max_connections(4)
+            .connect(&url)
+            .await
+            .expect("connect test database");
+        return (None, db);
+    }
     let pg = PgImage::default().start().await.expect("start postgres");
     let port = pg.get_host_port_ipv4(5432).await.unwrap();
     let db = PgPoolOptions::new()
@@ -102,6 +137,17 @@ pub async fn setup() -> Harness {
         ))
         .await
         .expect("connect pg");
+    (Some(pg), db)
+}
+
+pub async fn setup() -> Harness {
+    setup_installation(Environment::Uat).await
+}
+
+/// A complete, separate installation (own database) of the given
+/// environment, for promotion tests between Dev, UAT and Prod.
+pub async fn setup_installation(environment: Environment) -> Harness {
+    let (pg, db) = fresh_database().await;
     sqlx::migrate!("./migrations")
         .run(&db)
         .await
@@ -126,7 +172,10 @@ pub async fn setup() -> Harness {
         .mount(&mocks)
         .await;
 
-    let cfg = config(&mocks.uri());
+    let cfg = config(&mocks.uri(), environment);
+    migration_api::installation::ensure(&db, cfg.installation_environment.as_deref())
+        .await
+        .expect("record installation");
     let jwt = JwtKeys::load(&cfg).unwrap();
     let s3 = aws_sdk_s3::Client::from_conf(
         aws_sdk_s3::Config::builder()
@@ -144,28 +193,77 @@ pub async fn setup() -> Harness {
     let state = AppState::new(AppStateInner {
         temporal: TemporalClient::new(Some(&mocks.uri()), "test-bridge", "default"),
         redis: redis::Client::open(cfg.redis_url.as_str()).unwrap(),
-        master_key: MasterKey::from_env_value(&cfg.master_key).unwrap(),
+        master_key: MasterKey::from_config(&cfg).unwrap(),
         metrics_handle: metrics_exporter_prometheus::PrometheusBuilder::new()
             .build_recorder()
             .handle(),
         db: db.clone(),
         s3,
-        jwt,
+        jwt: jwt.clone(),
         cfg,
     });
     Harness {
         _pg: pg,
         db,
-        router: migration_api::build_router(state),
+        router: migration_api::build_router(state.clone()),
+        state,
         mocks,
         a,
         b,
+        jwt,
     }
 }
 
 impl Harness {
+    /// Another user in `org` with `role`, returned as an `Org` handle whose
+    /// token acts as that user.
+    pub async fn user(&self, org: &Org, email: &str, role: &str) -> Org {
+        let user: i64 = sqlx::query_scalar(
+            "INSERT INTO users (org_id, email, role, password_hash) VALUES ($1, $2, $3::user_role, 'x') RETURNING id",
+        )
+        .bind(org.id)
+        .bind(email)
+        .bind(role)
+        .fetch_one(&self.db)
+        .await
+        .unwrap();
+        Org {
+            id: org.id,
+            token: self.jwt.issue(user, org.id, role).unwrap(),
+            template_id: org.template_id,
+        }
+    }
+
     pub async fn call(
         &self,
+        org: &Org,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        self.call_on(&self.router, org, method, uri, body).await
+    }
+
+    /// The same installation (database, mocks, signing keys) behind a router
+    /// with another master key, e.g. the new key plus `MASTER_KEY_PREV`.
+    pub fn router_with_master_key(&self, key: MasterKey) -> axum::Router {
+        let s = &self.state;
+        migration_api::build_router(AppState::new(AppStateInner {
+            cfg: s.cfg.clone(),
+            db: s.db.clone(),
+            redis: s.redis.clone(),
+            temporal: s.temporal.clone(),
+            s3: s.s3.clone(),
+            jwt: s.jwt.clone(),
+            master_key: key,
+            metrics_handle: s.metrics_handle.clone(),
+        }))
+    }
+
+    /// [`Harness::call`] on another router (see `router_with_master_key`).
+    pub async fn call_on(
+        &self,
+        router: &axum::Router,
         org: &Org,
         method: &str,
         uri: &str,
@@ -182,7 +280,16 @@ impl Harness {
             }
             None => Body::empty(),
         };
-        self.send(req.body(body).unwrap()).await
+        let resp = router
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let body = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, body)
     }
 
     pub async fn send(&self, req: Request<Body>) -> (StatusCode, Value) {

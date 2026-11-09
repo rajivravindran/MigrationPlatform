@@ -64,6 +64,31 @@ orchestrator:
     targetCPUUtilizationPercentage: 70
   env:
     ACTIVITY_CONCURRENCY: "128"
+    # Row chunks (DEF-009 / DEF-012): each 500-row ingest batch runs as one
+    # ProcessRowChunk activity on the migration-row-chunks queue, which
+    # every replica polls, so one job's rows spread over the whole
+    # deployment. ROW_CHUNKS_MAX_ACTIVE bounds the chunks of one job in
+    # flight (independent-row templates); ROW_CHUNKS_PER_WORKER is a
+    # replica's chunk slots; ROW_CHUNK_ROW_SLOTS its rows in flight.
+    ROW_CHUNKS: "on"
+    ROW_CHUNKS_MAX_ACTIVE: "8"
+    ROW_CHUNKS_PER_WORKER: "16"
+    ROW_CHUNK_ROW_SLOTS: "256"
+    # Destination rate budget per host for the whole deployment, divided
+    # statically across DESTINATION_RATE_WORKERS processes. Keep
+    # DESTINATION_RATE_WORKERS equal to hpa.maxReplicas: the per-process
+    # limiter cannot see other replicas, so the aggregate stays within
+    # DESTINATION_RPS only while at most that many orchestrators run. With
+    # fewer replicas running the budget is under-used, never exceeded.
+    DESTINATION_RPS: "50"
+    DESTINATION_BURST: "100"
+    DESTINATION_RATE_WORKERS: "40"
+    # Coordinated destination quota shared by all replicas through Redis
+    # (A6). It supersedes the per-process share above; during a Redis outage
+    # each replica falls back to rate / DESTINATION_QUOTA_FALLBACK_DIVISOR,
+    # so keep the divisor at hpa.maxReplicas.
+    DESTINATION_QUOTA_MODE: "coordinated"
+    DESTINATION_QUOTA_FALLBACK_DIVISOR: "40"
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -88,8 +113,8 @@ transformWorker:
     targetCPUUtilizationPercentage: 70
   seccompProfile: RuntimeDefault
   env:
-    SANDBOX_TIMEOUT_SECONDS: "5"
-    SANDBOX_MEMORY_MB: "256"
+    SANDBOX_TIMEOUT_S: "5"
+    SANDBOX_MEMORY_BYTES: "268435456"
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -121,6 +146,10 @@ web:
 secrets:
   create: true
   masterKey: "change-me-32-byte-key-change-me-32byte"
+  # Only while rotating the master key (docs/operations.md, "Rotating the
+  # master key"): the key being retired. Reads fall back to it; remove it once
+  # `migration-admin rotate-secrets` reports nothing left to re-wrap.
+  masterKeyPrev: ""
   jwtPrivateKey: ""
   jwtPublicKey: ""
   bridgeToken: ""
@@ -142,6 +171,9 @@ ingress:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    # Uploads (POST /files) up to the API's MAX_UPLOAD_MB (default 512);
+    # ingress-nginx refuses bodies over 1m by default (DEF-036).
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
   hosts:
     api: api.example.com
     web: app.example.com
@@ -180,6 +212,13 @@ postgresql:
     database: migration
     postgresPassword: migration
   primary:
+    # OPEN (DEF-029): every orchestrator replica opens up to
+    # DB_MAX_CONNECTIONS (default 32) and every API replica up to 16, so the
+    # default replica counts (orchestrator 4, API 3) already exceed Postgres'
+    # default max_connections of 100, and the HPA maximums need far more.
+    # Size max_connections (primary.extendedConfiguration) and the pools
+    # together, or put PgBouncer in front; see docs/operations.md
+    # "Database connections". Not changed here: untested on a cluster.
     persistence:
       size: 100Gi
     resources:

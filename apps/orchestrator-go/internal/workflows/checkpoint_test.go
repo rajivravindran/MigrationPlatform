@@ -153,6 +153,7 @@ func registerPaged(env *testsuite.TestWorkflowEnvironment, src *pagedSource,
 	ingest func(context.Context, activities.IngestInput) (activities.IngestOutput, error)) {
 	stub := &src.stubActivities
 	env.RegisterActivityWithOptions(src.LoadTemplate, activities.RegisterOptions("LoadTemplate"))
+	registerAdmitAlways(env)
 	env.RegisterActivityWithOptions(ingest, activities.RegisterOptions("Ingest"))
 	env.RegisterActivityWithOptions(src.CallEndpoint, activities.RegisterOptions("CallEndpoint"))
 	env.RegisterActivityWithOptions(stub.RequireLicensed, activities.RegisterOptions("RequireLicensed"))
@@ -181,7 +182,9 @@ func TestMigrationWorkflowContinuesAsNewFromCheckpoint(t *testing.T) {
 	next := continuedInput(t, env)
 	require.NotNil(t, next.Checkpoint)
 	require.Equal(t, Checkpoint{Version: 1, SourceVersion: "etag-1", Offset: connectors.Offset{Items: 500},
-		NextRowIndex: 500, Processed: 500}, *next.Checkpoint)
+		NextRowIndex: 500, Processed: 500,
+		// One 500-row batch processed in the workflow, reported as a chunk.
+		Chunks: &ChunkCheckpoint{Created: 1, Done: 1, RowsDispatched: 500}}, *next.Checkpoint)
 	require.EqualValues(t, 7, next.RuleTemplateVersion, "the loaded template version is pinned")
 
 	env2 := newPagedEnv(t, src, false)
@@ -245,4 +248,50 @@ func (r *restartingSource) Ingest(_ context.Context, in activities.IngestInput) 
 		rows[i] = connectors.Row{Index: int64(i), Data: map[string]any{"id": i}}
 	}
 	return activities.IngestOutput{Rows: rows, NewOffset: connectors.Offset{Items: int64(in.BatchSize)}}, nil
+}
+
+// Principal review F4: batches are sized from history cost, not fixed at 500.
+func TestInitialBatchSizeShrinksWithChainLength(t *testing.T) {
+	if got := initialBatchSize(1); got != maxBatchSize {
+		t.Fatalf("single-step template: %d, want %d", got, maxBatchSize)
+	}
+	ten := initialBatchSize(10)
+	if ten >= initialBatchSize(1) || ten < minBatchSize {
+		t.Fatalf("ten-step template: %d", ten)
+	}
+	// Worst case must stay inside the budget before measurement.
+	if ten*(2*10+1)*eventsPerActivity > historyEventBudget {
+		t.Fatalf("first batch of a 10-step chain projects %d events", ten*(2*10+1)*eventsPerActivity)
+	}
+}
+
+func TestPlanNextBatchFitsTheRemainingBudget(t *testing.T) {
+	// 100 rows cost 2,100 events; 4,000 used: 6,000 left / 21 = 285 rows.
+	p := planNextBatch(batchPlanInput{Events: 4000, LastEvents: 2100, LastRows: 100})
+	if p.ContinueAsNew || p.BatchSize != 285 {
+		t.Fatalf("plan = %+v", p)
+	}
+	// Cheap rows cap at the maximum batch size.
+	p = planNextBatch(batchPlanInput{Events: 100, LastEvents: 100, LastRows: 100})
+	if p.ContinueAsNew || p.BatchSize != maxBatchSize {
+		t.Fatalf("plan = %+v", p)
+	}
+	// Too little room for a useful batch: hand off.
+	p = planNextBatch(batchPlanInput{Events: 9900, LastEvents: 2100, LastRows: 100})
+	if !p.ContinueAsNew {
+		t.Fatalf("plan = %+v", p)
+	}
+	// Bytes can be the binding constraint.
+	p = planNextBatch(batchPlanInput{Events: 100, LastEvents: 100, LastRows: 100, Bytes: historyByteBudget - 1000, LastBytes: 100_000})
+	if !p.ContinueAsNew {
+		t.Fatalf("plan = %+v", p)
+	}
+	// The server's suggestion always wins.
+	if p := planNextBatch(batchPlanInput{Suggested: true, LastRows: 1, LastEvents: 1}); !p.ContinueAsNew {
+		t.Fatalf("plan = %+v", p)
+	}
+	// Nothing measured keeps the old fixed check.
+	if p := planNextBatch(batchPlanInput{Events: 100}); p.ContinueAsNew || p.BatchSize != maxBatchSize {
+		t.Fatalf("plan = %+v", p)
+	}
 }
