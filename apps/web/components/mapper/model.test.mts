@@ -22,6 +22,9 @@ import {
   estimateSeconds,
   fieldRows,
   inferType,
+  insertStep,
+  linkSource,
+  unlinkSource,
   libraryRefs,
   moveStep,
   passingRecords,
@@ -328,4 +331,118 @@ test("problems name a Protect step without a key or not last", () => {
   assert.ok(problems.some((p) => p.includes("has no data key")), problems.join("; "));
   assert.ok(problems.some((p) => p.includes("must be the last step")), problems.join("; "));
   assert.equal(cryptoPlaceholder({ op: "tokenize", keyRef: "mrn-vault" }), "<tokenized with mrn-vault>");
+});
+
+/* ------------------------------------------------ Links view edits */
+
+const linksTpl = (): TemplateJson =>
+  ({
+    source: { type: "csv", schema: ["email", "first_name", "last_name", "phone"].map((name) => ({ name, type: "string" })) },
+    mapping: {
+      payload: {
+        contact: { email: { $from: "email", $steps: [{ fn: "builtin.trim" }, { fn: "builtin.lowercase" }] } },
+        display_name: { $from: ["first_name", "last_name"], $steps: [{ fn: "builtin.join", args: { separator: " " } }] },
+        source: { $literal: "crs" }
+      }
+    },
+    destination: { type: "http", method: "POST", url: "https://x", headers: { "X-Tenant": "acme" }, auth: { type: "bearer", secretRef: "t" } }
+  }) as TemplateJson;
+const rowOf = (tpl: TemplateJson, label: string) => fieldRows(calls(tpl)[0]).find((r) => r.label === label)!;
+
+test("links: linking a field replaces a single input and keeps the steps", () => {
+  const tpl = linksTpl();
+  const { tpl: next, outcome } = linkSource(tpl, 0, rowOf(tpl, "contact.email"), { kind: "field", field: "phone" });
+  assert.equal(outcome, "replaced");
+  assert.deepEqual((next.mapping!.payload.contact as Record<string, unknown>).email, {
+    $from: "phone",
+    $steps: [{ fn: "builtin.trim" }, { fn: "builtin.lowercase" }]
+  });
+  // The same link again changes nothing.
+  const again = linkSource(next, 0, rowOf(next, "contact.email"), { kind: "field", field: "phone" });
+  assert.equal(again.outcome, "unchanged");
+  assert.equal(again.tpl, next);
+  // Settings the view does not touch are kept.
+  assert.deepEqual(calls(next)[0].destination, calls(tpl)[0].destination);
+});
+
+test("links: one source feeds several destinations (fan-out)", () => {
+  let tpl = linksTpl();
+  tpl = linkSource(tpl, 0, rowOf(tpl, "source"), { kind: "field", field: "email" }).tpl;
+  tpl = linkSource(tpl, 0, rowOf(tpl, "X-Tenant"), { kind: "field", field: "email" }).tpl;
+  const readers = fieldRows(calls(tpl)[0]).filter((r) => r.input.kind === "field" && r.input.fields.includes("email"));
+  assert.deepEqual(readers.map((r) => r.label), ["contact.email", "source", "X-Tenant"]);
+  assert.deepEqual(tpl.mapping!.payload.source, { $from: "email" }, "a fixed value becomes a direct mapping");
+  assert.deepEqual((calls(tpl)[0].destination as Record<string, unknown>).headers, { "X-Tenant": { $from: "email" } });
+});
+
+test("links: a value combining several fields gains one more; Shift adds to a single field", () => {
+  let tpl = linksTpl();
+  let r = linkSource(tpl, 0, rowOf(tpl, "display_name"), { kind: "field", field: "email" });
+  assert.equal(r.outcome, "added");
+  assert.deepEqual(r.tpl.mapping!.payload.display_name, {
+    $from: ["first_name", "last_name", "email"],
+    $steps: [{ fn: "builtin.join", args: { separator: " " } }]
+  });
+  assert.equal(linkSource(r.tpl, 0, rowOf(r.tpl, "display_name"), { kind: "field", field: "first_name" }).outcome, "unchanged");
+  r = linkSource(tpl, 0, rowOf(tpl, "contact.email"), { kind: "field", field: "phone" }, true);
+  assert.equal(r.outcome, "added");
+  assert.deepEqual(((r.tpl.mapping!.payload.contact as Record<string, unknown>).email as Record<string, unknown>).$from, ["email", "phone"]);
+  // Headers take a single input: Shift still replaces.
+  tpl = linkSource(tpl, 0, rowOf(tpl, "X-Tenant"), { kind: "field", field: "phone" }, true).tpl;
+  assert.deepEqual((calls(tpl)[0].destination as Record<string, unknown>).headers, { "X-Tenant": { $from: "phone" } });
+});
+
+test("links: a prior call's response can be linked", () => {
+  const tpl = linksTpl();
+  const { tpl: next, outcome } = linkSource(tpl, 0, rowOf(tpl, "contact.email"), { kind: "response", step: "lookup", path: "$.email" });
+  assert.equal(outcome, "replaced");
+  assert.deepEqual((next.mapping!.payload.contact as Record<string, unknown>).email, {
+    $fromResponse: "lookup",
+    path: "$.email",
+    $steps: [{ fn: "builtin.trim" }, { fn: "builtin.lowercase" }]
+  });
+});
+
+test("links: removing a link stops sending the value (steps too); one of several fields drops only that field", () => {
+  const tpl = linksTpl();
+  const gone = unlinkSource(tpl, 0, rowOf(tpl, "contact.email"));
+  assert.ok(!("contact" in gone.mapping!.payload), "the value and its steps are removed");
+  const one = unlinkSource(tpl, 0, rowOf(tpl, "display_name"), "first_name");
+  assert.deepEqual(one.mapping!.payload.display_name, { $from: ["last_name"], $steps: [{ fn: "builtin.join", args: { separator: " " } }] }, "the list shape is kept for the steps");
+  const header = unlinkSource(tpl, 0, rowOf(tpl, "X-Tenant"));
+  assert.ok(!("headers" in (calls(header)[0].destination as Record<string, unknown>)));
+  assert.deepEqual((calls(header)[0].destination as Record<string, unknown>).auth, { type: "bearer", secretRef: "t" });
+});
+
+test("links: a step added on a link goes at that point; Protect stays last", () => {
+  const trim = { fn: "builtin.trim" };
+  const lower = { fn: "builtin.lowercase" };
+  const upper = { fn: "builtin.uppercase" };
+  const enc = { $crypto: { op: "encrypt" as const, keyRef: "k" } };
+  assert.deepEqual(insertStep([trim, lower], 0, upper), [upper, trim, lower]);
+  assert.deepEqual(insertStep([trim, lower], 1, upper), [trim, upper, lower]);
+  assert.deepEqual(insertStep([trim, lower], 2, upper), [trim, lower, upper]);
+  assert.deepEqual(insertStep([], 0, upper), [upper]);
+  assert.deepEqual(insertStep([trim, enc], 2, upper), [trim, upper, enc], "after a Protect step means just before it");
+  assert.deepEqual(insertStep([trim, lower], 0, enc), [trim, lower, enc]);
+  const tpl = linksTpl();
+  const row = rowOf(tpl, "contact.email");
+  const next = updateRowSteps(tpl, 0, row, insertStep(row.steps, 1, upper));
+  assert.deepEqual(((next.mapping!.payload.contact as Record<string, unknown>).email as Record<string, unknown>).$steps, [trim, upper, lower]);
+});
+
+test("links: loading and saving without edits gives back the same JSON", () => {
+  for (const tpl of [linksTpl(), loaded, fixture("golden_field_steps.json"), fixture("golden_steps.json")]) {
+    const before = JSON.stringify(tpl);
+    // Linking a value to what it already reads is a no-op on the JSON.
+    for (const [i, call] of calls(tpl).entries()) {
+      for (const row of fieldRows(call)) {
+        if (row.input.kind !== "field" || row.input.fields.length !== 1) continue;
+        const r = linkSource(tpl, i, row, { kind: "field", field: row.input.fields[0] });
+        assert.equal(r.outcome, "unchanged");
+        assert.equal(JSON.stringify(r.tpl), before);
+      }
+    }
+    assert.equal(JSON.stringify(clone(tpl)), before);
+  }
 });

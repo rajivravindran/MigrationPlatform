@@ -602,6 +602,80 @@ export function appendStep(steps: PipelineStep[], step: PipelineStep): PipelineS
   return [...plain, step, ...crypto];
 }
 
+/**
+ * Insert a step at position `at` of a pipeline (0 = first). A Protect step
+ * always goes (or stays) last, as with appendStep, so a plain step asked for
+ * after a Protect step lands just before it.
+ */
+export function insertStep(steps: PipelineStep[], at: number, step: PipelineStep): PipelineStep[] {
+  if (step.$crypto) return appendStep(steps, step);
+  const firstCrypto = steps.findIndex((s) => s.$crypto);
+  const limit = firstCrypto < 0 ? steps.length : firstCrypto;
+  const i = Math.max(0, Math.min(at, limit));
+  return [...steps.slice(0, i), step, ...steps.slice(i)];
+}
+
+/* ------------------------------------------------------------- links */
+
+/** What a link can start from in the Links view: a file field or a prior call's response. */
+export type LinkSource = { kind: "field"; field: string } | { kind: "response"; step: string; path: string };
+
+/** What linking did: a new input, one more input field, a replaced input, or nothing. */
+export type LinkOutcome = "linked" | "added" | "replaced" | "unchanged";
+
+/** A row's node with a new input; a param list keeps its other values. */
+function rowNodeWithInput(row: FieldRow, input: FieldInput): unknown {
+  if (Array.isArray(row.node)) return [withInput(row.node[0], input), ...row.node.slice(1)];
+  return withInput(row.node, input);
+}
+
+/**
+ * Link a source to a mapped value of call `index` (Links view). The value's
+ * steps are kept; only where it comes from changes:
+ *
+ * - a value that reads one field (or anything else) now reads `source`;
+ * - a body value that already combines several fields (`$from` list) gets
+ *   `source` as one more input field, and `add` does the same for a value
+ *   that reads a single field (Shift+click), so several fields can be
+ *   joined without opening the Field panel.
+ *
+ * Path, query and header values take a single input, so they are replaced.
+ */
+export function linkSource(tpl: TemplateJson, index: number, row: FieldRow, source: LinkSource, add = false): { tpl: TemplateJson; outcome: LinkOutcome } {
+  const cur = row.input;
+  if (source.kind === "response") {
+    if (cur.kind === "response" && cur.step === source.step && cur.path === source.path) return { tpl, outcome: "unchanged" };
+    const node = rowNodeWithInput(row, { kind: "response", step: source.step, path: source.path });
+    return { tpl: setRowNode(tpl, index, row.kind, row.path, node), outcome: cur.kind === "none" ? "linked" : "replaced" };
+  }
+  const reads = cur.kind === "field" ? cur.fields : [];
+  // A standalone $crypto value takes exactly one input field.
+  const combine = row.kind === "body" && cur.kind === "field" && reads.length > 0 && (add || reads.length > 1) && !isCryptoNode(row.node);
+  if (combine) {
+    if (reads.includes(source.field)) return { tpl, outcome: "unchanged" };
+    // Keep the `$from` list shape (and key order) the steps were built for.
+    const node = isObj(row.node) ? { ...row.node, $from: [...reads, source.field] } : nodeFor({ kind: "field", fields: [...reads, source.field] });
+    return { tpl: setRowNode(tpl, index, row.kind, row.path, node), outcome: "added" };
+  }
+  if (reads.length === 1 && reads[0] === source.field) return { tpl, outcome: "unchanged" };
+  const node = rowNodeWithInput(row, { kind: "field", fields: [source.field] });
+  return { tpl: setRowNode(tpl, index, row.kind, row.path, node), outcome: cur.kind === "none" ? "linked" : "replaced" };
+}
+
+/**
+ * Remove a link into a mapped value. With `field` naming one of several
+ * input fields, only that field is dropped (the value keeps its `$from`
+ * list and steps). Otherwise the value is no longer sent: it is removed
+ * from the call together with its steps.
+ */
+export function unlinkSource(tpl: TemplateJson, index: number, row: FieldRow, field?: string): TemplateJson {
+  if (field !== undefined && row.input.kind === "field" && row.input.fields.length > 1 && row.input.fields.includes(field) && isObj(row.node) && Array.isArray(row.node.$from)) {
+    const fields = row.input.fields.filter((f) => f !== field);
+    return setRowNode(tpl, index, row.kind, row.path, { ...row.node, $from: fields });
+  }
+  return setRowNode(tpl, index, row.kind, row.path, undefined);
+}
+
 /** Data keys referenced anywhere in a template. */
 export function cryptoKeyRefs(tpl: TemplateJson): string[] {
   const out = new Set<string>();

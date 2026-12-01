@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { apiFetch } from "@/lib/api";
 
@@ -75,7 +75,11 @@ export function useModules(opts: { q?: string; limit?: number; offset?: number }
   params.set("offset", String(opts.offset ?? 0));
   return useQuery({
     queryKey: ["python-modules", opts.q ?? "", opts.limit ?? 200, opts.offset ?? 0],
-    queryFn: () => apiFetch<ModuleList>(`/python-modules?${params.toString()}`)
+    queryFn: () => apiFetch<ModuleList>(`/python-modules?${params.toString()}`),
+    // Keep the current list while a new search loads: without it the page
+    // swaps the list (and its search box) for a loading state on every
+    // keystroke, and the box loses focus after the first letter.
+    placeholderData: keepPreviousData
   });
 }
 

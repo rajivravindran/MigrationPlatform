@@ -142,6 +142,27 @@ table th {
   stroke-linecap: round;
 }
 
+/* Designer Links view: nodes are buttons (click to link), not drag targets */
+.links-canvas .react-flow__node {
+  cursor: default;
+}
+.links-canvas .react-flow__node button {
+  cursor: pointer;
+}
+.links-canvas .react-flow__handle.connectable {
+  cursor: crosshair;
+}
+.links-canvas .react-flow__handle.connectable:hover,
+.links-canvas .react-flow__handle.connectingto {
+  box-shadow: 0 0 0 4px rgb(var(--c-brand-500) / 0.35);
+}
+.links-canvas .react-flow__edge {
+  cursor: pointer;
+}
+.links-canvas .react-flow__connection-path {
+  stroke: var(--accent);
+}
+
 .react-flow__attribution {
   display: none !important;
 }

@@ -62,6 +62,7 @@ user.
 | DEF-046 | The sign-in page shows the Executive sidebar and the read-only pill | S3 | open | 2026-11-02 |
 | DEF-047 | Release bundle may not list a data key the template needs as a binding | S2 | open | 2026-11-02 |
 | DEF-048 | Dependency graph shows "In progress" for a package waiting on a prerequisite | S3 | open | 2026-11-02 |
+| DEF-049 | Python library search keeps only the first letter typed | S2 | fixed | 2026-11-04 |
 
 ---
 
@@ -2124,3 +2125,17 @@ Not verified. A release bundle's "Needs bindings" list did not include the `gues
 | **Found** | 2026-11-02, while capturing README screenshots on the P8 stack |
 
 `spa-offers@1` is shown as "In progress" while its package is waiting for a prerequisite nobody provides; it should say it is waiting and why.
+
+---
+
+### DEF-049 — Python library search keeps only the first letter typed
+
+| Field | Value |
+|-------|--------|
+| **Severity** | S2 |
+| **Status** | `fixed` |
+| **Found** | 2026-11-04, while recording the feature video on the release-candidate stack |
+
+Typing "hotel_helpers" key by key into **Search name or function** left "h" in the box. Each new search made `useModules` start a new query with no data, so the page swapped the module list (and the search box with it) for a loading state; the box came back without focus and the rest of the typing went nowhere. Pasting the whole word worked.
+
+Fix: `useModules` (`apps/web/components/mapper/library.ts`) keeps the current list while the next search loads (`placeholderData: keepPreviousData`). Regression test: `apps/web/e2e/python-library.spec.ts` types at human speed and checks the box keeps the text and focus.

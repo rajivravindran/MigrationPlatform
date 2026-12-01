@@ -263,6 +263,13 @@ test("designer: pipelines, steps, preview, settings", async ({ page }) => {
   await page.getByRole("button", { name: "Replace", exact: true }).click({ timeout: 15_000 });
   await page.waitForTimeout(5000);
   await shot(page, "designer-pipelines");
+  // The same template in the Links view, then back to Rows for the steps below.
+  await page.getByRole("button", { name: "Links", exact: true }).click();
+  await page.getByTestId("links-canvas").waitFor();
+  await page.waitForTimeout(1500);
+  await shot(page, "designer-links");
+  await page.getByRole("button", { name: "Rows", exact: true }).click();
+  await page.waitForTimeout(800);
 
   // + Step on a field, then a built-in transformation from the panel.
   await page.getByRole("button", { name: "Add a transformation to email" }).click({ timeout: 10_000 });

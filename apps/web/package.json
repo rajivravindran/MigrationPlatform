@@ -9,7 +9,7 @@
     "lint": "next lint",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"lib/**/*.test.ts\"",
     "test:e2e": "playwright test",
-    "test:unit": "node --no-warnings --test components/mapper/model.test.mts components/mapper/relationships.test.mts"
+    "test:unit": "node --no-warnings --test components/mapper/model.test.mts components/mapper/relationships.test.mts components/mapper/links.test.mts"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.6.0",

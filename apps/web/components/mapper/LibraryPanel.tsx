@@ -12,6 +12,8 @@ import { SectionTitle, stepSurface } from "./ui";
 type Props = {
   /** The field a step is being added to; null until a row's + Step is chosen. */
   row: FieldRow | null;
+  /** Where the step goes when added on a link (Links view), e.g. "between Trim and Lowercase". */
+  where?: string;
   canEdit: boolean;
   canManage: boolean;
   onAdd: (step: PipelineStep) => void;
@@ -31,7 +33,7 @@ function firstLine(doc: string): string {
 }
 
 /** Add a transformation: the organization's Python library and the built-ins. */
-export function LibraryPanel({ row, canEdit, canManage, onAdd, onImport, onWritePython }: Props) {
+export function LibraryPanel({ row, where, canEdit, canManage, onAdd, onImport, onWritePython }: Props) {
   const [q, setQ] = useState("");
   const modules = useModules({ limit: 200 });
   const keys = useDataKeys();
@@ -81,7 +83,8 @@ export function LibraryPanel({ row, canEdit, canManage, onAdd, onImport, onWrite
       <p className="text-[12.5px] text-slate-600">
         {row ? (
           <>
-            Adding a step to <strong className="font-mono text-slate-900">{row.label}</strong>. Click one to add it.
+            Adding a step to <strong className="font-mono text-slate-900">{row.label}</strong>
+            {where ? <> {where}</> : null}. Click one to add it.
           </>
         ) : (
           "Choose + Step on a field first, then click a transformation."

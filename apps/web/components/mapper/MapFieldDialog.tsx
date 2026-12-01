@@ -11,6 +11,8 @@ type Props = {
   open: boolean;
   call: Obj;
   fields: string[];
+  /** The source field to start from (Links view: the source being linked). */
+  initialFrom?: string;
   onClose: () => void;
   onSubmit: (kind: TargetKind, path: string[], node: unknown) => void;
 };
@@ -23,7 +25,7 @@ const KINDS: { value: TargetKind; label: string; placeholder: string; hint: stri
 ];
 
 /** "+ Map a field": a destination value and where it comes from. */
-export function MapFieldDialog({ open, call, fields, onClose, onSubmit }: Props) {
+export function MapFieldDialog({ open, call, fields, initialFrom, onClose, onSubmit }: Props) {
   const [kind, setKind] = useState<TargetKind>("body");
   const [key, setKey] = useState("");
   const [from, setFrom] = useState<string>("");
@@ -33,11 +35,11 @@ export function MapFieldDialog({ open, call, fields, onClose, onSubmit }: Props)
   useEffect(() => {
     if (!open) return;
     setKind("body");
-    setKey("");
-    setFrom(fields[0] ?? "");
+    setKey(initialFrom ?? "");
+    setFrom(initialFrom && fields.includes(initialFrom) ? initialFrom : fields[0] ?? "");
     setLiteral("");
     setError(null);
-  }, [open, fields]);
+  }, [open, fields, initialFrom]);
 
   const meta = KINDS.find((k) => k.value === kind)!;
   const submit = () => {

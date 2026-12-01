@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { clsx } from "clsx";
 import { ChevronLeft, ChevronRight, FileUp } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +23,8 @@ import {
   callsReading,
   clone,
   fieldRows,
+  insertStep,
+  linkSource,
   moveStep,
   passingRecords,
   removeCall,
@@ -30,14 +33,19 @@ import {
   setRowNode,
   sourceFieldNames,
   sourceFields,
+  stepName,
   templateProblems,
+  unlinkSource,
   updateRowSteps,
   type FieldRow,
+  type LinkSource,
   type PipelineStep,
   type PreviewRow,
   type TemplateJson
 } from "@/components/mapper/model";
-import { PipelineRows, type Selection } from "@/components/mapper/PipelineRows";
+import { builtinFor } from "@/components/mapper/builtins";
+import { LinksCanvas } from "@/components/mapper/LinksCanvas";
+import { PipelineRows, inputLabel, type Selection } from "@/components/mapper/PipelineRows";
 import { SettingsPanel } from "@/components/mapper/SettingsPanel";
 import { StepPanel } from "@/components/mapper/StepPanel";
 import { Tabs } from "@/components/mapper/ui";
@@ -93,7 +101,7 @@ type PanelId = "step" | "add" | "field" | "settings" | "preview";
 
 type DialogState =
   | { kind: "none" }
-  | { kind: "map-field" }
+  | { kind: "map-field"; from?: string }
   | { kind: "add-call" }
   | { kind: "rename-call"; index: number }
   | { kind: "confirm-remove-call"; index: number }
@@ -103,6 +111,20 @@ type DialogState =
 
 /** Rows previewed automatically; the API caps a preview at 20. */
 const PREVIEW_ROWS = 20;
+
+type View = "rows" | "links";
+/** The designer view this browser last used (a convenience; Rows when unknown). */
+const VIEW_KEY = "migration.designer.view";
+
+function readView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "links" ? "links" : "rows";
+  } catch {
+    return "rows";
+  }
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * Template designer (DEF-006, DEF-007, DEF-010, DEF-014). The template JSON
@@ -125,6 +147,18 @@ function Designer({ template }: { template: Template }) {
   const [tpl, setTpl] = useState<TemplateJson>(loaded);
   const [active, setActive] = useState(0);
   const [selection, setSelection] = useState<Selection>(null);
+  /** Links view: where a step chosen in the library goes (null: at the end). */
+  const [addAt, setAddAt] = useState<number | null>(null);
+  const [view, setViewState] = useState<View>("rows");
+  useEffect(() => setViewState(readView()), []);
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      window.localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* remembering the view is a convenience */
+    }
+  };
   const [panel, setPanel] = useState<PanelId>("add");
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
   const [dryRunRows, setDryRunRows] = useState("[]");
@@ -196,24 +230,69 @@ function Designer({ template }: { template: Template }) {
 
   const selectRow = (row: FieldRow) => {
     setSelection({ rowId: row.id, step: null });
+    setAddAt(null);
     setPanel("field");
   };
   const selectStep = (row: FieldRow, index: number) => {
     setSelection({ rowId: row.id, step: index });
+    setAddAt(null);
     setPanel("step");
   };
   const startAddStep = (row: FieldRow) => {
     setSelection({ rowId: row.id, step: null });
+    setAddAt(null);
+    setPanel("add");
+  };
+  /** Links view: + Step on a link; the library's choice goes in at `at`. */
+  const startAddStepAt = (row: FieldRow, at: number) => {
+    setSelection({ rowId: row.id, step: null });
+    setAddAt(at);
     setPanel("add");
   };
   const addStep = (step: PipelineStep) => {
     if (!selRow || !selRow.canHaveSteps) return void toast.error("Choose + Step on a field first.");
     // A Protect (data key) step always stays last.
-    const steps = appendStep(selRow.steps, step);
+    const steps = addAt !== null ? insertStep(selRow.steps, addAt, step) : appendStep(selRow.steps, step);
     const next = updateRowSteps(tpl, activeIndex, selRow, steps);
     setTpl(next);
+    setAddAt(null);
     setSelection({ rowId: selRow.id, step: steps.indexOf(step) });
     setPanel("step");
+  };
+  const linkRow = (row: FieldRow, source: LinkSource, add: boolean) => {
+    const { tpl: next, outcome } = linkSource(tpl, activeIndex, row, source, add);
+    const from = source.kind === "field" ? source.field : `${source.step} ${source.path}`;
+    if (outcome === "unchanged") return void toast.message(`${row.label} already reads ${from}.`);
+    setTpl(next);
+    const kept = row.steps.length ? `; its ${plural(row.steps.length, "step")} ${row.steps.length === 1 ? "is" : "are"} kept` : "";
+    if (outcome === "added") toast.success(`${from} is now also an input of ${row.label}`);
+    else if (outcome === "replaced") toast.success(`${row.label} now reads ${from} instead of ${inputLabel(row)}${kept}`);
+    else toast.success(`Linked ${from} → ${row.label}`);
+  };
+  const unlinkRow = (row: FieldRow, field?: string) => {
+    const prev = tpl;
+    const next = unlinkSource(tpl, activeIndex, row, field);
+    const whole = !(field && row.input.kind === "field" && row.input.fields.length > 1);
+    setTpl(next);
+    if (whole && selection?.rowId === row.id) {
+      setSelection(null);
+      setAddAt(null);
+      setPanel("add");
+    }
+    const callIndex = activeIndex;
+    const before = row.node;
+    toast(
+      whole
+        ? `${row.label} is no longer sent${row.steps.length ? `; its ${plural(row.steps.length, "step")} ${row.steps.length === 1 ? "was" : "were"} removed with it` : ""}`
+        : `${field} is no longer an input of ${row.label}; its steps are kept`,
+      {
+        action: {
+          label: "Undo",
+          // Untouched since: restore it exactly (key order too); otherwise put the value back.
+          onClick: () => setTpl((cur) => (cur === next ? prev : setRowNode(cur, callIndex, row.kind, row.path, before)))
+        }
+      }
+    );
   };
   const changeStep = (step: PipelineStep) => {
     if (!selRow || selection?.step === null || selection?.step === undefined) return;
@@ -352,6 +431,15 @@ function Designer({ template }: { template: Template }) {
     </span>
   ) : null;
 
+  // Links view: say where a step added on a link goes.
+  let addWhere: string | undefined;
+  if (selRow && addAt !== null) {
+    const name = (i: number) => stepName(selRow.steps[i], (fn) => builtinFor(fn)?.name);
+    const n = selRow.steps.length;
+    addWhere =
+      n === 0 ? `between ${inputLabel(selRow)} and ${selRow.label}` : addAt <= 0 ? `before ${name(0)}` : addAt >= n ? `after ${name(n - 1)}` : `between ${name(addAt - 1)} and ${name(addAt)}`;
+  }
+
   const tabs: { id: PanelId; label: string; disabled?: boolean }[] = [
     { id: "step", label: "Step", disabled: !selStep },
     { id: "add", label: "Add a transformation" },
@@ -416,10 +504,25 @@ function Designer({ template }: { template: Template }) {
             onChange={(id) => {
               setActive(Number(id));
               setSelection(null);
+              setAddAt(null);
               setPanel("add");
             }}
             trailing={
               <>
+                <div role="group" aria-label="Designer view" className="flex shrink-0 rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs">
+                  {(["links", "rows"] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={view === v}
+                      title={v === "links" ? "Source fields linked to destination fields, with the steps on each link" : "One row per destination field: from the file, steps, sent as"}
+                      onClick={() => setView(v)}
+                      className={clsx("rounded px-2 py-0.5", view === v ? "bg-white font-semibold text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900")}
+                    >
+                      {v === "links" ? "Links" : "Rows"}
+                    </button>
+                  ))}
+                </div>
                 {canEdit ? <button type="button" className="text-[13px] text-brand-700 hover:underline" onClick={() => setDialog({ kind: "add-call" })}>+ Call</button> : null}
                 <span className="truncate text-xs text-slate-500" title={String(call.destination && (call.destination as Record<string, unknown>).url)}>
                   {String((call.destination as Record<string, unknown> | undefined)?.method ?? "POST")} {String((call.destination as Record<string, unknown> | undefined)?.url ?? "") || "no URL yet"}
@@ -427,20 +530,41 @@ function Designer({ template }: { template: Template }) {
               </>
             }
           />
-          <PipelineRows
-            tpl={tpl}
-            call={name}
-            rows={rows}
-            record={record}
-            previewRow={previewRow}
-            selection={selection}
-            canEdit={canEdit}
-            onSelectRow={selectRow}
-            onSelectStep={selectStep}
-            onAddStep={startAddStep}
-            onMapField={() => setDialog({ kind: "map-field" })}
-            status={status}
-          />
+          {view === "links" ? (
+            <LinksCanvas
+              tpl={tpl}
+              call={name}
+              rows={rows}
+              record={record}
+              previewRow={previewRow}
+              selection={selection}
+              addAt={shownPanel === "add" ? addAt : null}
+              canEdit={canEdit}
+              onSelectRow={selectRow}
+              onSelectStep={selectStep}
+              onLink={linkRow}
+              onUnlink={unlinkRow}
+              onAddStepAt={startAddStepAt}
+              onNewDestination={(source) => setDialog({ kind: "map-field", from: source?.kind === "field" ? source.field : undefined })}
+              onMapField={() => setDialog({ kind: "map-field" })}
+              status={status}
+            />
+          ) : (
+            <PipelineRows
+              tpl={tpl}
+              call={name}
+              rows={rows}
+              record={record}
+              previewRow={previewRow}
+              selection={selection}
+              canEdit={canEdit}
+              onSelectRow={selectRow}
+              onSelectStep={selectStep}
+              onAddStep={startAddStep}
+              onMapField={() => setDialog({ kind: "map-field" })}
+              status={status}
+            />
+          )}
         </Panel>
 
         <Panel bodyClassName="flex flex-col" className="min-h-[320px]">
@@ -463,6 +587,7 @@ function Designer({ template }: { template: Template }) {
           {shownPanel === "add" ? (
             <LibraryPanel
               row={selRow && selRow.canHaveSteps ? selRow : null}
+              where={addWhere}
               canEdit={canEdit}
               canManage={canManageLibrary}
               onAdd={addStep}
@@ -511,6 +636,7 @@ function Designer({ template }: { template: Template }) {
         open={dialog.kind === "map-field"}
         call={call}
         fields={sourceFieldNames(tpl)}
+        initialFrom={dialog.kind === "map-field" ? dialog.from : undefined}
         onClose={() => setDialog({ kind: "none" })}
         onSubmit={(kind, path, node) => {
           setTpl(setRowNode(tpl, activeIndex, kind, path, node));

@@ -1,6 +1,9 @@
 # Migration Platform
 
-A self-hosted tool for moving data from files (and CRMs) into HTTP APIs.
+A self-hosted tool for moving data from one system to another through HTTP
+APIs: for example from one vendor's hotel PMS or CRS to another's, when the
+new system has API endpoints for it. It reads the old system's data from
+export files or a CRM connector and sends each record to the new system's API.
 
 You design a mapping once, as a **template**: which columns to read, how to
 clean each value, and which API calls to make. Then you upload files and the
@@ -358,6 +361,28 @@ steps in order with the value after each one, and what is sent on the right.
    sample records pass.
 3. Change things, **Save version**, then **Publish** (it asks to confirm).
    Only published versions can run.
+
+**Links view.** The **Links | Rows** toggle above the fields switches to a
+canvas of the same template: file fields on the left, what is sent on the
+right, and each field's steps on the link between them, with sample values on
+every box. The browser remembers your choice.
+
+![Links view: file fields linked to destination fields, with steps on the links and sample values](docs/images/readme/designer-links.png)
+
+1. **Click a file field, then a destination field** to link them directly, with
+   no step. Dragging from a dot does the same. The file field stays picked, so
+   one field can feed several destinations; **Esc** or **Done** stops.
+   **+ New destination field** adds a destination fed by the picked field.
+2. Linking to a field that reads one file field replaces its input and keeps
+   its steps; a field that combines several inputs gets one more
+   (**Shift+click** adds one to any body field).
+3. **Add a step on a link:** point at or select the link, then **+ Step**. The
+   panel says where the step goes, and the step appears on the link.
+4. **Remove a link:** select it, then **Remove link** (or **Delete**). The bar
+   says what will happen first; the message offers **Undo**.
+5. Keyboard: arrow keys move between boxes, **Enter** picks a file field and
+   links it to a destination, **+** adds a step on the link into the focused
+   box.
 
 **Adding steps.** Click **+ Step** on a field. The panel offers built-in
 steps, your Python library, inline Python and Protect steps:
